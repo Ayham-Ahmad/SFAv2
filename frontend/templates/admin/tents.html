@@ -12,23 +12,140 @@
 <div class="container">
     <div class="header-actions">
         <h2 class="page-title">Databases</h2>
+        <button type="button" id="add_tent_btn" class="submit-button">Add Database</button>
     </div>
 
     <div class="card mt-20">
         <table class="simple-table" id="tents_table">
             <thead>
                 <tr>
-                    <th>ID</th>
+                    <th>#</th>
                     <th>Name</th>
                     <th>Type</th>
                     <th>Status</th>
+                    <th>Connection</th>
                     <th>Last Synced</th>
                     <th>Created At</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody id="tents_table_body">
             </tbody>
         </table>
+    </div>
+</div>
+
+<div id="add_tent_modal" class="modal">
+    <div class="modal-content card">
+        <h3 class="card-title">Add Database</h3>
+        <hr>
+        <form id="add_tent_form">
+            <label for="tent_db_name">Display Name</label>
+            <span class="field-hint">A friendly name shown in SFA. The AI agent uses this name to select databases, choose something clear and descriptive (e.g., "Sales Analytics", "Customer DB").</span>
+            <input type="text" id="tent_db_name" name="db_name" maxlength="60" required>
+
+            <label for="tent_db_type">Database Type</label>
+            <select id="tent_db_type" name="db_type" required>
+                <option value="mysql">MySQL</option>
+                <option value="postgresql">PostgreSQL</option>
+                <option value="sqlite">SQLite</option>
+                <option value="csv">CSV</option>
+                <option value="mongodb">MongoDB</option>
+            </select>
+
+            <div id="fields_mysql" class="db-fields">
+                <label for="tent_host">Server Host</label>
+                <span class="field-hint">IP address or hostname of the database server.</span>
+                <input type="text" id="tent_host" maxlength="255" placeholder="localhost">
+
+                <label for="tent_port">Port</label>
+                <input type="number" id="tent_port" min="1" max="65535" placeholder="3306">
+
+                <label for="tent_database">Database Schema</label>
+                <span class="field-hint">The actual database/schema name on the server.</span>
+                <input type="text" id="tent_database" maxlength="64" placeholder="mydb">
+
+                <label for="tent_user">Username</label>
+                <input type="text" id="tent_user" maxlength="64" placeholder="root">
+
+                <label for="tent_password">Password</label>
+                <input type="password" id="tent_password" placeholder="password">
+
+                <label for="tent_charset">Charset</label>
+                <span class="field-hint">Character encoding. Use utf8mb4 for full Unicode support.</span>
+                <input type="text" id="tent_charset" maxlength="32" placeholder="utf8mb4">
+
+                <label for="tent_connect_timeout">Connection Timeout (sec)</label>
+                <input type="number" id="tent_connect_timeout" min="1" max="300" placeholder="10">
+            </div>
+
+            <div id="fields_postgresql" class="db-fields" style="display:none">
+                <label for="tent_pg_host">Server Host</label>
+                <span class="field-hint">IP address or hostname of the database server.</span>
+                <input type="text" id="tent_pg_host" maxlength="255" placeholder="localhost">
+
+                <label for="tent_pg_port">Port</label>
+                <input type="number" id="tent_pg_port" min="1" max="65535" placeholder="5432">
+
+                <label for="tent_pg_database">Database Schema</label>
+                <span class="field-hint">The actual database/schema name on the server.</span>
+                <input type="text" id="tent_pg_database" maxlength="64" placeholder="mydb">
+
+                <label for="tent_pg_user">Username</label>
+                <input type="text" id="tent_pg_user" maxlength="64" placeholder="postgres">
+
+                <label for="tent_pg_password">Password</label>
+                <input type="password" id="tent_pg_password" placeholder="password">
+
+                <label for="tent_pg_ssl_mode">SSL Mode</label>
+                <span class="field-hint">Use "require" for production, "prefer" for local development.</span>
+                <select id="tent_pg_ssl_mode">
+                    <option value="disable">disable</option>
+                    <option value="allow">allow</option>
+                    <option value="prefer" selected>prefer</option>
+                    <option value="require">require</option>
+                </select>
+            </div>
+
+            <div id="fields_sqlite" class="db-fields" style="display:none">
+                <label for="tent_sqlite_path">File Path</label>
+                <span class="field-hint">Absolute path to the .db file on the server.</span>
+                <input type="text" id="tent_sqlite_path" maxlength="500" placeholder="/path/to/database.db">
+
+                <label for="tent_sqlite_timeout">Timeout (sec)</label>
+                <input type="number" id="tent_sqlite_timeout" min="1" max="300" placeholder="30">
+            </div>
+
+            <div id="fields_csv" class="db-fields" style="display:none">
+                <label for="tent_csv_path">File Path</label>
+                <span class="field-hint">Absolute path to the .csv file on the server.</span>
+                <input type="text" id="tent_csv_path" maxlength="500" placeholder="/path/to/data.csv">
+
+                <label for="tent_csv_delimiter">Delimiter</label>
+                <span class="field-hint">Single character separator (comma, tab, semicolon).</span>
+                <input type="text" id="tent_csv_delimiter" maxlength="1" placeholder=",">
+
+                <label for="tent_csv_encoding">Encoding</label>
+                <span class="field-hint">File encoding. Most CSVs use utf-8.</span>
+                <input type="text" id="tent_csv_encoding" maxlength="32" placeholder="utf-8">
+            </div>
+
+            <div id="fields_mongodb" class="db-fields" style="display:none">
+                <label for="tent_mongo_uri">Connection URI</label>
+                <span class="field-hint">Full MongoDB connection string (e.g., mongodb://user:pass@host:27017).</span>
+                <input type="text" id="tent_mongo_uri" maxlength="500" placeholder="mongodb://localhost:27017">
+
+                <label for="tent_mongo_database">Database Name</label>
+                <span class="field-hint">The MongoDB database name on the server.</span>
+                <input type="text" id="tent_mongo_database" maxlength="64" placeholder="mydb">
+            </div>
+
+            <div class="modal-actions">
+                <button type="button" id="cancel_tent_btn" class="cancel-button">Cancel</button>
+                <button type="button" id="test_tent_btn" class="test-button">Test</button>
+                <button type="submit" class="submit-button">Add</button>
+            </div>
+        </form>
     </div>
 </div>
 {% endblock %}

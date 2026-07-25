@@ -1,15 +1,5 @@
 import { showToast } from "./base.js";
-
-interface UserOut {
-  user_id: number;
-  username: string;
-  email: string;
-  role: string;
-  company_id: number | null;
-  is_active: boolean;
-  user_created_at: string;
-  last_login: string | null;
-}
+import type { UserOut } from "./types.js";
 
 const tableBody =
   document.querySelector<HTMLTableSectionElement>("#users_table_body");

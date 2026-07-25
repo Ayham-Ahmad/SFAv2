@@ -5,7 +5,6 @@
 {% endblock %}
 
 {% block nav_list %}
-{% include "/partials/_sidebar_admin.html" %}
 {{ super() }}
 {% endblock %}
 
@@ -133,8 +132,8 @@
         </div>
     </div>
 
-    <!-- Card 3: Local LLM Config -->
-    <div class="settings-card">
+    <!-- Card 3: Local LLM Config (Ultra only) -->
+    <div class="settings-card" id="local_llm_card">
         <h3 class="settings-card-title">Local LLM</h3>
         <hr>
         <div class="form-grid">

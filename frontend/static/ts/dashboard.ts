@@ -1,10 +1,4 @@
-interface DashboardStatus {
-  active_users: number;
-  companies: number;
-  llm_cost: number;
-  active_databases: number;
-  total_interactions: number;
-}
+import type { DashboardStatus } from "./types.js";
 
 const cards: Record<string, HTMLDivElement> = {};
 const prev: Record<string, string> = {};

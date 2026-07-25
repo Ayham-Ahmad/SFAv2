@@ -5,7 +5,6 @@
 {% endblock %}
 
 {% block nav_list %}
-{% include "/partials/_sidebar_admin.html" %}
 {{ super() }}
 {% endblock %}
 
@@ -49,7 +48,7 @@
                 <li>Llama 3.1 8B</li>
             </ul>
             <div class="billing-card-footer">
-                <button type="button" class="billing-btn" data-action="downgrade" data-target="free">Downgrade</button>
+                <button type="button" class="billing-btn" data-action="downgrade" data-target="free" style="display:none">Downgrade</button>
             </div>
         </div>
 
@@ -71,7 +70,8 @@
                 <li>Llama 3.1 8B + 3.3 70B</li>
             </ul>
             <div class="billing-card-footer">
-                <button type="button" class="billing-btn primary" data-action="upgrade" data-target="pro">Upgrade</button>
+                <button type="button" class="billing-btn" data-action="upgrade" data-target="pro" style="display:none">Upgrade</button>
+                <button type="button" class="billing-btn" data-action="downgrade" data-target="pro" style="display:none">Downgrade</button>
             </div>
         </div>
 
@@ -92,7 +92,8 @@
                 <li>All Models + Local LLM</li>
             </ul>
             <div class="billing-card-footer">
-                <button type="button" class="billing-btn" data-action="upgrade" data-target="ultra">Upgrade</button>
+                <button type="button" class="billing-btn" data-action="upgrade" data-target="ultra" style="display:none">Upgrade</button>
+                <button type="button" class="billing-btn" data-action="downgrade" data-target="ultra" style="display:none">Downgrade</button>
             </div>
         </div>
     </div>

@@ -1,14 +1,5 @@
 import { showToast, confirmDoubleAction } from "./base.js";
-
-interface CompanyOut {
-  company_id: number;
-  company_name: string;
-  plan: string;
-  databases_count: number;
-  managers_count: number;
-  total_storage_mb: number;
-  company_created_at: string;
-}
+import type { CompanyOut } from "./types.js";
 
 const tableBody = document.querySelector<HTMLTableSectionElement>(
   "#companies_table_body",

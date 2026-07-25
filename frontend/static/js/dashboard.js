@@ -1,4 +1,3 @@
-"use strict";
 const cards = {};
 const prev = {};
 function initCards() {
@@ -63,3 +62,4 @@ document.addEventListener("DOMContentLoaded", async () => {
     await initialFetch();
     connectSSE();
 });
+export {};

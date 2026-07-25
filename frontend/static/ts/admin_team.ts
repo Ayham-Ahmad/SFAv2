@@ -1,28 +1,6 @@
 import { showToast, confirmDoubleAction } from "./base.js";
-
-interface UserOut {
-  user_id: number;
-  username: string;
-  email: string;
-  role: string;
-  company_id: number | null;
-  is_active: boolean;
-  user_created_at: string;
-  last_login: string | null;
-}
-
-interface CompanyOut {
-  company_id: number;
-  company_name: string;
-  plan: string;
-  managers_count: number;
-}
-
-const MANAGER_LIMITS: Record<string, number> = {
-  free: 2,
-  pro: 10,
-  ultra: 50,
-};
+import type { UserOut, CompanyOut } from "./types.js";
+import { MANAGER_LIMITS } from "./types.js";
 
 let currentUserId = 0;
 let managersLimit = 2;
@@ -99,7 +77,8 @@ async function loadUsers(): Promise<void> {
       return;
     }
 
-    for (const user of users) {
+    for (let i = 0; i < users.length; i++) {
+      const user = users[i];
       const tr = document.createElement("tr");
 
       const createdDate = new Date(user.user_created_at);
@@ -133,7 +112,7 @@ async function loadUsers(): Promise<void> {
           : user.email;
 
       tr.innerHTML = `
-        <td>${user.user_id}</td>
+        <td>${i + 1}</td>
         <td title="${user.username}">${username}</td>
         <td title="${user.email}">${email}</td>
         <td>${user.role}</td>

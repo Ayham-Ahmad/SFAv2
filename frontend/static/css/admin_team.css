@@ -3,7 +3,7 @@
   width: 100%;
 }
 
-#team_table th:nth-child(1) { width: 50px; }
+#team_table th:nth-child(1) { width: 40px; }
 #team_table th:nth-child(2) { width: 18%; }
 #team_table th:nth-child(3) { width: 20%; }
 #team_table th:nth-child(4) { width: 80px; }

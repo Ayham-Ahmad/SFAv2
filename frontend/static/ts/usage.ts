@@ -1,13 +1,5 @@
 import { showToast } from "./base.js";
-
-interface ModelUsage {
-  cost: number;
-  tokens: number;
-  calls: number;
-  feedback: number;
-  avg_response_time: number;
-  avg_memory_usage: number;
-}
+import type { ModelUsage } from "./types.js";
 
 const tableBody =
   document.querySelector<HTMLTableSectionElement>("#usage_table_body");

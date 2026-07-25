@@ -1,49 +1,11 @@
 import { showToast } from "./base.js";
-
-// ── Interfaces ────────────────────────────────────────────────────────────────
-
-interface GraphConfig {
-  graph_type: string;
-  title: string | null;
-  x_column: string | null;
-  x_format: string;
-  y_column: string | null;
-  y_format: string;
-  data_range_mode: string | null;
-  data_range_limit: number | null;
-}
-
-interface LocalLLMConfig {
-  enabled: boolean;
-  base_url: string;
-  model_name: string;
-  api_key: string | null;
-  context_window: number;
-}
-
-interface CompanySettings {
-  graph_config_1: GraphConfig;
-  graph_config_2: GraphConfig;
-  local_llm_config: LocalLLMConfig;
-}
-
-interface CompanyOut {
-  company_id: number;
-  company_name: string;
-  plan: string;
-  settings: CompanySettings;
-  databases_count: number;
-  managers_count: number;
-  total_tables_count: number;
-  total_storage_mb: number;
-  company_created_at: string;
-}
-
-const PLAN_LIMITS: Record<string, { dbs: number; managers: number; tables: number; storage_mb: number; allowed_models: string[] }> = {
-  free: { dbs: 1, managers: 2, tables: 20, storage_mb: 50, allowed_models: ["llama-3.1-8b-instant"] },
-  pro: { dbs: 5, managers: 10, tables: 100, storage_mb: 500, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"] },
-  ultra: { dbs: 20, managers: 50, tables: 1000, storage_mb: 5000, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "local-llm"] },
-};
+import type {
+  GraphConfig,
+  LocalLLMConfig,
+  CompanySettings,
+  CompanyOut,
+} from "./types.js";
+import { PLAN_LIMITS } from "./types.js";
 
 let companyData: CompanyOut | null = null;
 let activeGraphIndex: 1 | 2 = 1;
@@ -61,7 +23,7 @@ async function loadCompany(): Promise<void> {
   }
 
   companyData = await response.json();
-  populateAll(companyData);
+  if (companyData) populateAll(companyData);
   loadGraphForm(1);
 }
 
@@ -78,6 +40,9 @@ function populateAll(data: CompanyOut): void {
   if (createdAt) {
     createdAt.textContent = new Date(data.company_created_at).toLocaleDateString();
   }
+
+  const llmCard = document.getElementById("local_llm_card");
+  if (llmCard) llmCard.style.display = data.plan === "ultra" ? "" : "none";
 
   const llm = data.settings?.local_llm_config;
   if (llm) {
@@ -137,8 +102,8 @@ function loadGraphForm(idx: 1 | 2): void {
   if (graphNext) graphNext.style.opacity = idx === 2 ? "0.3" : "1";
 
   const saved = idx === 1
-    ? (companyData?.settings?.graph_config_1 as Record<string, unknown>) ?? {}
-    : (companyData?.settings?.graph_config_2 as Record<string, unknown>) ?? {};
+    ? (companyData?.settings?.graph_config_1 as unknown as Record<string, unknown>) ?? {}
+    : (companyData?.settings?.graph_config_2 as unknown as Record<string, unknown>) ?? {};
 
   const draft = graphDrafts[idx];
   const source = { ...saved, ...draft };
@@ -250,7 +215,7 @@ async function saveGraph(): Promise<void> {
   };
   const ok = await patchSettings(body);
   if (ok && companyData) {
-    (companyData.settings as Record<string, unknown>)[key] = { ...graphDrafts[activeGraphIndex] };
+    (companyData.settings as unknown as Record<string, unknown>)[key] = { ...graphDrafts[activeGraphIndex] };
   }
 }
 
@@ -274,18 +239,23 @@ async function saveLocalLLM(): Promise<void> {
 
 // ── Test Local LLM ────────────────────────────────────────────────────────────
 
-const testLlmBtn = document.getElementById("test_llm_btn");
+const testLlmBtn = document.getElementById("test_llm_btn") as HTMLButtonElement | null;
 testLlmBtn?.addEventListener("click", async () => {
   testLlmBtn.textContent = "Testing...";
   testLlmBtn.disabled = true;
 
-  const response = await fetch("/api/admin/company/test-local-llm", {
-    method: "POST",
-    credentials: "include",
-  });
+  try {
+    const response = await fetch("/api/admin/company/test-local-llm", {
+      method: "POST",
+      credentials: "include",
+    });
 
-  const data = await response.json();
-  showToast(data.message || "Test complete.", data.success ? "success" : "error");
+    const data = await response.json();
+    const msg = data.message || data.detail || "Unknown result.";
+    showToast(msg, response.ok && data.success !== false ? "success" : "error");
+  } catch {
+    showToast("Network error. Could not reach server.", "error");
+  }
 
   testLlmBtn.textContent = "Test Connection";
   testLlmBtn.disabled = false;

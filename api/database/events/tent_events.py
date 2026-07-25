@@ -36,6 +36,12 @@ class TentCRUD:
                         f"Plan limit reached. You can only have {limits['dbs']} databases."
                     )
 
+                existing = TentCRUD.get_by_name_and_company(db, data.get("db_name", ""), company_id)
+                if existing:
+                    raise ValueError(
+                        f"A database with the name '{data.get('db_name')}' already exists."
+                    )
+
                 company_old_snapshot = get_current_snapshot(company)
 
             else:
@@ -165,6 +171,14 @@ class TentCRUD:
     @staticmethod
     def get_by_name(db: Session, db_name: str):
         return db.query(TentDatabase).filter(TentDatabase.db_name == db_name).first()
+
+    @staticmethod
+    def get_by_name_and_company(db: Session, db_name: str, company_id: int):
+        return (
+            db.query(TentDatabase)
+            .filter(TentDatabase.db_name == db_name, TentDatabase.company_id == company_id)
+            .first()
+        )
 
     @staticmethod
     def get_all(db: Session) -> List[TentDatabase]:

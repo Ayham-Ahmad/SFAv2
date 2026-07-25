@@ -1,9 +1,5 @@
 import { showToast } from "./base.js";
-const PLAN_LIMITS = {
-    free: { dbs: 1, managers: 2, tables: 20, storage_mb: 50, allowed_models: ["llama-3.1-8b-instant"] },
-    pro: { dbs: 5, managers: 10, tables: 100, storage_mb: 500, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"] },
-    ultra: { dbs: 20, managers: 50, tables: 1000, storage_mb: 5000, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "local-llm"] },
-};
+import { PLAN_LIMITS } from "./types.js";
 let companyData = null;
 let activeGraphIndex = 1;
 let graphDrafts = { 1: {}, 2: {} };
@@ -16,7 +12,8 @@ async function loadCompany() {
         return;
     }
     companyData = await response.json();
-    populateAll(companyData);
+    if (companyData)
+        populateAll(companyData);
     loadGraphForm(1);
 }
 function populateAll(data) {
@@ -30,6 +27,9 @@ function populateAll(data) {
     if (createdAt) {
         createdAt.textContent = new Date(data.company_created_at).toLocaleDateString();
     }
+    const llmCard = document.getElementById("local_llm_card");
+    if (llmCard)
+        llmCard.style.display = data.plan === "ultra" ? "" : "none";
     const llm = data.settings?.local_llm_config;
     if (llm) {
         const cb = document.getElementById("llm_enabled");
@@ -210,12 +210,18 @@ const testLlmBtn = document.getElementById("test_llm_btn");
 testLlmBtn?.addEventListener("click", async () => {
     testLlmBtn.textContent = "Testing...";
     testLlmBtn.disabled = true;
-    const response = await fetch("/api/admin/company/test-local-llm", {
-        method: "POST",
-        credentials: "include",
-    });
-    const data = await response.json();
-    showToast(data.message || "Test complete.", data.success ? "success" : "error");
+    try {
+        const response = await fetch("/api/admin/company/test-local-llm", {
+            method: "POST",
+            credentials: "include",
+        });
+        const data = await response.json();
+        const msg = data.message || data.detail || "Unknown result.";
+        showToast(msg, response.ok && data.success !== false ? "success" : "error");
+    }
+    catch {
+        showToast("Network error. Could not reach server.", "error");
+    }
     testLlmBtn.textContent = "Test Connection";
     testLlmBtn.disabled = false;
 });

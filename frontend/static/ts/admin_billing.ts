@@ -1,12 +1,5 @@
 import { showToast } from "./base.js";
-
-// ── Interfaces ────────────────────────────────────────────────────────────────
-
-interface CompanyOut {
-  company_id: number;
-  company_name: string;
-  plan: string;
-}
+import type { CompanyOut } from "./types.js";
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -20,8 +13,7 @@ const PRICES: Record<string, { monthly: number; yearly: number }> = {
 
 const PLAN_ORDER = ["free", "pro", "ultra"];
 
-// ── Init ──────────────────────────────────────────────────────────────────────
-
+renderBilling();
 loadCompany();
 
 async function loadCompany(): Promise<void> {
@@ -56,12 +48,16 @@ function renderBilling(): void {
     const targetIdx = PLAN_ORDER.indexOf(target);
     const currentIdx = PLAN_ORDER.indexOf(currentPlan);
 
-    if (action === "upgrade") {
-      btn.disabled = targetIdx <= currentIdx;
-      btn.textContent = targetIdx <= currentIdx ? "Current Plan" : "Upgrade";
-    } else if (action === "downgrade") {
-      btn.disabled = targetIdx >= currentIdx;
-      btn.textContent = targetIdx >= currentIdx ? "Current Plan" : "Downgrade";
+    const isCurrent = targetIdx === currentIdx;
+    const isUpgrade = action === "upgrade" && targetIdx > currentIdx;
+    const isDowngrade = action === "downgrade" && targetIdx < currentIdx;
+
+    if (isCurrent || (!isUpgrade && !isDowngrade)) {
+      btn.style.display = "none";
+    } else {
+      btn.style.display = "";
+      btn.disabled = false;
+      btn.textContent = isUpgrade ? "Upgrade" : "Downgrade";
     }
   });
 

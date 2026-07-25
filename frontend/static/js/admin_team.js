@@ -1,9 +1,5 @@
 import { showToast, confirmDoubleAction } from "./base.js";
-const MANAGER_LIMITS = {
-    free: 2,
-    pro: 10,
-    ultra: 50,
-};
+import { MANAGER_LIMITS } from "./types.js";
 let currentUserId = 0;
 let managersLimit = 2;
 let managersCount = 0;
@@ -69,7 +65,8 @@ async function loadUsers() {
                 "<tr><td colspan='8'>No team members found.</td></tr>";
             return;
         }
-        for (const user of users) {
+        for (let i = 0; i < users.length; i++) {
+            const user = users[i];
             const tr = document.createElement("tr");
             const createdDate = new Date(user.user_created_at);
             const formattedCreated = createdDate.toLocaleDateString();
@@ -95,7 +92,7 @@ async function loadUsers() {
                 ? user.email.slice(0, 20) + "..."
                 : user.email;
             tr.innerHTML = `
-        <td>${user.user_id}</td>
+        <td>${i + 1}</td>
         <td title="${user.username}">${username}</td>
         <td title="${user.email}">${email}</td>
         <td>${user.role}</td>
