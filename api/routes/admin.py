@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from typing import List
 import sentry_sdk
+import httpx
 
 from ..deps import get_db, check_admin_access
-from ..database.models import User
+from ..database.models import User, TentDatabase, Company
 from ..database.schemas import (
     UserCreate, UserOut, UserUpdate, 
     TentCreate, TentOut, TentUpdate,
@@ -28,6 +30,34 @@ async def get_my_company(
     company = CompanyCRUD.get_by_id(db, current_user.company_id)
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
+
+    company.databases_count = db.query(func.count(TentDatabase.db_id)).filter(
+        TentDatabase.company_id == company.company_id,
+        TentDatabase.is_active == True,
+    ).scalar()
+
+    company.managers_count = db.query(func.count(User.user_id)).filter(
+        User.company_id == company.company_id,
+    ).scalar()
+
+    tents = db.query(TentDatabase).filter(
+        TentDatabase.company_id == company.company_id,
+        TentDatabase.is_active == True,
+    ).all()
+
+    total_tables = 0
+    total_storage = 0.0
+    for tent in tents:
+        schema = tent.cached_schema or {}
+        total_tables += schema.get("total_tables", 0)
+        if tent.db_type == "csv":
+            total_storage += schema.get("total_size_mb", 0.0)
+
+    company.total_tables_count = total_tables
+    company.total_storage_mb = round(total_storage, 2)
+
+    db.commit()
+    db.refresh(company)
     return company
 
 @router.patch("/company", response_model=CompanyOut)
@@ -36,8 +66,53 @@ async def update_my_company(
     current_user: User = Depends(check_admin_access),
     db: Session = Depends(get_db)
 ):
-    """Update company-wide settings (Theme, Graph Config, Metrics)."""
+    """Update company-wide settings."""
     return CompanyCRUD.update(db, current_user.company_id, request, actor_id=current_user.user_id)
+
+@router.post("/company/test-local-llm")
+async def test_local_llm(
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db)
+):
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    llm_config = (company.settings or {}).get("local_llm_config", {})
+    if not llm_config.get("enabled"):
+        raise HTTPException(status_code=400, detail="Local LLM is not enabled.")
+
+    base_url = llm_config.get("base_url", "").rstrip("/")
+    model_name = llm_config.get("model_name", "llama3")
+    api_key = llm_config.get("api_key")
+
+    headers = {"Content-Type": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    payload = {
+        "model": model_name,
+        "messages": [{"role": "user", "content": "Say OK"}],
+        "max_tokens": 5,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{base_url}/v1/chat/completions",
+                json=payload,
+                headers=headers,
+            )
+            if resp.status_code == 200:
+                return create_response(True, "Connection successful.")
+            else:
+                return create_response(False, f"Server returned {resp.status_code}: {resp.text[:200]}")
+    except httpx.ConnectError:
+        return create_response(False, f"Cannot connect to {base_url}. Is the server running?")
+    except httpx.TimeoutException:
+        return create_response(False, f"Connection to {base_url} timed out.")
+    except Exception as e:
+        return create_response(False, f"Error: {str(e)}")
 
 # --- USER MANAGEMENT ---
 

@@ -69,6 +69,14 @@ async def admin_team(
     return _page(request, "admin/team.html")
 
 
+@router.get("/admin/billing", response_class=HTMLResponse)
+async def admin_billing(
+    request: Request,
+    current_user: User = Depends(check_admin_access)
+):
+    return _page(request, "admin/billing.html")
+
+
 # ── Super admin ───────────────────────────────────────────────────────────────
 
 @router.get("/super-admin/dashboard", response_class=HTMLResponse)

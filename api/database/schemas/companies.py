@@ -7,16 +7,6 @@ from .base import BaseSchema
 from ...constants import AIModel
 from .tents import TentStatusSchema
 
-class TrafficLightConfig(BaseModel):
-    title: str = "Financial Health"
-    expression: Optional[str] = None
-    green_threshold: float = 1000.0
-    red_threshold: float = 0.0
-
-class Metrics(BaseModel):
-    metric_column: Optional[str] = None
-    metric_format: MetricFormat = MetricFormat.CURRENCY
-
 class GraphConfig(BaseModel):
     graph_type: GraphType = GraphType.BAR
     title: Optional[str] = "Performance Overview"
@@ -27,11 +17,15 @@ class GraphConfig(BaseModel):
     y_column: Optional[str] = None
     y_format: MetricFormat = MetricFormat.CURRENCY
     
-    x_secondary_column: Optional[str] = None
-    x_secondary_format: MetricFormat = MetricFormat.TEXT
-    
     data_range_mode: Optional[str] = "all"
     data_range_limit: Optional[int] = 12
+
+class LocalLLMConfig(BaseModel):
+    enabled: bool = False
+    base_url: str = "http://localhost:11434"
+    model_name: str = "llama3"
+    api_key: Optional[str] = None
+    context_window: int = 8192
 
 class CompanyTentSettings(BaseModel):
     total_allowed: int = 1
@@ -43,12 +37,11 @@ class CompanyManagerSettings(BaseModel):
     current_count: int = 1
 
 class CompanySettings(BaseModel):
-    traffic_light_config: TrafficLightConfig = Field(default_factory=TrafficLightConfig)
-    metrics_config: Metrics = Field(default_factory=Metrics)
-    graph_config: GraphConfig = Field(default_factory=GraphConfig)
+    graph_config_1: GraphConfig = Field(default_factory=GraphConfig)
+    graph_config_2: GraphConfig = Field(default_factory=GraphConfig)
+    local_llm_config: LocalLLMConfig = Field(default_factory=LocalLLMConfig)
     tent_config: CompanyTentSettings = Field(default_factory=CompanyTentSettings)
-    manager_config: CompanyManagerSettings = Field(default_factory=CompanyManagerSettings) # Added
-    allowed_models: List[AIModel] = [] 
+    manager_config: CompanyManagerSettings = Field(default_factory=CompanyManagerSettings)
     
 class CompanyBase(BaseSchema):
     company_name: str
@@ -98,23 +91,44 @@ class CompanyOut(CompanyBase):
         if settings is None and isinstance(data, dict):
             settings = data.get('settings')
 
+        managers_count = getattr(data, 'managers_count', None)
+        if managers_count is None and isinstance(data, dict):
+            managers_count = data.get('managers_count', 0)
+
+        databases_count = getattr(data, 'databases_count', None)
+        if databases_count is None and isinstance(data, dict):
+            databases_count = data.get('databases_count', 0)
+
+        tables_count = getattr(data, 'total_tables_count', None)
+        if tables_count is None and isinstance(data, dict):
+            tables_count = data.get('total_tables_count', 0)
+
+        storage_mb = getattr(data, 'total_storage_mb', None)
+        if storage_mb is None and isinstance(data, dict):
+            storage_mb = data.get('total_storage_mb', 0.0)
+
         if plan and settings:
             limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[CompanyPlan.FREE])
 
             if isinstance(settings, dict):
                 tent_config = settings.get('tent_config')
-                if isinstance(tent_config, dict):
-                    tent_config['total_allowed'] = limits['dbs']
+                if not isinstance(tent_config, dict):
+                    tent_config = {}
+                    settings['tent_config'] = tent_config
+                tent_config['total_allowed'] = limits['dbs']
+                tent_config['current_count'] = databases_count
 
                 manager_config = settings.get('manager_config')
-                if isinstance(manager_config, dict):
-                    manager_config['total_allowed'] = limits['managers']
-
-                settings['allowed_models'] = limits['allowed_models']
+                if not isinstance(manager_config, dict):
+                    manager_config = {}
+                    settings['manager_config'] = manager_config
+                manager_config['total_allowed'] = limits['managers']
+                manager_config['current_count'] = managers_count
             else:
                 settings.tent_config.total_allowed = limits['dbs']
+                settings.tent_config.current_count = databases_count
                 settings.manager_config.total_allowed = limits['managers']
-                settings.allowed_models = limits['allowed_models']
+                settings.manager_config.current_count = managers_count
 
         return data
     

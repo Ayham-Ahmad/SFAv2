@@ -76,13 +76,18 @@ async function loadUsers() {
             const lastLogin = user.last_login
                 ? new Date(user.last_login).toLocaleDateString()
                 : "Never";
-            const status = user.is_active
-                ? '<span style="color:#869c74">Active</span>'
-                : '<span style="color:#ff6b6b">Inactive</span>';
             const isSelf = user.user_id === currentUserId;
             const deleteBtn = isSelf
                 ? '<span style="color:#555">—</span>'
                 : `<button class="delete-button" data-id="${user.user_id}">Delete</button>`;
+            const statusCell = isSelf
+                ? `<span style="color:#869c74">Active</span>`
+                : `<div class="status-toggle">
+             <span class="status-label ${user.is_active ? "active" : "inactive"}">${user.is_active ? "Active" : "Inactive"}</span>
+             <button class="toggle-switch ${user.is_active ? "active" : ""}" data-id="${user.user_id}" data-active="${user.is_active}">
+               <span class="toggle-knob"></span>
+             </button>
+           </div>`;
             const username = user.username.length > 20
                 ? user.username.slice(0, 20) + "..."
                 : user.username;
@@ -94,7 +99,7 @@ async function loadUsers() {
         <td title="${user.username}">${username}</td>
         <td title="${user.email}">${email}</td>
         <td>${user.role}</td>
-        <td>${status}</td>
+        <td>${statusCell}</td>
         <td>${lastLogin}</td>
         <td>${formattedCreated}</td>
         <td>${deleteBtn}</td>
@@ -111,8 +116,7 @@ async function loadUsers() {
                     });
                     if (res.ok) {
                         showToast("Member removed.", "success");
-                        managersCount = Math.max(0, managersCount - 1);
-                        updateAddButton();
+                        await loadCompany();
                         loadUsers();
                     }
                     else {
@@ -120,6 +124,49 @@ async function loadUsers() {
                         showToast(data.detail || "Failed to remove member.", "error");
                     }
                 });
+            });
+        });
+        tableBody.querySelectorAll(".toggle-switch").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const userId = Number(btn.dataset.id);
+                const isActive = btn.dataset.active === "true";
+                if (isActive) {
+                    confirmDoubleAction("Deactivate this team member?", async () => {
+                        const res = await fetch(`/api/admin/users/${userId}`, {
+                            method: "PATCH",
+                            credentials: "include",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ is_active: false }),
+                        });
+                        if (res.ok) {
+                            showToast("Member deactivated.", "success");
+                            await loadCompany();
+                            loadUsers();
+                        }
+                        else {
+                            const data = await res.json();
+                            showToast(data.detail || "Failed to deactivate member.", "error");
+                        }
+                    }, "Deactivate");
+                }
+                else {
+                    fetch(`/api/admin/users/${userId}`, {
+                        method: "PATCH",
+                        credentials: "include",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ is_active: true }),
+                    }).then(async (res) => {
+                        if (res.ok) {
+                            showToast("Member activated.", "success");
+                            await loadCompany();
+                            loadUsers();
+                        }
+                        else {
+                            const data = await res.json();
+                            showToast(data.detail || "Failed to activate member.", "error");
+                        }
+                    });
+                }
             });
         });
     }
@@ -144,8 +191,7 @@ async function handleSubmit(e) {
     if (response.ok) {
         showToast("Member added.", "success");
         closeModal();
-        managersCount++;
-        updateAddButton();
+        await loadCompany();
         loadUsers();
     }
     else {

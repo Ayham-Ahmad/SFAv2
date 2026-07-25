@@ -1,16 +1,6 @@
 import { showToast } from "./base.js";
 
-interface TrafficLightConfig {
-  title: string;
-  expression: string | null;
-  green_threshold: number;
-  red_threshold: number;
-}
-
-interface MetricsConfig {
-  metric_column: string | null;
-  metric_format: string;
-}
+// ── Interfaces ────────────────────────────────────────────────────────────────
 
 interface GraphConfig {
   graph_type: string;
@@ -19,16 +9,22 @@ interface GraphConfig {
   x_format: string;
   y_column: string | null;
   y_format: string;
-  x_secondary_column: string | null;
-  x_secondary_format: string;
   data_range_mode: string | null;
   data_range_limit: number | null;
 }
 
+interface LocalLLMConfig {
+  enabled: boolean;
+  base_url: string;
+  model_name: string;
+  api_key: string | null;
+  context_window: number;
+}
+
 interface CompanySettings {
-  traffic_light_config: TrafficLightConfig;
-  metrics_config: MetricsConfig;
-  graph_config: GraphConfig;
+  graph_config_1: GraphConfig;
+  graph_config_2: GraphConfig;
+  local_llm_config: LocalLLMConfig;
 }
 
 interface CompanyOut {
@@ -38,13 +34,24 @@ interface CompanyOut {
   settings: CompanySettings;
   databases_count: number;
   managers_count: number;
+  total_tables_count: number;
   total_storage_mb: number;
   company_created_at: string;
 }
 
+const PLAN_LIMITS: Record<string, { dbs: number; managers: number; tables: number; storage_mb: number; allowed_models: string[] }> = {
+  free: { dbs: 1, managers: 2, tables: 20, storage_mb: 50, allowed_models: ["llama-3.1-8b-instant"] },
+  pro: { dbs: 5, managers: 10, tables: 100, storage_mb: 500, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"] },
+  ultra: { dbs: 20, managers: 50, tables: 1000, storage_mb: 5000, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "local-llm"] },
+};
+
 let companyData: CompanyOut | null = null;
+let activeGraphIndex: 1 | 2 = 1;
+let graphDrafts: { 1: Record<string, unknown>; 2: Record<string, unknown> } = { 1: {}, 2: {} };
 
 loadCompany();
+
+// ── Load & Populate ───────────────────────────────────────────────────────────
 
 async function loadCompany(): Promise<void> {
   const response = await fetch("/api/admin/company", { credentials: "include" });
@@ -55,12 +62,11 @@ async function loadCompany(): Promise<void> {
 
   companyData = await response.json();
   populateAll(companyData);
+  loadGraphForm(1);
 }
 
 function populateAll(data: CompanyOut): void {
-  // Card 1: Company Info
-  const nameInput = document.getElementById("company_name") as HTMLInputElement;
-  if (nameInput) nameInput.value = data.company_name;
+  setInputValue("company_name", data.company_name);
 
   const planBadge = document.getElementById("plan_badge");
   if (planBadge) {
@@ -73,79 +79,136 @@ function populateAll(data: CompanyOut): void {
     createdAt.textContent = new Date(data.company_created_at).toLocaleDateString();
   }
 
-  // Card 2: Traffic Light
-  const tl = data.settings?.traffic_light_config;
-  if (tl) {
-    setInputValue("tl_title", tl.title ?? "");
-    setInputValue("tl_expression", tl.expression ?? "");
-    setInputValue("tl_green", tl.green_threshold);
-    setInputValue("tl_red", tl.red_threshold);
+  const llm = data.settings?.local_llm_config;
+  if (llm) {
+    const cb = document.getElementById("llm_enabled") as HTMLInputElement;
+    if (cb) cb.checked = llm.enabled;
+    setInputValue("llm_base_url", llm.base_url);
+    setInputValue("llm_model_name", llm.model_name);
+    setInputValue("llm_api_key", llm.api_key ?? "");
+    setInputValue("llm_context_window", llm.context_window);
   }
 
-  // Card 3: Metrics
-  const m = data.settings?.metrics_config;
-  if (m) {
-    setInputValue("metric_column", m.metric_column ?? "");
-    setSelectValue("metric_format", m.metric_format);
-  }
+  renderLimits(data);
+}
 
-  // Card 4: Graph
-  const g = data.settings?.graph_config;
-  if (g) {
-    setSelectValue("graph_type", g.graph_type);
-    setInputValue("graph_title", g.title ?? "");
-    setInputValue("graph_x_column", g.x_column ?? "");
-    setSelectValue("graph_x_format", g.x_format);
-    setInputValue("graph_y_column", g.y_column ?? "");
-    setSelectValue("graph_y_format", g.y_format);
-    setInputValue("graph_x2_column", g.x_secondary_column ?? "");
-    setSelectValue("graph_x2_format", g.x_secondary_format);
-    setSelectValue("graph_range_mode", g.data_range_mode ?? "all");
-    setInputValue("graph_range_limit", g.data_range_limit ?? 12);
-    toggleRangeLimit();
-  }
+function renderLimits(data: CompanyOut): void {
+  const limits = PLAN_LIMITS[data.plan] ?? PLAN_LIMITS["free"];
 
-  // Card 5: Limits
-  const limits = document.getElementById("limit_dbs");
-  if (limits) {
-    const tentConfig = data.settings?.tent_config;
-    const managerConfig = data.settings?.manager_config;
-    const limitsData = PLAN_LIMITS[data.plan] ?? PLAN_LIMITS["free"];
+  setText("limit_dbs", `${data.databases_count}/${limits.dbs}`);
+  setText("limit_managers", `${data.managers_count}/${limits.managers}`);
+  setText("limit_tables", `${data.total_tables_count ?? 0}/${limits.tables}`);
+  setText("limit_storage", `${(data.total_storage_mb ?? 0).toFixed(1)}/${limits.storage_mb} MB`);
 
-    setText("limit_dbs", `${tentConfig?.current_count ?? data.databases_count}/${tentConfig?.total_allowed ?? limitsData.dbs}`);
-    setText("limit_managers", `${managerConfig?.current_count ?? data.managers_count}/${managerConfig?.total_allowed ?? limitsData.managers}`);
-    setText("limit_tables", `${limitsData.tables}`);
-    setText("limit_storage", `${limitsData.storage_mb} MB`);
-
-    const pillsContainer = document.getElementById("model_pills");
-    if (pillsContainer) {
-      pillsContainer.innerHTML = "";
-      const models: string[] = limitsData.allowed_models ?? [];
-      for (const model of models) {
-        const pill = document.createElement("span");
-        pill.className = "model-pill";
-        pill.textContent = model;
-        pillsContainer.appendChild(pill);
-      }
+  const pillsContainer = document.getElementById("model_pills");
+  if (pillsContainer) {
+    pillsContainer.innerHTML = "";
+    for (const model of limits.allowed_models) {
+      const pill = document.createElement("span");
+      pill.className = "model-pill";
+      pill.textContent = model;
+      pillsContainer.appendChild(pill);
     }
   }
 }
 
-const PLAN_LIMITS: Record<string, { dbs: number; managers: number; tables: number; storage_mb: number; allowed_models: string[] }> = {
-  free: { dbs: 1, managers: 2, tables: 20, storage_mb: 50, allowed_models: ["llama-3.1-8b-instant"] },
-  pro: { dbs: 5, managers: 10, tables: 100, storage_mb: 500, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"] },
-  ultra: { dbs: 20, managers: 50, tables: 1000, storage_mb: 5000, allowed_models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "local-llm"] },
-};
+// ── Graph 1/2 Navigation ──────────────────────────────────────────────────────
 
-// ── Save handlers ──────────────────────────────────────────────────────────────
+const graphPrev = document.getElementById("graph_prev");
+const graphNext = document.getElementById("graph_next");
+
+graphPrev?.addEventListener("click", () => {
+  saveGraphDraft();
+  activeGraphIndex = 1;
+  loadGraphForm(1);
+});
+
+graphNext?.addEventListener("click", () => {
+  saveGraphDraft();
+  activeGraphIndex = 2;
+  loadGraphForm(2);
+});
+
+function loadGraphForm(idx: 1 | 2): void {
+  const label = document.getElementById("graph_label");
+  if (label) label.textContent = String(idx);
+
+  if (graphPrev) graphPrev.style.opacity = idx === 1 ? "0.3" : "1";
+  if (graphNext) graphNext.style.opacity = idx === 2 ? "0.3" : "1";
+
+  const saved = idx === 1
+    ? (companyData?.settings?.graph_config_1 as Record<string, unknown>) ?? {}
+    : (companyData?.settings?.graph_config_2 as Record<string, unknown>) ?? {};
+
+  const draft = graphDrafts[idx];
+  const source = { ...saved, ...draft };
+
+  setSelectValue("graph_type", (source.graph_type as string) ?? "bar");
+  setInputValue("graph_title", (source.title as string) ?? "");
+  setInputValue("graph_x_column", (source.x_column as string) ?? "");
+  setSelectValue("graph_x_format", (source.x_format as string) ?? "text");
+  setInputValue("graph_y_column", (source.y_column as string) ?? "");
+  setSelectValue("graph_y_format", (source.y_format as string) ?? "currency");
+  setSelectValue("graph_range_mode", (source.data_range_mode as string) ?? "all");
+  setInputValue("graph_range_limit", (source.data_range_limit as number) ?? 12);
+
+  applyGraphFieldVisibility();
+}
+
+function saveGraphDraft(): void {
+  const idx = activeGraphIndex;
+  graphDrafts[idx] = {
+    graph_type: getSelectVal("graph_type"),
+    title: getVal("graph_title") || null,
+    x_column: getVal("graph_x_column") || null,
+    x_format: getSelectVal("graph_x_format"),
+    y_column: getVal("graph_y_column") || null,
+    y_format: getSelectVal("graph_y_format"),
+    data_range_mode: getSelectVal("graph_range_mode"),
+    data_range_limit: getNum("graph_range_limit"),
+  };
+}
+
+// ── Graph conditional fields ──────────────────────────────────────────────────
+
+const graphTypeSelect = document.getElementById("graph_type") as HTMLSelectElement;
+graphTypeSelect?.addEventListener("change", applyGraphFieldVisibility);
+
+function applyGraphFieldVisibility(): void {
+  const type = graphTypeSelect?.value ?? "bar";
+  const isPie = type === "pie";
+
+  document.querySelectorAll<HTMLElement>("[data-graph-for]").forEach((el) => {
+    const rule = el.getAttribute("data-graph-for")!;
+    if (rule === "all") {
+      el.style.display = "";
+    } else if (rule === "pie") {
+      el.style.display = isPie ? "" : "none";
+    } else if (rule === "!pie") {
+      el.style.display = isPie ? "none" : "";
+    }
+  });
+
+  toggleRangeLimit();
+}
+
+const rangeMode = document.getElementById("graph_range_mode") as HTMLSelectElement;
+rangeMode?.addEventListener("change", toggleRangeLimit);
+
+function toggleRangeLimit(): void {
+  const group = document.getElementById("range_limit_group");
+  const mode = rangeMode?.value;
+  if (group) group.style.display = mode === "limit" ? "flex" : "none";
+}
+
+// ── Save handlers ─────────────────────────────────────────────────────────────
 
 document.querySelectorAll<HTMLButtonElement>(".settings-save").forEach((btn) => {
   btn.addEventListener("click", () => {
     const card = btn.getAttribute("data-card");
     if (card === "company") saveCompanyInfo();
-    else if (card === "traffic_light") saveTrafficLight();
-    else if (card === "metrics") saveMetrics();
     else if (card === "graph") saveGraph();
+    else if (card === "local_llm") saveLocalLLM();
   });
 });
 
@@ -168,7 +231,7 @@ async function patchSettings(body: Record<string, unknown>): Promise<boolean> {
 }
 
 async function saveCompanyInfo(): Promise<void> {
-  const name = (document.getElementById("company_name") as HTMLInputElement)?.value.trim();
+  const name = getVal("company_name");
   if (!name) {
     showToast("Company name cannot be empty.", "error");
     return;
@@ -177,66 +240,58 @@ async function saveCompanyInfo(): Promise<void> {
   if (ok && companyData) companyData.company_name = name;
 }
 
-async function saveTrafficLight(): Promise<void> {
-  const body = {
-    settings: {
-      traffic_light_config: {
-        title: getVal("tl_title"),
-        expression: getVal("tl_expression") || null,
-        green_threshold: getNum("tl_green"),
-        red_threshold: getNum("tl_red"),
-      },
-    },
-  };
-  await patchSettings(body);
-}
-
-async function saveMetrics(): Promise<void> {
-  const body = {
-    settings: {
-      metrics_config: {
-        metric_column: getVal("metric_column") || null,
-        metric_format: getSelectVal("metric_format"),
-      },
-    },
-  };
-  await patchSettings(body);
-}
-
 async function saveGraph(): Promise<void> {
+  saveGraphDraft();
+  const key = `graph_config_${activeGraphIndex}`;
   const body = {
     settings: {
-      graph_config: {
-        graph_type: getSelectVal("graph_type"),
-        title: getVal("graph_title") || null,
-        x_column: getVal("graph_x_column") || null,
-        x_format: getSelectVal("graph_x_format"),
-        y_column: getVal("graph_y_column") || null,
-        y_format: getSelectVal("graph_y_format"),
-        x_secondary_column: getVal("graph_x2_column") || null,
-        x_secondary_format: getSelectVal("graph_x2_format"),
-        data_range_mode: getSelectVal("graph_range_mode"),
-        data_range_limit: getNum("graph_range_limit"),
-      },
+      [key]: graphDrafts[activeGraphIndex],
     },
   };
-  await patchSettings(body);
-}
-
-// ── Range limit toggle ─────────────────────────────────────────────────────────
-
-const rangeMode = document.getElementById("graph_range_mode") as HTMLSelectElement;
-rangeMode?.addEventListener("change", toggleRangeLimit);
-
-function toggleRangeLimit(): void {
-  const group = document.getElementById("range_limit_group");
-  const mode = (document.getElementById("graph_range_mode") as HTMLSelectElement)?.value;
-  if (group) {
-    group.style.display = mode === "limit" ? "flex" : "none";
+  const ok = await patchSettings(body);
+  if (ok && companyData) {
+    (companyData.settings as Record<string, unknown>)[key] = { ...graphDrafts[activeGraphIndex] };
   }
 }
 
-// ── Helpers ────────────────────────────────────────────────────────────────────
+async function saveLocalLLM(): Promise<void> {
+  const body = {
+    settings: {
+      local_llm_config: {
+        enabled: (document.getElementById("llm_enabled") as HTMLInputElement)?.checked ?? false,
+        base_url: getVal("llm_base_url") || "http://localhost:11434",
+        model_name: getVal("llm_model_name") || "llama3",
+        api_key: getVal("llm_api_key") || null,
+        context_window: getNum("llm_context_window") || 8192,
+      },
+    },
+  };
+  const ok = await patchSettings(body);
+  if (ok && companyData) {
+    companyData.settings.local_llm_config = body.settings.local_llm_config as LocalLLMConfig;
+  }
+}
+
+// ── Test Local LLM ────────────────────────────────────────────────────────────
+
+const testLlmBtn = document.getElementById("test_llm_btn");
+testLlmBtn?.addEventListener("click", async () => {
+  testLlmBtn.textContent = "Testing...";
+  testLlmBtn.disabled = true;
+
+  const response = await fetch("/api/admin/company/test-local-llm", {
+    method: "POST",
+    credentials: "include",
+  });
+
+  const data = await response.json();
+  showToast(data.message || "Test complete.", data.success ? "success" : "error");
+
+  testLlmBtn.textContent = "Test Connection";
+  testLlmBtn.disabled = false;
+});
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
 
 function setInputValue(id: string, value: string | number): void {
   const el = document.getElementById(id) as HTMLInputElement;

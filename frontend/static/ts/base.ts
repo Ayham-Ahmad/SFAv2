@@ -20,13 +20,28 @@ async function initializeNav(): Promise<void> {
   const partialMap: Record<string, string> = {
     superadmin: "/partials/_sidebar_superadmin.html",
     admin: "/partials/_sidebar_admin.html",
+    manager: "/partials/_sidebar_manager.html",
   };
 
-  const path = partialMap[role] || "";
+  const path = partialMap[role];
+  if (path) {
+    const partialResponse = await fetch(path);
+    if (partialResponse.ok) {
+      navBody.innerHTML = await partialResponse.text();
+    }
+  }
 
-  const partialResponse = await fetch(path);
-  if (partialResponse.ok) {
-    navBody.innerHTML = await partialResponse.text();
+  if (data.company_name) {
+    const storedUser = localStorage.getItem("user");
+    if (storedUser) {
+      const parsed = JSON.parse(storedUser);
+      parsed.user.company_name = data.company_name;
+      localStorage.setItem("user", JSON.stringify(parsed));
+    }
+    const companyTag = document.getElementById("company_tag");
+    if (companyTag) {
+      companyTag.textContent = data.company_name;
+    }
   }
 }
 
@@ -97,6 +112,7 @@ export function showToast(message: string, type: "success" | "error"): void {
 export function confirmDoubleAction(
   message: string,
   onConfirm: () => void,
+  label: string = "Delete",
 ): void {
   const modal = document.getElementById("global_confirm_modal");
   const msgEl = document.getElementById("confirm_message");
@@ -106,7 +122,7 @@ export function confirmDoubleAction(
   if (!modal || !msgEl || !cancelBtn || !actionBtn) return;
 
   msgEl.textContent = message;
-  actionBtn.textContent = "Delete";
+  actionBtn.textContent = label;
   modal.style.display = "flex";
 
   let clickCount = 0;

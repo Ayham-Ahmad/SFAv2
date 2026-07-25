@@ -78,7 +78,12 @@ class CompanyCRUD:
 
             for key, value in data.items():
                 if hasattr(company_record, key):
-                    setattr(company_record, key, value)
+                    if key == "settings" and isinstance(value, dict):
+                        existing = company_record.settings or {}
+                        merged = {**existing, **value}
+                        setattr(company_record, key, merged)
+                    else:
+                        setattr(company_record, key, value)
 
             record_modification(
                 db,

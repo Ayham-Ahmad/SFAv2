@@ -48,6 +48,8 @@ async def chat_endpoint(
     plan  = PLAN_LIMITS.get(company.plan, {})
     model = plan.get("allowed_models", [])[-1]  ### use the best model the plan allows
 
+    local_llm_config = (company.settings or {}).get("local_llm_config") if company.settings else None
+
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if not session:
         session = SessionCRUD.create(db, current_user.user_id)
@@ -63,6 +65,7 @@ async def chat_endpoint(
         company_id=current_user.company_id,
         user_id=current_user.user_id,
         session_id=session.session_id,
+        local_llm_config=local_llm_config,
     )
 
     answer_text, usage_metrics, graph_data = await run_task(agent, http_request)

@@ -10,11 +10,26 @@ async function initializeNav() {
     const partialMap = {
         superadmin: "/partials/_sidebar_superadmin.html",
         admin: "/partials/_sidebar_admin.html",
+        manager: "/partials/_sidebar_manager.html",
     };
-    const path = partialMap[role] || "";
-    const partialResponse = await fetch(path);
-    if (partialResponse.ok) {
-        navBody.innerHTML = await partialResponse.text();
+    const path = partialMap[role];
+    if (path) {
+        const partialResponse = await fetch(path);
+        if (partialResponse.ok) {
+            navBody.innerHTML = await partialResponse.text();
+        }
+    }
+    if (data.company_name) {
+        const storedUser = localStorage.getItem("user");
+        if (storedUser) {
+            const parsed = JSON.parse(storedUser);
+            parsed.user.company_name = data.company_name;
+            localStorage.setItem("user", JSON.stringify(parsed));
+        }
+        const companyTag = document.getElementById("company_tag");
+        if (companyTag) {
+            companyTag.textContent = data.company_name;
+        }
     }
 }
 const storedUser = localStorage.getItem("user");
@@ -65,7 +80,7 @@ export function showToast(message, type) {
         }, 3000);
     }
 }
-export function confirmDoubleAction(message, onConfirm) {
+export function confirmDoubleAction(message, onConfirm, label = "Delete") {
     const modal = document.getElementById("global_confirm_modal");
     const msgEl = document.getElementById("confirm_message");
     const cancelBtn = document.getElementById("confirm_cancel_btn");
@@ -73,7 +88,7 @@ export function confirmDoubleAction(message, onConfirm) {
     if (!modal || !msgEl || !cancelBtn || !actionBtn)
         return;
     msgEl.textContent = message;
-    actionBtn.textContent = "Delete";
+    actionBtn.textContent = label;
     modal.style.display = "flex";
     let clickCount = 0;
     const handleAction = () => {

@@ -16,12 +16,13 @@ from api.config import settings
 
 class SFA:
 
-    def __init__(self, user_query: str, db: Session, company_id: int, user_id: int = None, session_id: int = None):
+    def __init__(self, user_query: str, db: Session, company_id: int, user_id: int = None, session_id: int = None, local_llm_config: dict = None):
         self.user_query = user_query
         self.db = db
         self.company_id = company_id
         self.user_id = user_id
         self.session_id = session_id
+        self.local_llm_config = local_llm_config
         self.max_iterations = settings.MAX_ITERATIONS
         self.usage_metrics = get_usage_metrics_dict()
         self.last_retrieval_results = None
@@ -140,7 +141,8 @@ class SFA:
                 model=AIModel.LLAMA_33_70B, 
                 usage_metrics=self.usage_metrics,
                 user_query=self.user_query,
-                scratchpad=scratchpad
+                scratchpad=scratchpad,
+                local_llm_config=self.local_llm_config,
             )
             print(f"\nAgent output result: {llm_raw_output}\n")
             

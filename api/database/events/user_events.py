@@ -63,7 +63,6 @@ class UserCRUD:
 
     @staticmethod
     def get_by_username(db: Session, username: str) -> Optional[User]:
-        print(User.username, username)
         return db.query(User).filter(User.username == username).first()
 
     @staticmethod

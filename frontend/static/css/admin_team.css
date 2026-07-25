@@ -1,3 +1,23 @@
+#team_table {
+  table-layout: fixed;
+  width: 100%;
+}
+
+#team_table th:nth-child(1) { width: 50px; }
+#team_table th:nth-child(2) { width: 18%; }
+#team_table th:nth-child(3) { width: 20%; }
+#team_table th:nth-child(4) { width: 80px; }
+#team_table th:nth-child(5) { width: 140px; }
+#team_table th:nth-child(6) { width: 100px; }
+#team_table th:nth-child(7) { width: 100px; }
+#team_table th:nth-child(8) { width: 90px; }
+
+#team_table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 #add_member_modal label {
   display: block;
   margin-top: 12px;
@@ -20,4 +40,59 @@
 
 .header-actions {
   justify-content: space-between;
+}
+
+.status-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.status-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.status-label.active {
+  color: #869c74;
+}
+
+.status-label.inactive {
+  color: #ff6b6b;
+}
+
+.toggle-switch {
+  width: 36px;
+  height: 20px;
+  background-color: #ff6b6b;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+  position: relative;
+  transition: background-color 0.3s;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.toggle-switch.active {
+  background-color: #869c74;
+}
+
+.toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  background-color: #e5e7eb;
+  border-radius: 50%;
+  transition: left 0.3s;
+}
+
+.toggle-switch.active .toggle-knob {
+  left: 18px;
+}
+
+.toggle-switch:hover {
+  opacity: 0.85;
 }

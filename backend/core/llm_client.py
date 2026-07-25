@@ -8,6 +8,7 @@ from api.config import settings
 from api.constants import AIModel
 from ..utils.calculating import extract_tokens
 from ..services.prompts import FallBackPrompt
+from .local_llm_client import call_local_llm
 
 client = AsyncGroq(api_key=settings.GROQ_API_KEY)
 
@@ -17,8 +18,13 @@ async def call_llm(
     usage_metrics: Dict[str, Any], 
     temperature: float = 0.0, 
     max_tokens: int = 2048,
-    stop: Optional[list[str]] = None
+    stop: Optional[list[str]] = None,
+    local_llm_config: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, Dict[str, Any]]:
+
+    if model == AIModel.LOCAL_LLM and local_llm_config and local_llm_config.get("enabled"):
+        return await call_local_llm(prompt, local_llm_config, usage_metrics, temperature, max_tokens, stop)
+
     try:
         params = {
             "model": model,
@@ -45,7 +51,18 @@ async def call_llm(
         sentry_sdk.capture_exception(e)
         return "Final Answer: I encountered a technical issue connecting to my core services. Please try again shortly.", usage_metrics
     
-async def call_agent(prompt: str, model: str, usage_metrics: Dict[str, Any], user_query: str = "", scratchpad: str = "") -> Tuple[str, Dict[str, Any]]:    
+async def call_agent(
+    prompt: str, 
+    model: str, 
+    usage_metrics: Dict[str, Any], 
+    user_query: str = "", 
+    scratchpad: str = "",
+    local_llm_config: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, Dict[str, Any]]:
+
+    if model == AIModel.LOCAL_LLM and local_llm_config and local_llm_config.get("enabled"):
+        return await call_local_llm(prompt, local_llm_config, usage_metrics, temperature=0.0, max_tokens=800, stop=["Observation:", "\nObservation:"])
+
     try:
         llm = ChatGroq(
             api_key=settings.GROQ_API_KEY,
