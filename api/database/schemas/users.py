@@ -31,3 +31,4 @@ class UserOut(UserBase):
     user_created_at: datetime
     last_login: Optional[datetime] = None
     ui_prefs: UserPreferences = Field(default_factory=UserPreferences)
+    avatar: Optional[str] = None

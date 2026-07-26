@@ -7,6 +7,7 @@ export interface UserOut {
   is_active: boolean;
   user_created_at: string;
   last_login: string | null;
+  avatar: string | null;
 }
 
 export interface GraphConfig {

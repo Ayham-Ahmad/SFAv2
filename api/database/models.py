@@ -15,6 +15,7 @@ class User(Base):
     hashed_password = Column(String)
     role = Column(String)
     ui_prefs = Column(JSON, default=dict)
+    avatar = Column(String, nullable=True)
     
     is_active = Column(Boolean, default=True)
     last_login = Column(DateTime, nullable=True)
@@ -37,6 +38,7 @@ class Company(Base):
     company_name = Column(String, unique=True, index=True)
     plan = Column(String, default="free")
     settings = Column(JSON, default=dict)
+    logo = Column(String, nullable=True)
     databases_count = Column(Integer, default=0)
     total_tables_count = Column(Integer, default=0)
     total_storage_mb = Column(Float, default=0)

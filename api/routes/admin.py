@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List
@@ -14,6 +14,7 @@ from ..database.schemas import (
 )
 from ..database.events import UserCRUD, TentCRUD, CompanyCRUD
 from ..database.events.chat_events import InteractionCRUD
+from ..utils.file_upload import save_upload, delete_file, ALLOWED_LOGO_TYPES
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.utils.responses import create_response
 from api.config import settings
@@ -237,6 +238,36 @@ async def test_database_connection(
         request.db_type, request.connection_config
     )
     
+@router.post("/company/logo", response_model=CompanyOut)
+async def upload_company_logo(
+    file: UploadFile = File(...),
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    if company.logo:
+        delete_file(company.logo)
+    path = await save_upload(file, subfolder="logos", prefix=f"company_{company.company_id}", allowed_types=ALLOWED_LOGO_TYPES)
+    updated = CompanyCRUD.update(db, company.company_id, {"logo": path}, actor_id=current_user.user_id)
+    return updated
+
+
+@router.delete("/company/logo", response_model=CompanyOut)
+async def remove_company_logo(
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    if company.logo:
+        delete_file(company.logo)
+    updated = CompanyCRUD.update(db, company.company_id, {"logo": None}, actor_id=current_user.user_id)
+    return updated
+
+
 # --- INTERACTION FEEDBACK ---
 
 @router.post("/interactions/{interaction_id}/feedback")

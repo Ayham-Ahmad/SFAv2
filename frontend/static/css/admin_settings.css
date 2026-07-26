@@ -1,6 +1,6 @@
 .settings-card {
-  background-color: #1a1a1a;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   padding: 20px;
   margin-bottom: 20px;
@@ -17,14 +17,14 @@
 }
 
 .settings-card-title {
-  color: #cca33b;
+  color: var(--accent-gold);
   margin: 0 0 10px 0;
   font-size: 1.1rem;
 }
 
 .settings-card hr {
   border: none;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--border-default);
   margin: 0 0 15px 0;
 }
 
@@ -41,16 +41,16 @@
 }
 
 .form-group label {
-  color: #869c74;
+  color: var(--text-primary);
   font-size: 0.85rem;
   font-weight: 600;
 }
 
 .form-group input,
 .form-group select {
-  background-color: #121212;
-  color: #e5e7eb;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-input);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
   border-radius: 5px;
   padding: 8px 12px;
   font-size: 14px;
@@ -61,7 +61,7 @@
 .form-group input:focus,
 .form-group select:focus {
   outline: none;
-  border-color: #869c74;
+  border-color: var(--text-primary);
 }
 
 .form-group select {
@@ -69,7 +69,7 @@
 }
 
 .settings-readonly {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-size: 14px;
   padding: 8px 0;
 }
@@ -80,7 +80,7 @@
   gap: 10px;
   margin-top: 15px;
   padding-top: 15px;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--border-default);
 }
 
 .settings-card-footer:has(a) {
@@ -93,9 +93,9 @@
 
 .settings-save {
   padding: 8px 20px;
-  background-color: #121212;
-  color: #cca33b;
-  border: 1px solid #cca33b;
+  background-color: var(--bg-base);
+  color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -104,8 +104,8 @@
 }
 
 .settings-save:hover {
-  background-color: #cca33b;
-  color: #121212;
+  background-color: var(--accent-gold);
+  color: var(--bg-base);
 }
 
 /* Graph nav arrows */
@@ -118,8 +118,8 @@
 
 .graph-nav-btn {
   background: none;
-  border: 1px solid #2a2a2a;
-  color: #869c74;
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   width: 28px;
   height: 28px;
   border-radius: 5px;
@@ -132,12 +132,12 @@
 }
 
 .graph-nav-btn:hover {
-  border-color: #cca33b;
-  color: #cca33b;
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
 }
 
 .graph-nav-label {
-  color: #cca33b;
+  color: var(--accent-gold);
   font-weight: bold;
   font-size: 0.9rem;
   min-width: 14px;
@@ -157,21 +157,21 @@
 }
 
 .plan-badge.free {
-  background-color: #2a2a2a;
-  color: #888;
-  border: 1px solid #888;
+  background-color: var(--border-default);
+  color: var(--text-muted);
+  border: 1px solid var(--text-muted);
 }
 
 .plan-badge.pro {
-  background-color: #2a2200;
-  color: #cca33b;
-  border: 1px solid #cca33b;
+  background-color: var(--tier-pro-bg);
+  color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
 }
 
 .plan-badge.ultra {
-  background-color: #1a2a1a;
-  color: #869c74;
-  border: 1px solid #869c74;
+  background-color: var(--tier-ultra-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
 }
 
 /* Limits */
@@ -179,7 +179,7 @@
 .plan-section {
   margin-top: 20px;
   padding-top: 15px;
-  border-top: 1px solid #2a2a2a;
+  border-top: 1px solid var(--border-default);
 }
 
 .plan-section-header {
@@ -202,13 +202,13 @@
 }
 
 .limit-label {
-  color: #869c74;
+  color: var(--text-primary);
   font-size: 0.85rem;
   font-weight: 600;
 }
 
 .limit-value {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-size: 1.1rem;
   font-weight: bold;
 }
@@ -228,10 +228,10 @@
 
 .model-pill {
   padding: 4px 12px;
-  border: 1px solid #869c74;
+  border: 1px solid var(--text-primary);
   border-radius: 15px;
   font-size: 0.8rem;
-  color: #869c74;
+  color: var(--text-primary);
 }
 
 /* Local LLM */
@@ -247,15 +247,15 @@
 .toggle-label input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  accent-color: #869c74;
+  accent-color: var(--text-primary);
   cursor: pointer;
 }
 
 .test-llm-btn {
   padding: 8px 16px;
-  background-color: #121212;
-  color: #869c74;
-  border: 1px solid #869c74;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -264,6 +264,6 @@
 }
 
 .test-llm-btn:hover {
-  background-color: #869c74;
-  color: #121212;
+  background-color: var(--text-primary);
+  color: var(--bg-base);
 }

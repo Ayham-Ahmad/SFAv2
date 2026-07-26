@@ -24,7 +24,7 @@
 
 .field-hint {
   font-size: 0.75rem;
-  color: #888;
+  color: var(--text-muted);
   display: block;
   margin-top: 2px;
   margin-bottom: 4px;
@@ -39,22 +39,23 @@
   display: block;
   margin-top: 12px;
   margin-bottom: 4px;
+  color: var(--text-primary);
 }
 
 #add_tent_modal input,
 #add_tent_modal select {
   width: 100%;
   padding: 10px;
-  background-color: #121212;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: 5px;
-  color: #869c74;
+  color: var(--text-primary);
 }
 
 #add_tent_modal input:focus,
 #add_tent_modal select:focus {
   outline: none;
-  border-color: #cca33b;
+  border-color: var(--accent-gold);
 }
 
 #add_tent_modal .modal-actions {
@@ -67,9 +68,9 @@
 
 #add_tent_modal .modal-actions .test-button {
   padding: 10px 20px;
-  background-color: #121212;
-  color: #869c74;
-  border: 1px solid #869c74;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
   border-radius: 5px;
   font-size: 16px;
   font-weight: bold;
@@ -78,8 +79,8 @@
 }
 
 #add_tent_modal .modal-actions .test-button:hover {
-  background-color: #869c74;
-  color: #121212;
+  background-color: var(--text-primary);
+  color: var(--bg-base);
 }
 
 .status-toggle {
@@ -94,17 +95,17 @@
 }
 
 .status-label.active {
-  color: #869c74;
+  color: var(--color-success);
 }
 
 .status-label.inactive {
-  color: #ff6b6b;
+  color: var(--color-danger);
 }
 
 .toggle-switch {
   width: 36px;
   height: 20px;
-  background-color: #ff6b6b;
+  background-color: var(--color-danger);
   border: none;
   border-radius: 10px;
   cursor: pointer;
@@ -115,7 +116,7 @@
 }
 
 .toggle-switch.active {
-  background-color: #869c74;
+  background-color: var(--color-success);
 }
 
 .toggle-knob {
@@ -124,7 +125,7 @@
   left: 2px;
   width: 16px;
   height: 16px;
-  background-color: #e5e7eb;
+  background-color: var(--text-secondary);
   border-radius: 50%;
   transition: left 0.3s;
 }
@@ -147,11 +148,11 @@
 }
 
 .conn-dot.connected {
-  background-color: #869c74;
+  background-color: var(--color-success);
 }
 
 .conn-dot.disconnected {
-  background-color: #ff6b6b;
+  background-color: var(--color-danger);
 }
 
 .conn-dot::after {
@@ -160,9 +161,9 @@
   bottom: 130%;
   left: 50%;
   transform: translateX(-50%);
-  background-color: #1a1a1a;
-  color: #e5e7eb;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
   border-radius: 5px;
   padding: 4px 8px;
   font-size: 0.75rem;

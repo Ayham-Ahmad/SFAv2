@@ -49,6 +49,14 @@ function updateAddButton() {
         addBtn.style.cursor = "pointer";
     }
 }
+function getInitials(name) {
+    return name
+        .split(/[\s_]+/)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase()
+        .slice(0, 2);
+}
 async function loadUsers() {
     if (!tableBody)
         return;
@@ -75,10 +83,10 @@ async function loadUsers() {
                 : "Never";
             const isSelf = user.user_id === currentUserId;
             const deleteBtn = isSelf
-                ? '<span style="color:#555">—</span>'
+                ? '<span style="color:var(--text-muted)">—</span>'
                 : `<button class="delete-button" data-id="${user.user_id}">Delete</button>`;
             const statusCell = isSelf
-                ? `<span style="color:#869c74">Active</span>`
+                ? `<span class="status-label active">Active</span>`
                 : `<div class="status-toggle">
              <span class="status-label ${user.is_active ? "active" : "inactive"}">${user.is_active ? "Active" : "Inactive"}</span>
              <button class="toggle-switch ${user.is_active ? "active" : ""}" data-id="${user.user_id}" data-active="${user.is_active}">
@@ -91,8 +99,11 @@ async function loadUsers() {
             const email = user.email.length > 20
                 ? user.email.slice(0, 20) + "..."
                 : user.email;
+            const avatarHtml = user.avatar
+                ? `<img src="/static/${user.avatar}" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border-default);">`
+                : `<span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background-color:var(--accent-gold);color:var(--bg-base);font-weight:bold;font-size:12px;">${getInitials(user.username)}</span>`;
             tr.innerHTML = `
-        <td>${i + 1}</td>
+        <td>${avatarHtml}</td>
         <td title="${user.username}">${username}</td>
         <td title="${user.email}">${email}</td>
         <td>${user.role}</td>

@@ -5,13 +5,15 @@ class ManagerResponse(BaseModel):
     success: bool
     message: Optional[str] = None
     data: Optional[Any] = None
+    meta: Optional[Any] = None
     error: Optional[Any] = None
 
-def create_response(success: bool, message: str = None, data: Any = None, error: str = None) -> dict:
+def create_response(success: bool, message: str = None, data: Any = None, meta: Any = None, error: str = None) -> dict:
     return ManagerResponse(
         success=success,
         message=message,
         data=data,
+        meta=meta,
         error=error
     ).model_dump()
     

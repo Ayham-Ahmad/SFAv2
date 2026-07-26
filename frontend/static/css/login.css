@@ -1,35 +1,31 @@
 .card {
-  background-color: #1a1a1a;
-  border: 1px solid #2a2a2a;
   transition: all 0.3s ease;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
-  color: #869c74;
 }
 
 .card:hover {
   transform: translate(-1px, -1px);
-  box-shadow: 0 16px 32px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 16px 32px var(--shadow-default);
 }
 
 .login,
 .sign-up {
-  color: #869c74;
+  color: var(--text-primary);
 }
 
 .login:hover,
 .sign-up:hover {
-  color: #cca33b;
+  color: var(--accent-gold);
   text-decoration: underline;
-  text-decoration-color: #cca33b;
+  text-decoration-color: var(--accent-gold);
   cursor: pointer;
 }
 
 hr {
-  border-color: #2a2a2a;
+  border-color: var(--border-default);
 }
 
 label {
-  color: #869c74;
+  color: var(--text-primary);
   font-weight: bold;
 }
 
@@ -38,23 +34,23 @@ input[type="password"],
 input[type="email"] {
   width: 100%;
   padding: 10px;
-  background-color: #121212;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-input);
+  border: 1px solid var(--border-default);
   border-radius: 5px;
-  color: #869c74;
+  color: var(--text-primary);
 }
 
 input:focus {
   outline: none;
-  border-color: #cca33b;
+  border-color: var(--accent-gold);
 }
 
 button[type="submit"] {
   width: 100%;
   padding: 10px;
-  background-color: #121212;
-  color: #cca33b;
-  border: 1px solid #cca33b;
+  background-color: var(--bg-base);
+  color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
   border-radius: 5px;
   font-size: 18px;
   font-weight: bold;
@@ -63,16 +59,33 @@ button[type="submit"] {
 }
 
 button[type="submit"]:hover {
-  background-color: #cca33b;
-  color: #121212;
+  background-color: var(--accent-gold);
+  color: var(--bg-base);
 }
 
-.error-message {
+.hidden-message {
   visibility: hidden;
   text-align: center;
   padding: 10px;
   border-radius: 5px;
-  background-color: #2a1111;
-  border: 1px solid #5c2424;
-  color: #ff6b6b !important;
+}
+
+.error-visible {
+  visibility: visible;
+  text-align: center;
+  padding: 10px;
+  border-radius: 5px;
+  background-color: var(--delete-btn-bg);
+  border: 1px solid var(--error-border);
+  color: var(--color-danger);
+}
+
+.success-visible {
+  visibility: visible;
+  text-align: center;
+  padding: 10px;
+  border-radius: 5px;
+  background-color: var(--tier-ultra-bg);
+  border: 1px solid var(--color-success);
+  color: var(--color-success);
 }

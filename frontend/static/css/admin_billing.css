@@ -6,7 +6,7 @@
 }
 
 .billing-current-label {
-  color: #869c74;
+  color: var(--text-primary);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -20,21 +20,21 @@
 }
 
 .billing-current-plan.free {
-  background-color: #2a2a2a;
-  color: #888;
-  border: 1px solid #888;
+  background-color: var(--border-default);
+  color: var(--text-muted);
+  border: 1px solid var(--text-muted);
 }
 
 .billing-current-plan.pro {
-  background-color: #2a2200;
-  color: #cca33b;
-  border: 1px solid #cca33b;
+  background-color: var(--tier-pro-bg);
+  color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
 }
 
 .billing-current-plan.ultra {
-  background-color: #1a2a1a;
-  color: #869c74;
-  border: 1px solid #869c74;
+  background-color: var(--tier-ultra-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
 }
 
 /* Toggle */
@@ -48,20 +48,20 @@
 }
 
 .billing-period {
-  color: #888;
+  color: var(--text-muted);
   font-size: 0.9rem;
   transition: color 0.3s;
 }
 
 .billing-period.active {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-weight: bold;
 }
 
 .billing-save-badge {
-  background-color: #1a2a1a;
-  color: #869c74;
-  border: 1px solid #869c74;
+  background-color: var(--tier-ultra-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
   padding: 2px 8px;
   border-radius: 10px;
   font-size: 0.7rem;
@@ -71,8 +71,8 @@
 .toggle-switch {
   width: 44px;
   height: 24px;
-  background-color: #2a2a2a;
-  border: 1px solid #2a2a2a;
+  background-color: var(--border-default);
+  border: 1px solid var(--border-default);
   border-radius: 12px;
   cursor: pointer;
   position: relative;
@@ -80,8 +80,8 @@
 }
 
 .toggle-switch.active {
-  background-color: #869c74;
-  border-color: #869c74;
+  background-color: var(--text-primary);
+  border-color: var(--text-primary);
 }
 
 .toggle-knob {
@@ -90,7 +90,7 @@
   left: 2px;
   width: 18px;
   height: 18px;
-  background-color: #e5e7eb;
+  background-color: var(--text-secondary);
   border-radius: 50%;
   transition: left 0.3s;
 }
@@ -108,8 +108,8 @@
 }
 
 .billing-card {
-  background-color: #1a1a1a;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   padding: 24px;
   display: flex;
@@ -119,19 +119,19 @@
 }
 
 .billing-card:hover {
-  border-color: #3a3a3a;
+  border-color: var(--border-hover);
 }
 
 .billing-card.featured {
-  border-color: #cca33b;
+  border-color: var(--accent-gold);
 }
 
 .billing-card-badge {
   position: absolute;
   top: -1px;
   right: 20px;
-  background-color: #cca33b;
-  color: #121212;
+  background-color: var(--accent-gold);
+  color: var(--bg-base);
   padding: 4px 12px;
   border-radius: 0 0 6px 6px;
   font-size: 0.7rem;
@@ -140,8 +140,8 @@
 }
 
 .billing-card.current {
-  border-color: #869c74;
-  box-shadow: 0 0 12px rgba(134, 156, 116, 0.15);
+  border-color: var(--text-primary);
+  box-shadow: 0 0 12px var(--shadow-default);
 }
 
 .billing-card-header {
@@ -150,7 +150,7 @@
 }
 
 .billing-card-name {
-  color: #cca33b;
+  color: var(--accent-gold);
   font-size: 1.2rem;
   margin: 0 0 10px 0;
 }
@@ -163,13 +163,13 @@
 }
 
 .billing-price-amount {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-size: 2rem;
   font-weight: bold;
 }
 
 .billing-price-period {
-  color: #888;
+  color: var(--text-muted);
   font-size: 0.9rem;
 }
 
@@ -184,7 +184,7 @@
 }
 
 .billing-features li {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-size: 0.9rem;
   padding-left: 20px;
   position: relative;
@@ -194,7 +194,7 @@
   content: "\2713";
   position: absolute;
   left: 0;
-  color: #869c74;
+  color: var(--text-primary);
   font-weight: bold;
 }
 
@@ -208,9 +208,9 @@
 .billing-btn {
   width: 100%;
   padding: 10px 0;
-  background-color: #121212;
-  color: #cca33b;
-  border: 1px solid #cca33b;
+  background-color: var(--bg-base);
+  color: var(--accent-gold);
+  border: 1px solid var(--accent-gold);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -219,17 +219,17 @@
 }
 
 .billing-btn:hover {
-  background-color: #cca33b;
-  color: #121212;
+  background-color: var(--accent-gold);
+  color: var(--bg-base);
 }
 
 .billing-btn.primary {
-  background-color: #cca33b;
-  color: #121212;
+  background-color: var(--accent-gold);
+  color: var(--bg-base);
 }
 
 .billing-btn.primary:hover {
-  background-color: #b8922f;
+  background-color: var(--accent-gold-hover);
 }
 
 .billing-btn:disabled {
@@ -247,9 +247,9 @@
 
 .billing-cancel-btn {
   padding: 10px 24px;
-  background-color: #121212;
-  color: #ff6b6b;
-  border: 1px solid #ff6b6b;
+  background-color: var(--bg-base);
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -258,8 +258,8 @@
 }
 
 .billing-cancel-btn:hover {
-  background-color: #ff6b6b;
-  color: #121212;
+  background-color: var(--color-danger);
+  color: var(--bg-base);
 }
 
 .billing-cancel-section.hidden {
@@ -272,7 +272,7 @@
   display: none;
   position: fixed;
   inset: 0;
-  background-color: rgba(0, 0, 0, 0.7);
+  background-color: var(--overlay-bg);
   z-index: 1000;
   align-items: center;
   justify-content: center;
@@ -283,8 +283,8 @@
 }
 
 .modal-content {
-  background-color: #1a1a1a;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   padding: 24px;
   max-width: 400px;
@@ -293,13 +293,13 @@
 }
 
 .modal-title {
-  color: #cca33b;
+  color: var(--accent-gold);
   margin: 0 0 12px 0;
   font-size: 1.1rem;
 }
 
 .modal-text {
-  color: #e5e7eb;
+  color: var(--text-secondary);
   font-size: 0.9rem;
   margin: 0 0 20px 0;
   line-height: 1.5;
@@ -321,23 +321,23 @@
 }
 
 .modal-btn.cancel {
-  background-color: #121212;
-  color: #888;
-  border: 1px solid #2a2a2a;
+  background-color: var(--bg-base);
+  color: var(--text-muted);
+  border: 1px solid var(--border-default);
 }
 
 .modal-btn.cancel:hover {
-  border-color: #888;
-  color: #e5e7eb;
+  border-color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .modal-btn.confirm {
-  background-color: #121212;
-  color: #ff6b6b;
-  border: 1px solid #ff6b6b;
+  background-color: var(--bg-base);
+  color: var(--color-danger);
+  border: 1px solid var(--color-danger);
 }
 
 .modal-btn.confirm:hover {
-  background-color: #ff6b6b;
-  color: #121212;
+  background-color: var(--color-danger);
+  color: var(--bg-base);
 }

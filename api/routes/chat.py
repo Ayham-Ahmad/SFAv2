@@ -19,18 +19,6 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 templates = Jinja2Templates(directory="frontend/templates")
 
 
-@router.get("/analytics", response_class=HTMLResponse)
-async def get_chat_page(
-    request: Request,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-):
-    return templates.TemplateResponse(
-        "analytics.html",
-        {"request": request, "current_user": current_user, "active_page": "analytics"},
-    )
-
-
 @router.post("")
 async def chat_endpoint(
     http_request: Request,
@@ -98,10 +86,20 @@ async def chat_endpoint(
     event_bus = http_request.app.state.event_bus
     await event_bus.publish("dashboard_update", {})
 
+    meta = {
+        "interaction_id": interaction.interaction_id,
+        "agent_steps": steps,
+        "model_used": model_tokens,
+        "response_time": response_time,
+        "api_call_count": api_call_count,
+        "status": "completed" if "An error occurred" not in answer_text else "failed",
+    }
+
     return create_response(
         success="An error occurred" not in answer_text,
         message=answer_text,
         data={"graphs": graph_data} if graph_data else None,
+        meta=meta,
     )
 
 
@@ -132,6 +130,11 @@ async def get_chat_history(
             "answer":         (i.interaction_content or {}).get("answer", ""),
             "created_at":     i.created_at.isoformat(),
             "status":         i.status,
+            "agent_steps":    i.agent_steps or {},
+            "model_used":     i.model_used or {},
+            "response_time":  i.response_time,
+            "api_call_count": i.api_call_count,
+            "user_feedback":  i.user_feedback,
         }
         for i in interactions
         if i.interaction_content

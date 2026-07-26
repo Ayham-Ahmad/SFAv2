@@ -61,6 +61,6 @@ async def check_super_admin_access(current_user: User = Depends(get_current_acti
     return current_user
 
 async def check_admin_access(current_user: User = Depends(get_current_active_user)) -> User:
-    if current_user.role not in (UserRole.ADMIN):
+    if current_user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Special access required.")
     return current_user

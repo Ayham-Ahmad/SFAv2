@@ -79,6 +79,7 @@ class CompanyOut(CompanyBase):
     total_tables_count: int = 0
     total_storage_mb: float = 0.0
     company_created_at: datetime
+    logo: Optional[str] = None
 
     @model_validator(mode='before')
     @classmethod

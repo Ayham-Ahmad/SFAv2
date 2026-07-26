@@ -1,17 +1,63 @@
 {% extends "base.html" %}
 
+{% block title %}Analytics{% endblock %}
+
 {% block sheet %}
 <link rel="stylesheet" href="/static/css/analytics.css">
 {% endblock %}
 
-{% block nav_list %}
-{{ super() }}
-{% endblock %}
-
 {% block main %}
+<div class="analytics-layout">
+    <div class="chat-panel">
+        <div class="chat-header">
+            <span class="chat-title">SFA Agent</span>
+            <span class="chat-status" id="chat_status">Ready</span>
+        </div>
 
+        <div class="chat-messages" id="chat_messages">
+            <div class="chat-empty" id="chat_empty">
+                <div class="chat-empty-icon">&#x2318;</div>
+                <div class="chat-empty-title">SFA Agent Console</div>
+                <div class="chat-empty-subtitle">
+                    Ask financial questions. The agent will query your databases,
+                    perform calculations, and generate visualizations.
+                </div>
+                <div class="chat-suggestions" id="chat_suggestions"></div>
+            </div>
+        </div>
+
+        <div class="chat-input-area">
+            <div class="chat-input-wrapper">
+                <textarea id="chat_input" placeholder="Ask a financial question..." rows="1"></textarea>
+                <div class="chat-input-actions">
+                    <button id="chat_stop_btn" class="chat-stop-btn" style="display:none" title="Stop generation">&#x25A0;</button>
+                    <button id="chat_send_btn" class="chat-send-btn" title="Send (Enter)">&#x2192;</button>
+                </div>
+            </div>
+            <div class="chat-input-hint">
+                Press <kbd>Enter</kbd> to send &middot; <kbd>Shift+Enter</kbd> for new line
+            </div>
+        </div>
+    </div>
+
+    <div class="graphs-panel" id="graphs_panel">
+        <div class="graphs-header">
+            <span class="graphs-title">Visualizations</span>
+            <span class="graphs-count" id="graphs_count"></span>
+        </div>
+        <div class="graphs-container" id="graphs_container">
+            <div class="graphs-empty" id="graphs_empty">
+                <div class="graphs-empty-title">No graphs yet</div>
+                <div class="graphs-empty-subtitle">
+                    Ask a question that requires data visualization
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block script %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script type="module" src="/static/js/analytics.js"></script>
 {% endblock %}

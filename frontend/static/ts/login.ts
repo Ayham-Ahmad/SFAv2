@@ -66,7 +66,12 @@ async function login(): Promise<void> {
 
     localStorage.setItem("user", JSON.stringify(data));
 
-    document.getElementById("error_message")?.classList.add("error-message");
+    if (data.user.ui_prefs?.theme) {
+      localStorage.setItem("sfa-theme", data.user.ui_prefs.theme);
+    }
+
+    const error_element = document.getElementById("error_message");
+    if (error_element) error_element.className = "hidden-message";
 
     if (data.user.role === "superadmin") {
       window.location.href = "/super-admin/dashboard";
@@ -82,8 +87,7 @@ async function login(): Promise<void> {
 
     if (error_element != null) {
       error_element.textContent = error.detail;
-      error_element.style.color = "rgb(220, 20, 60)";
-      error_element.classList.remove("error-message");
+      error_element.className = "error-visible";
     }
   }
 }
@@ -118,9 +122,7 @@ async function signUp(): Promise<void> {
     if (message != null) {
       message.textContent =
         "Your Company is Registered Successfully, You can login now!";
-      message.style.color = "rgb(139, 255, 113)";
-      message.style.fontSize = "12";
-      message.classList.remove("error-message");
+      message.className = "success-visible";
     }
   } else {
     const error = await response.json();
@@ -128,14 +130,14 @@ async function signUp(): Promise<void> {
 
     if (error_element != null) {
       error_element.textContent = error.detail;
-      error_element.style.color = "rgb(220, 20, 60)";
-      error_element.classList.remove("error-message");
+      error_element.className = "error-visible";
     }
   }
 }
 
 function loginCard(): void {
-  document.getElementById("error_message")?.classList.add("error-message");
+  const error_element = document.getElementById("error_message");
+  if (error_element) error_element.className = "hidden-message";
 
   const signUp = document.getElementById("sign_up_body");
   const login = document.getElementById("login_body");
@@ -150,7 +152,8 @@ function loginCard(): void {
 }
 
 function signUpCard(): void {
-  document.getElementById("error_message")?.classList.add("error-message");
+  const error_element = document.getElementById("error_message");
+  if (error_element) error_element.className = "hidden-message";
 
   const signUp = document.getElementById("sign_up_body");
   const login = document.getElementById("login_body");

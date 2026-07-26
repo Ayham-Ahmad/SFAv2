@@ -7,11 +7,7 @@
   justify-content: center;
   align-items: center;
   font-size: 26px;
-  background-color: #1a1a1a;
-  color: #869c74;
-  border: 1px solid #2a2a2a;
   border-radius: 15px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   transition: transform 0.2s ease;
 }
 
@@ -23,18 +19,19 @@
   font-size: 22px;
   font-weight: 600;
   margin-bottom: 15px;
-  color: #cca33b;
+  color: var(--accent-gold);
 }
 
 .card-text {
   font-size: 32px;
   font-weight: bold;
+  color: var(--text-primary);
 }
 
 @keyframes cardPulse {
-  0%   { border-color: #2a2a2a; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); }
-  30%  { border-color: #cca33b; box-shadow: 0 4px 24px rgba(204, 163, 59, 0.5); }
-  100% { border-color: #2a2a2a; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5); }
+  0%   { border-color: var(--border-default); box-shadow: 0 4px 12px var(--shadow-default); }
+  30%  { border-color: var(--accent-gold); box-shadow: 0 4px 24px rgba(255, 193, 7, 0.35); }
+  100% { border-color: var(--border-default); box-shadow: 0 4px 12px var(--shadow-default); }
 }
 
 .card.pulse {

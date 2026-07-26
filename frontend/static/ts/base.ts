@@ -5,7 +5,49 @@ export interface User {
   company_id: number;
   company_name?: string;
   role: string;
+  ui_prefs?: { theme: string; language: string };
 }
+
+function applyTheme(): void {
+  let theme = "dark";
+
+  const stored = localStorage.getItem("user");
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      theme = parsed.user?.ui_prefs?.theme || "dark";
+    } catch { /* stay dark */ }
+  } else {
+    const savedTheme = localStorage.getItem("sfa-theme");
+    if (savedTheme) {
+      theme = savedTheme;
+    } else {
+      theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+  }
+
+  let resolved = theme;
+  if (theme === "auto") {
+    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+
+  document.documentElement.dataset.theme = resolved;
+}
+
+applyTheme();
+
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  const stored = localStorage.getItem("user");
+  if (stored) {
+    try {
+      const parsed = JSON.parse(stored);
+      if (parsed.user?.ui_prefs?.theme === "auto") {
+        const resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        document.documentElement.dataset.theme = resolved;
+      }
+    } catch { /* ignore */ }
+  }
+});
 
 async function initializeNav(): Promise<void> {
   const navBody = document.querySelector<HTMLDivElement>("#dynamic_nav");
@@ -131,8 +173,8 @@ export function confirmDoubleAction(
     clickCount++;
     if (clickCount === 1) {
       actionBtn.textContent = "Click again to confirm";
-      actionBtn.style.backgroundColor = "#ff6b6b";
-      actionBtn.style.color = "#2a1111";
+      actionBtn.style.backgroundColor = "var(--color-danger)";
+      actionBtn.style.color = "var(--bg-base)";
     } else if (clickCount === 2) {
       cleanup();
       onConfirm();

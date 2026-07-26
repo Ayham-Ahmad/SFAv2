@@ -7,29 +7,26 @@
   justify-content: center;
   align-items: center;
   font-size: 26px;
-  background-color: #1a1a1a;
-  color: #869c74;
-  border: 1px solid #2a2a2a;
   border-radius: 15px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
   transition: transform 0.2s ease, box-shadow 0.2s ease;
 }
 
 .card:hover {
   transform: translateY(-5px);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 8px 20px var(--shadow-default);
 }
 
 .card-title {
   font-size: 22px;
   font-weight: 600;
   margin-bottom: 15px;
-  color: #cca33b;
+  color: var(--accent-gold);
 }
 
 .card-text {
   font-size: 32px;
   font-weight: bold;
+  color: var(--text-primary);
 }
 
 .feedback-bar-wrapper {
@@ -41,7 +38,7 @@
 .feedback-bar {
   width: 80px;
   height: 8px;
-  background-color: #2a2a2a;
+  background-color: var(--border-default);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -53,15 +50,15 @@
 }
 
 .feedback-bar-fill.positive {
-  background-color: #869c74;
+  background-color: var(--text-primary);
 }
 
 .feedback-bar-fill.negative {
-  background-color: #ff6b6b;
+  background-color: var(--color-danger);
 }
 
 .feedback-bar-fill.neutral {
-  background-color: #555;
+  background-color: var(--text-muted);
 }
 
 .feedback-value {
@@ -71,6 +68,6 @@
 
 .metric-unit {
   font-size: 0.75rem;
-  color: #666;
+  color: var(--text-dim);
   margin-left: 2px;
 }

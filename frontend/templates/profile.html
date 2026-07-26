@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 
+{% block title %}Profile{% endblock %}
+
 {% block sheet %}
+<link rel="stylesheet" href="/static/css/admin_settings.css">
 <link rel="stylesheet" href="/static/css/profile.css">
 {% endblock %}
 
@@ -9,6 +12,133 @@
 {% endblock %}
 
 {% block main %}
+<h2 class="page-title">Profile</h2>
+<hr>
+
+<div class="profile-grid">
+
+  <!-- LEFT COLUMN -->
+  <div class="profile-left">
+
+    <!-- Avatar -->
+    <div class="profile-avatar-card card">
+      <div class="avatar-wrapper">
+        <div id="avatar_display" class="avatar-circle">
+          <span id="avatar_initials" class="avatar-initials"></span>
+        </div>
+        <label for="avatar_input" class="avatar-upload-btn" title="Upload avatar">
+          &#128247;
+        </label>
+        <input type="file" id="avatar_input" accept="image/jpeg,image/png,image/webp" hidden>
+        <button type="button" id="avatar_remove_btn" class="avatar-remove-btn" style="display:none" title="Remove avatar">&times;</button>
+      </div>
+      <h3 id="profile_display_name" class="avatar-name"></h3>
+      <span id="profile_display_role" class="avatar-role badge"></span>
+    </div>
+
+    <!-- Company Info (admin/manager only) -->
+    <div id="company_card" class="profile-company-card card" style="display:none">
+      <div class="company-logo-wrapper">
+        <img id="company_logo_display" class="company-logo-img" src="/static/images/SFA_logo.png" alt="Company Logo">
+        <label for="logo_input" class="company-logo-upload" id="logo_input_label" title="Upload logo">
+          &#128247;
+        </label>
+        <input type="file" id="logo_input" accept="image/jpeg,image/png,image/webp,image/svg+xml" hidden>
+        <button type="button" id="logo_remove_btn" class="company-logo-remove" style="display:none" title="Remove logo">&times;</button>
+      </div>
+      <div id="company_info" class="company-details"></div>
+    </div>
+
+  </div>
+
+  <!-- RIGHT COLUMN -->
+  <div class="profile-right">
+
+    <!-- Personal Information -->
+    <div class="settings-card">
+      <div class="settings-card-header">
+        <h3 class="settings-card-title">Personal Information</h3>
+      </div>
+      <hr>
+      <form id="profile_form">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="profile_username">Username</label>
+            <input type="text" id="profile_username" required>
+          </div>
+          <div class="form-group">
+            <label for="profile_email">Email <span class="field-hint">(contact admin to change)</span></label>
+            <input type="email" id="profile_email" readonly>
+          </div>
+        </div>
+        <div class="profile-readonly-grid">
+          <div class="form-group">
+            <label>Role</label>
+            <div id="profile_role" class="settings-readonly"></div>
+          </div>
+          <div class="form-group">
+            <label>Member Since</label>
+            <div id="profile_created" class="settings-readonly"></div>
+          </div>
+          <div class="form-group">
+            <label>Last Login</label>
+            <div id="profile_last_login" class="settings-readonly"></div>
+          </div>
+        </div>
+        <div class="settings-card-footer">
+          <button type="submit" class="settings-save">Save Changes</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Appearance -->
+    <div class="settings-card">
+      <h3 class="settings-card-title">Appearance</h3>
+      <hr>
+      <div class="theme-toggle-row">
+        <label class="theme-option">
+          <input type="radio" name="theme" value="dark">
+          <span class="theme-option-label">Dark</span>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="theme" value="light">
+          <span class="theme-option-label">Light</span>
+        </label>
+        <label class="theme-option">
+          <input type="radio" name="theme" value="auto">
+          <span class="theme-option-label">Auto</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- Security -->
+    <div class="settings-card">
+      <h3 class="settings-card-title">Security</h3>
+      <hr>
+      <form id="password_form">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="current_password">Current Password</label>
+            <input type="password" id="current_password" required>
+          </div>
+          <div class="form-group">
+            <label for="new_password">New Password</label>
+            <input type="password" id="new_password" required minlength="8">
+          </div>
+          <div class="form-group">
+            <label for="confirm_password">Confirm Password</label>
+            <input type="password" id="confirm_password" required minlength="8">
+          </div>
+        </div>
+        <div class="settings-card-footer">
+          <button type="submit" class="settings-save">Change Password</button>
+        </div>
+      </form>
+    </div>
+
+  </div>
+
+</div>
 
 {% endblock %}
 

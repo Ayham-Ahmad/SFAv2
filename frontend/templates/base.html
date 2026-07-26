@@ -1,11 +1,23 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}{% endblock%}</title>
     <link rel="icon" href="/static/images/SFA_logo.png">
+    <script>
+    (function() {
+      var t = 'dark';
+      try {
+        var s = localStorage.getItem('user');
+        if (s) t = JSON.parse(s).user?.ui_prefs?.theme || 'dark';
+        else { var k = localStorage.getItem('sfa-theme'); if (k) t = k; }
+      } catch(e) {}
+      if (t === 'auto') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = t;
+    })();
+    </script>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"
         integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link rel="stylesheet" href="/static/css/base.css">
