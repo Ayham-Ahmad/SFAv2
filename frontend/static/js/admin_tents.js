@@ -12,6 +12,7 @@ const typeSelect = document.querySelector("#tent_db_type");
 function openModal() {
     if (modal)
         modal.style.display = "flex";
+    showFields(typeSelect?.value || "mysql");
 }
 function closeModal() {
     if (modal)
@@ -25,7 +26,7 @@ function showFields(type) {
     allFields.forEach((el) => (el.style.display = "none"));
     const target = document.getElementById(`fields_${type}`);
     if (target)
-        target.style.display = "";
+        target.style.display = "block";
 }
 typeSelect?.addEventListener("change", () => {
     showFields(typeSelect.value);

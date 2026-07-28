@@ -8,25 +8,12 @@
   align-items: center;
   font-size: 26px;
   border-radius: 15px;
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.3s, border-color 0.3s;
 }
 
 .card:hover {
   transform: translateY(-5px);
   box-shadow: 0 8px 20px var(--shadow-default);
-}
-
-.card-title {
-  font-size: 22px;
-  font-weight: 600;
-  margin-bottom: 15px;
-  color: var(--accent-gold);
-}
-
-.card-text {
-  font-size: 32px;
-  font-weight: bold;
-  color: var(--text-primary);
 }
 
 .feedback-bar-wrapper {

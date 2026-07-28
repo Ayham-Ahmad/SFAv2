@@ -1,10 +1,10 @@
 import json
+from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
-from ..models import User, Interaction, Company, TentDatabase
+from ..models import User, Interaction, Company, TentDatabase, ModelConfig
 from ..schemas.interactions import DashboardOut
-from ..schemas.companies import MODEL_PRICING
 
 
 class Dashboard:
@@ -23,6 +23,8 @@ class Dashboard:
             .scalar()
         )
 
+        pricing_cache = {}
+
         interactions = db.query(Interaction).all()
         total_llm_cost = 0.0
         for i in interactions:
@@ -35,17 +37,21 @@ class Dashboard:
                 except (json.JSONDecodeError, TypeError):
                     continue
             for model_name, tokens in mu.items():
-                try:
-                    from api.constants import AIModel
-                    ai_model = AIModel(model_name)
-                    rates = MODEL_PRICING.get(ai_model)
-                    if rates:
-                        total_llm_cost += (
-                            (tokens.get("p_tokens", 0) / 1_000_000) * rates.input_cost_per_1m
-                            + (tokens.get("c_tokens", 0) / 1_000_000) * rates.output_cost_per_1m
-                        )
-                except (ValueError, KeyError):
-                    pass
+                if model_name not in pricing_cache:
+                    record = db.query(ModelConfig).filter(ModelConfig.model_id == model_name).first()
+                    if record:
+                        pricing_cache[model_name] = {
+                            "input_price": record.input_price,
+                            "output_price": record.output_price,
+                        }
+                    else:
+                        pricing_cache[model_name] = {"input_price": 0.0, "output_price": 0.0}
+
+                rates = pricing_cache[model_name]
+                total_llm_cost += float(
+                    Decimal(str(tokens.get("p_tokens", 0))) / Decimal("1000000") * Decimal(str(rates["input_price"]))
+                    + Decimal(str(tokens.get("c_tokens", 0))) / Decimal("1000000") * Decimal(str(rates["output_price"]))
+                )
 
         total_active_databases = (
             db.query(func.count(TentDatabase.db_id))

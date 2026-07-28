@@ -48,10 +48,11 @@ async def login(
     )
     
     company = CompanyCRUD.get_by_id(db, user.company_id) if user.company_id else None
+    ui_prefs = user.ui_prefs if user.ui_prefs else {"theme": "auto", "language": "english"}
     return {"session_id": session.session_id,
             "user": {"user_id": user.user_id, "username": user.username, "email": user.email,
                      "company_id": user.company_id, "company_name": company.company_name if company else None,
-                     "role": user.role}}
+                     "role": user.role, "ui_prefs": ui_prefs}}
 
 # ── Logout ────────────────────────────────────────────────────────────────────
 

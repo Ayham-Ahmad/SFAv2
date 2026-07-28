@@ -6,7 +6,7 @@ Output: {db_id: {db_type: list of tables}}, updated usage_metrics
 """
 
 import sentry_sdk
-from typing import List, Dict, Tuple, Any
+from typing import List, Optional, Dict, Tuple, Any
 from sqlalchemy.orm import Session
 
 from ..core.llm_client import call_llm
@@ -14,15 +14,20 @@ from api.constants import AIModel
 from ..services.prompts import TableAgentPrompt
 from ..utils.clean import parse_table_agent_response
 from api.database.events import TentCRUD
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.tables")
 
 async def get_relevant_tables(
-    db: Session, 
-    user_query: str, 
-    tents_ids: List[int], 
-    tables_schema: Dict[int, List[str]], 
-    usage_metrics: Dict[str, Any]
+    db: Session,
+    user_query: str,
+    tents_ids: List[int],
+    tables_schema: Dict[int, List[str]],
+    usage_metrics: Dict[str, Any],
+    model: str = AIModel.LLAMA_31_8B,
+    fallback_models: Optional[List[str]] = None,
 ) -> Tuple[Dict[int, List[str]], Dict[str, Any]]:
-        
+
     if len(tents_ids) == 1:
         db_id, tables_list = next(iter(tables_schema.items()))
         tables_count = len(tables_list)
@@ -34,9 +39,10 @@ async def get_relevant_tables(
 
     prompt = TableAgentPrompt.prompt(user_query, tables_schema)
     try:
-        response, usage_metrics = await call_llm(prompt, model=AIModel.LLAMA_31_8B, usage_metrics=usage_metrics)
+        response, usage_metrics = await call_llm(prompt, model=model, usage_metrics=usage_metrics, fallback_models=fallback_models)
+        logger.debug("Tables raw response: %s", response[:300])
         return parse_table_agent_response(db, response, tables_schema, tents_ids), usage_metrics
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        print(f"Error: {str(e)}")
+        logger.error("Tables agent error: %s", e)
         return {}, usage_metrics

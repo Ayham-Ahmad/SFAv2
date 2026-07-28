@@ -1,3 +1,4 @@
+from typing import Any
 from api.config import settings
 from ..tools import create_tool_registry
 
@@ -62,6 +63,8 @@ Before acting, silently work through these phases:
   Phase A — SCHEMA SCAN
     Identify which columns already contain the needed metric (e.g. gross_margin).
     If the column exists: SELECT it directly. If not: compute from raw columns.
+    CRITICAL: Schema presence does NOT prove or disprove data existence.
+    You MUST run a retrieval query before concluding any data is missing.
 
   Phase B — QUERY DESIGN
     Pick the minimal column set. Every query MUST have LIMIT {settings.ROW_LIMIT}.
@@ -169,7 +172,8 @@ Unlikely (<10%): [third scenario, if relevant]
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 CRITICAL OPERATING RULES
 
-• Output "Final Answer:" the moment you have enough data — never over-fetch.
+• NEVER conclude that data does not exist without running a retrieval query first. Schema shows columns but not content.
+• Output "Final Answer:" only AFTER you have at least one retrieval observation. Never guess from schema alone.
 • No Action without Action Input. No Action Input without a preceding Action.
 • Thoughts: 1 sentence, ≤20 words.
 • The Final Answer MUST begin with exactly "Final Answer: " (with the space).
@@ -334,9 +338,16 @@ class StopPrompt:
 
 class VerifierAgentPrompt:
     @staticmethod
-    def prompt(final_answer: str, scratchpad: str) -> str:
+    def prompt(final_answer: str, scratchpad: str, user_query: str = "", tents_schema: Any = None) -> str:
+        schema_block = ""
+        if tents_schema:
+            schema_block = f"\nDATABASE SCHEMA:\n{tents_schema}\n"
+
         return f"""You are a Financial Answer Auditor. Check the proposed answer for errors before delivery.
 
+ORIGINAL USER QUERY:
+{user_query}
+{schema_block}
 TOOL RESULTS (evidence base):
 {scratchpad}
 
@@ -349,6 +360,7 @@ AUDIT CHECKLIST:
 3. RANGE SANITY — no margin >100%, no negative revenue shown as positive
 4. CLAIM SUPPORT — no conclusions unsupported by the evidence base
 5. UNIT CORRECTNESS — percentages stated as %, currency with $, volumes without $
+6. QUERY COMPLETENESS — did the agent actually query the database before concluding data is missing? If the answer claims data does not exist but no retrieval query was run, this is a failure.
 
 RESPOND IN THIS EXACT JSON (no markdown):
 {{"verified": true|false, "issues": ["..."], "corrected_answer": "full corrected text or null"}}

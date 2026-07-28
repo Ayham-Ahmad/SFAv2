@@ -1,5 +1,13 @@
-.card {
-  transition: all 0.3s ease;
+.login-card {
+  width: 24rem;
+}
+
+.login-tab {
+  margin-right: 25%;
+}
+
+.signup-tab {
+  margin-left: 25%;
 }
 
 .card:hover {
@@ -29,22 +37,6 @@ label {
   font-weight: bold;
 }
 
-input[type="text"],
-input[type="password"],
-input[type="email"] {
-  width: 100%;
-  padding: 10px;
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  color: var(--text-primary);
-}
-
-input:focus {
-  outline: none;
-  border-color: var(--accent-gold);
-}
-
 button[type="submit"] {
   width: 100%;
   padding: 10px;
@@ -55,7 +47,7 @@ button[type="submit"] {
   font-size: 18px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 button[type="submit"]:hover {

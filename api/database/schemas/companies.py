@@ -4,7 +4,6 @@ from typing import Optional, List, Any, Dict
 
 from ...constants import CompanyPlan, GraphType, MetricFormat, PLAN_LIMITS
 from .base import BaseSchema
-from ...constants import AIModel
 from .tents import TentStatusSchema
 
 class GraphConfig(BaseModel):
@@ -143,42 +142,6 @@ class CompanySummaryOut(BaseModel):
 
     class Config:
         from_attributes = True
-
-class ModelCostConfig(BaseModel):
-    input_cost_per_1m: float  
-    output_cost_per_1m: float 
-    context_window: int 
-
-MODEL_PRICING: Dict[AIModel, ModelCostConfig] = {
-    
-    # Prompt Guard 2 86M (Safety classifier)
-    AIModel.LLAMA_GUARD_86M: ModelCostConfig(
-        input_cost_per_1m=0.04,
-        output_cost_per_1m=0.04,
-        context_window=512
-    ),
-
-    # Llama 3.1 8B (Cheap & Fast)
-    AIModel.LLAMA_31_8B: ModelCostConfig(
-        input_cost_per_1m=0.05,   
-        output_cost_per_1m=0.08,  
-        context_window=131072
-    ),
-
-    # Llama 3.3 70B (Smart & Versatile)
-    AIModel.LLAMA_33_70B: ModelCostConfig(
-        input_cost_per_1m=0.59,   
-        output_cost_per_1m=0.79,  
-        context_window=131072
-    ),
-
-    # Local LLM (Free - running on your own hardware)
-    AIModel.LOCAL_LLM: ModelCostConfig(
-        input_cost_per_1m=0.00,
-        output_cost_per_1m=0.00,
-        context_window=8192
-    )
-}
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr

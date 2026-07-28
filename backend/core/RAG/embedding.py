@@ -8,6 +8,9 @@ from langchain_core.documents import Document
 import sentry_sdk
 
 from api.config import settings
+from ...utils.logger import logging
+
+logger = logging.getLogger("sfa.rag.embedder")
 
 class FinancialRAGEmbedder:
     def __init__(self, data_path: str, persist_directory: str):
@@ -38,7 +41,7 @@ class FinancialRAGEmbedder:
 
         except Exception as e:
             sentry_sdk.capture_exception(e)
-            print(f"[ERROR] Error reading {file_path}: {e}")
+            logger.error("Error reading %s: %s", file_path, e)
             return ""
 
     def get_category(self, filename: str) -> str:
@@ -54,7 +57,7 @@ class FinancialRAGEmbedder:
     def run(self):
         documents: List[Document] = []
 
-        print(f"[INFO] Processing files in: {self.data_path}")
+        logger.info("Processing files in: %s", self.data_path)
 
         if not os.path.exists(self.data_path):
             raise FileNotFoundError(f"Data path not found: {self.data_path}")
@@ -64,7 +67,7 @@ class FinancialRAGEmbedder:
                 file_path = os.path.join(self.data_path, filename)
                 category = self.get_category(filename)
 
-                print(f"[INFO] Extracting: {filename} [{category}]")
+                logger.info("Extracting: %s [%s]", filename, category)
                 raw_text = self.extract_text_from_pdf(file_path)
 
                 if not raw_text:
@@ -85,10 +88,10 @@ class FinancialRAGEmbedder:
                     )
 
         if not documents:
-            print("[ERROR] No documents found to process.")
+            logger.error("No documents found to process")
             return
 
-        print(f"[INFO] Embedding {len(documents)} chunks into ChromaDB...")
+        logger.info("Embedding %d chunks into ChromaDB...", len(documents))
 
         vector_db = Chroma.from_documents(
             documents=documents,
@@ -96,13 +99,13 @@ class FinancialRAGEmbedder:
             persist_directory=self.persist_directory
         )
 
-        print("[OK] Embedding Complete! Vector DB saved.")
+        logger.info("Embedding complete — Vector DB saved")
 
 
 if __name__ == "__main__":
     if hasattr(settings, 'SENTRY_DSN'):
         sentry_sdk.init(dsn=settings.SENTRY_DSN)
-        
+
     DATA_PATH = r"C:\Users\Ayham\Desktop\iFYP\Codes\SFA_adv\backend\core\RAG\Data"
     DB_PATH = r"C:\Users\Ayham\Desktop\iFYP\Codes\SFA_adv\backend\core\RAG\VectorDB"
 

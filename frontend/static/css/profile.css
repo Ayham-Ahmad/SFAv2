@@ -1,4 +1,3 @@
-/* Profile Grid */
 .profile-grid {
   display: grid;
   grid-template-columns: 300px 1fr;
@@ -6,7 +5,6 @@
   margin-top: 20px;
 }
 
-/* Left Column */
 .profile-left {
   display: flex;
   flex-direction: column;
@@ -26,7 +24,6 @@
   text-align: center;
 }
 
-/* Avatar */
 .avatar-wrapper {
   position: relative;
   width: 100px;
@@ -64,8 +61,8 @@
   position: absolute;
   bottom: 0;
   right: 0;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   background-color: var(--border-default);
   border: 1px solid var(--border-hover);
   border-radius: 50%;
@@ -86,8 +83,8 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   background-color: var(--color-danger);
   color: var(--bg-base);
   border: none;
@@ -121,7 +118,6 @@
   text-transform: capitalize;
 }
 
-/* Company */
 .company-logo-wrapper {
   position: relative;
   width: 80px;
@@ -141,8 +137,8 @@
   position: absolute;
   bottom: 0;
   right: 0;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   background-color: var(--border-default);
   border: 1px solid var(--border-hover);
   border-radius: 50%;
@@ -163,8 +159,8 @@
   position: absolute;
   top: 0;
   right: 0;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   background-color: var(--color-danger);
   color: var(--bg-base);
   border: none;
@@ -226,14 +222,12 @@
   color: var(--text-muted);
 }
 
-/* Right Column */
 .profile-right {
   display: flex;
   flex-direction: column;
   gap: 20px;
 }
 
-/* Readonly grid */
 .profile-readonly-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -241,7 +235,6 @@
   margin-top: 10px;
 }
 
-/* Theme toggle */
 .theme-toggle-row {
   display: flex;
   gap: 12px;
@@ -266,16 +259,16 @@
   color: var(--text-muted);
   background-color: var(--bg-base);
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
 }
 
 .theme-option input[type="radio"]:checked + .theme-option-label {
-  color: white;
+  color: var(--bs-emphasis-color);
   border-color: transparent;
 }
 
 .theme-option input[type="radio"][value="dark"]:checked + .theme-option-label {
-  background-color: #2d6a3a;
+  background-color: var(--color-success);
 }
 
 .theme-option input[type="radio"][value="light"]:checked + .theme-option-label {
@@ -293,7 +286,7 @@
 }
 
 .theme-option input[type="radio"]:checked + .theme-option-label:hover {
-  color: white;
+  color: var(--bs-emphasis-color);
 }
 
 input[readonly] {

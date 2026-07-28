@@ -22,11 +22,14 @@ import json
 import ast
 import re
 import sentry_sdk
-from typing import Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Tuple
 
 from api.constants import AIModel
 from ..core.llm_client import call_llm
 from ..services.prompts import IntentAgentPrompt
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.intent")
 
 _DEFAULT = {"intent": "FINANCIAL", "complexity": "ANALYSIS", "confidence": 0.0, "response": None}
 
@@ -56,7 +59,9 @@ def _parse_response(raw: str) -> Dict[str, Any]:
 
 async def classify_intent(
     user_query: str,
-    usage_metrics: Dict[str, Any]
+    usage_metrics: Dict[str, Any],
+    model: str = AIModel.LLAMA_31_8B,
+    fallback_models: Optional[List[str]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
 
     prompt = IntentAgentPrompt.prompt(user_query)
@@ -64,9 +69,10 @@ async def classify_intent(
     try:
         response, usage_metrics = await call_llm(
             prompt,
-            model=AIModel.LLAMA_31_8B,
+            model=model,
             max_tokens=200,
-            usage_metrics=usage_metrics
+            usage_metrics=usage_metrics,
+            fallback_models=fallback_models,
         )
 
         result = _parse_response(response)
@@ -80,5 +86,5 @@ async def classify_intent(
 
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        print(f"Intent agent error: {e}")
+        logger.error("Intent agent error: %s", e)
         return _DEFAULT.copy(), usage_metrics

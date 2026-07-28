@@ -105,6 +105,7 @@ export const PLAN_LIMITS: Record<
     allowed_models: [
       "llama-3.1-8b-instant",
       "llama-3.3-70b-versatile",
+      "openai/gpt-oss-120b",
     ],
   },
   ultra: {
@@ -115,6 +116,7 @@ export const PLAN_LIMITS: Record<
     allowed_models: [
       "llama-3.1-8b-instant",
       "llama-3.3-70b-versatile",
+      "openai/gpt-oss-120b",
       "local-llm",
     ],
   },

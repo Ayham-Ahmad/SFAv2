@@ -24,6 +24,17 @@ function isSuperAdmin() {
         return false;
     }
 }
+function isManager() {
+    const stored = localStorage.getItem("user");
+    if (!stored)
+        return false;
+    try {
+        return JSON.parse(stored).user?.role === "manager";
+    }
+    catch {
+        return false;
+    }
+}
 let originalUsername = "";
 /* ---- Profile Data ---- */
 async function loadProfile() {
@@ -58,8 +69,7 @@ async function loadProfile() {
     const themeRadio = document.querySelector(`input[name="theme"][value="${user.ui_prefs?.theme || "dark"}"]`);
     if (themeRadio)
         themeRadio.checked = true;
-    document.getElementById("company_card").style.display =
-        user.role === "superadmin" ? "none" : "flex";
+    document.getElementById("company_card").style.display = "flex";
 }
 async function loadCompany() {
     if (isSuperAdmin())
@@ -255,8 +265,8 @@ async function init() {
             uploadLogo(file);
     });
     document.getElementById("logo_remove_btn").addEventListener("click", removeLogo);
-    const isManager = !isSuperAdmin();
-    if (isManager) {
+    const canManageLogo = !isManager();
+    if (!canManageLogo) {
         const logoLabel = document.getElementById("logo_input_label");
         if (logoLabel)
             logoLabel.style.display = "none";

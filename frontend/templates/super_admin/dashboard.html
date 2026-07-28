@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block title %}Dashboard - SFA{% endblock %}
+
 {% block sheet %}
 <link rel="stylesheet" href="/static/css/dashboard.css">
 {% endblock %}
@@ -44,6 +46,14 @@
             </div>
         </div>
 
+    </div>
+
+    <div class="card mt-20">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="card-title" style="margin:0;">Notifications</div>
+            <button class="action-btn" id="notif_mark_all" style="font-size:12px;display:none;">Mark all read</button>
+        </div>
+        <div id="notifications_list" style="margin-top:10px;"></div>
     </div>
 </div>
 

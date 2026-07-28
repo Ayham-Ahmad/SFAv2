@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block title %}Settings - SFA{% endblock %}
+
 {% block sheet %}
 <link rel="stylesheet" href="/static/css/admin_settings.css">
 {% endblock %}
@@ -21,7 +23,7 @@
         <div class="form-grid">
             <div class="form-group">
                 <label for="company_name">Company Name</label>
-                <input type="text" id="company_name" name="company_name">
+                <input type="text" id="company_name" name="company_name" required maxlength="100">
             </div>
             <div class="form-group">
                 <label>Created At</label>
@@ -69,9 +71,9 @@
         <div class="settings-card-header">
             <h3 class="settings-card-title">Graph</h3>
             <div class="graph-nav">
-                <button type="button" class="graph-nav-btn" id="graph_prev">&lt;</button>
+                <button type="button" class="graph-nav-btn" id="graph_prev" aria-label="Previous graph">&lt;</button>
                 <span class="graph-nav-label" id="graph_label">1</span>
-                <button type="button" class="graph-nav-btn" id="graph_next">&gt;</button>
+                <button type="button" class="graph-nav-btn" id="graph_next" aria-label="Next graph">&gt;</button>
             </div>
         </div>
         <hr>
@@ -87,11 +89,11 @@
             </div>
             <div class="form-group" data-graph-for="all">
                 <label for="graph_title">Title</label>
-                <input type="text" id="graph_title" name="graph_title" placeholder="Performance Overview">
+                <input type="text" id="graph_title" name="graph_title" placeholder="Performance Overview" maxlength="100">
             </div>
             <div class="form-group" data-graph-for="all">
                 <label for="graph_x_column">X Column</label>
-                <input type="text" id="graph_x_column" name="graph_x_column">
+                <input type="text" id="graph_x_column" name="graph_x_column" required>
             </div>
             <div class="form-group" data-graph-for="all">
                 <label for="graph_x_format">X Format</label>
@@ -104,7 +106,7 @@
             </div>
             <div class="form-group" data-graph-for="all">
                 <label for="graph_y_column">Y Column</label>
-                <input type="text" id="graph_y_column" name="graph_y_column">
+                <input type="text" id="graph_y_column" name="graph_y_column" required>
             </div>
             <div class="form-group" data-graph-for="all">
                 <label for="graph_y_format">Y Format</label>
@@ -145,11 +147,11 @@
             </div>
             <div class="form-group">
                 <label for="llm_base_url">Base URL</label>
-                <input type="text" id="llm_base_url" name="llm_base_url" placeholder="http://localhost:11434">
+                <input type="text" id="llm_base_url" name="llm_base_url" placeholder="http://localhost:11434" required>
             </div>
             <div class="form-group">
                 <label for="llm_model_name">Model Name</label>
-                <input type="text" id="llm_model_name" name="llm_model_name" placeholder="llama3">
+                <input type="text" id="llm_model_name" name="llm_model_name" placeholder="llama3" required>
             </div>
             <div class="form-group">
                 <label for="llm_api_key">API Key (optional)</label>

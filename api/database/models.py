@@ -72,7 +72,7 @@ class Session(Base):
 
     session_id = Column(Integer, primary_key=True, index=True)
     is_active = Column(Boolean, default=True)
-    stop_requested = Column(Boolean, default=True)
+    stop_requested = Column(Boolean, default=False)
     session_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     session_ended_at = Column(DateTime, nullable=True)
 
@@ -127,3 +127,34 @@ class GeneratedGraphs(Base):
 
     user    = relationship("User",    back_populates="generated_graphs")
     session = relationship("Session", back_populates="graphs")
+
+
+class ModelConfig(Base):
+    __tablename__ = "model_configs"
+
+    model_config_id = Column(Integer, primary_key=True, index=True)
+    model_id = Column(String, unique=True, index=True)
+    display_name = Column(String)
+    provider = Column(String, default="groq")
+    input_price = Column(Float, default=0.0)
+    output_price = Column(Float, default=0.0)
+    context_window = Column(Integer, default=0)
+    plans = Column(JSON, default=list)
+    active = Column(Boolean, default=True)
+    is_guard_model = Column(Boolean, default=False)
+    is_intent_model = Column(Boolean, default=False)
+    guard_score_threshold = Column(Float, default=0.5)
+    added_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    total_tokens_used = Column(Integer, default=0)
+    total_api_calls = Column(Integer, default=0)
+    rating = Column(Float, default=0.0)
+
+
+class SystemNotification(Base):
+    __tablename__ = "system_notifications"
+
+    notification_id = Column(Integer, primary_key=True, index=True)
+    message = Column(String, nullable=False)
+    level = Column(String, default="warning")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    read = Column(Boolean, default=False)

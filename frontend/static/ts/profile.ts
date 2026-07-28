@@ -48,6 +48,16 @@ function isSuperAdmin(): boolean {
   }
 }
 
+function isManager(): boolean {
+  const stored = localStorage.getItem("user");
+  if (!stored) return false;
+  try {
+    return JSON.parse(stored).user?.role === "manager";
+  } catch {
+    return false;
+  }
+}
+
 let originalUsername = "";
 
 /* ---- Profile Data ---- */
@@ -89,8 +99,7 @@ async function loadProfile(): Promise<void> {
   );
   if (themeRadio) themeRadio.checked = true;
 
-  document.getElementById("company_card")!.style.display =
-    user.role === "superadmin" ? "none" : "flex";
+  document.getElementById("company_card")!.style.display = "flex";
 }
 
 async function loadCompany(): Promise<void> {
@@ -316,8 +325,8 @@ async function init(): Promise<void> {
 
   document.getElementById("logo_remove_btn")!.addEventListener("click", removeLogo);
 
-  const isManager = !isSuperAdmin();
-  if (isManager) {
+  const canManageLogo = !isManager();
+  if (!canManageLogo) {
     const logoLabel = document.getElementById("logo_input_label") as HTMLElement | null;
     if (logoLabel) logoLabel.style.display = "none";
     document.getElementById("logo_remove_btn")!.style.display = "none";

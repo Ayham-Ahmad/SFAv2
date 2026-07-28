@@ -8,10 +8,10 @@
     <link rel="icon" href="/static/images/SFA_logo.png">
     <script>
     (function() {
-      var t = 'dark';
+      var t = 'auto';
       try {
         var s = localStorage.getItem('user');
-        if (s) t = JSON.parse(s).user?.ui_prefs?.theme || 'dark';
+        if (s) { var u = JSON.parse(s).user?.ui_prefs?.theme; t = u || localStorage.getItem('sfa-theme') || 'auto'; }
         else { var k = localStorage.getItem('sfa-theme'); if (k) t = k; }
       } catch(e) {}
       if (t === 'auto') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -28,19 +28,18 @@
     <div class="layout">
         <nav class="nav" id="nav">
             <div class="nav-header">
-                <div class="logo">
-                    <a id="home_link">
-                        <img src="/static/images/SFA_logo.png" alt="SFA Logo" width="80" height="80"
-                            style="border-radius: 50%;">
-                    </a>
+                <a id="home_link" class="logo-link">
+                    <img src="/static/images/SFA_logo.png" alt="SFA Logo" width="40" height="40"
+                        class="nav-logo-img">
+                </a>
+                <div class="nav-header-text">
+                    <div class="username-tag" id="username_tag">noName</div>
+                    <div class="company-tag" id="company_tag"></div>
                 </div>
-                <!-- <div class="logo-label">SFA</div> -->
-                <div class="username-tag" id="username_tag">noName</div>
-                <div class="company-tag" id="company_tag"></div>
             </div>
             <div class="nav-body">
                 <div id="dynamic_nav"></div>
-                <a href="/analytics ">Analytics</a>
+                <a href="/analytics">Analytics</a>
                 <a href="/profile">Profile</a>
             </div>
             <div class="nav-footer">
@@ -58,7 +57,7 @@
         </div>
     </div>
 
-    <div id="global_confirm_modal" class="modal">
+    <div id="global_confirm_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="confirm_title">
         <div class="modal-content card">
             <h3 class="card-title" id="confirm_title">Confirm Deletion</h3>
             <hr>
@@ -83,15 +82,21 @@
         </div>
     </div>
 
-    <div id="toast_notification" class="toast">
+    <div id="toast_notification" class="toast" role="status" aria-live="polite">
         <span id="toast_message">Message goes here</span>
     </div>
-</body>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
-    integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI"
-    crossorigin="anonymous"></script>
-<script type="module" src="/static/js/base.js"></script>
-{% block script%}{% endblock %}
+    <noscript>
+        <div style="position:fixed;top:0;left:0;right:0;padding:16px;background:var(--color-danger);color:#fff;text-align:center;z-index:99999;">
+            JavaScript is required for this application to work.
+        </div>
+    </noscript>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js"
+        integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI"
+        crossorigin="anonymous"></script>
+    <script type="module" src="/static/js/base.js"></script>
+    {% block script%}{% endblock %}
+</body>
 
 </html>

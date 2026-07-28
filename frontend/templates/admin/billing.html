@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block title %}Billing - SFA{% endblock %}
+
 {% block sheet %}
 <link rel="stylesheet" href="/static/css/admin_billing.css">
 {% endblock %}
@@ -67,7 +69,7 @@
                 <li>10 Managers</li>
                 <li>100 Tables</li>
                 <li>500 MB Storage</li>
-                <li>Llama 3.1 8B + 3.3 70B</li>
+                <li>Llama 3.1 8B + 3.3 70B + GPT-OSS 120B</li>
             </ul>
             <div class="billing-card-footer">
                 <button type="button" class="billing-btn" data-action="upgrade" data-target="pro" style="display:none">Upgrade</button>
@@ -89,7 +91,7 @@
                 <li>50 Managers</li>
                 <li>1000 Tables</li>
                 <li>5 GB Storage</li>
-                <li>All Models + Local LLM</li>
+                <li>All Models (8B, 70B, 120B) + Local LLM</li>
             </ul>
             <div class="billing-card-footer">
                 <button type="button" class="billing-btn" data-action="upgrade" data-target="ultra" style="display:none">Upgrade</button>
@@ -105,7 +107,7 @@
 </div>
 
 <!-- Confirm Modal -->
-<div class="modal-overlay" id="confirm_modal">
+<div class="modal-overlay" id="confirm_modal" role="dialog" aria-modal="true" aria-labelledby="confirm_title">
     <div class="modal-content">
         <h3 class="modal-title" id="confirm_title">Confirm</h3>
         <p class="modal-text" id="confirm_text"></p>

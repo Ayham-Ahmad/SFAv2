@@ -28,6 +28,7 @@ class ChatRequest(BaseSchema):
         min_length=1,
         max_length=settings.CHAT_MESSAGE_MAX_LENGTH,
     )
+    model: Optional[str] = None
     status: InteractionStatus = InteractionStatus.PENDING
 
 

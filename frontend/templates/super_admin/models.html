@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+
+{% block title %}Models - SFA{% endblock %}
+
+{% block sheet %}
+<link rel="stylesheet" href="/static/css/models.css">
+{% endblock %}
+
+{% block nav_list %}
+{{ super() }}
+{% endblock %}
+
+{% block main %}
+<div class="container">
+    <div class="header-actions">
+        <h2 class="page-title">Models</h2>
+        <button type="button" class="submit-button" id="add_model_btn">+ Add Model</button>
+    </div>
+
+    <div class="card mt-20" style="overflow-x: auto;">
+        <table class="simple-table" id="models_table">
+            <thead>
+                <tr>
+                    <th>Model ID</th>
+                    <th>Role</th>
+                    <th>Display Name</th>
+                    <th>Input $/1M</th>
+                    <th>Output $/1M</th>
+                    <th>Context</th>
+                    <th>Plans</th>
+                    <th>Active</th>
+                    <th>Added</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="models_table_body">
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Add/Edit Modal -->
+<div class="modal" id="model_modal" role="dialog" aria-modal="true">
+    <div class="modal-content card">
+        <h3 class="card-title" id="modal_title">Add Model</h3>
+        <hr>
+        <form id="model_form">
+            <div class="form-group">
+                <label for="field_model_id">Model ID <span class="required">*</span></label>
+                <input type="text" id="field_model_id" name="model_id" required placeholder="e.g. llama-3.1-8b-instant">
+            </div>
+            <div class="form-group">
+                <label for="field_display_name">Display Name <span class="required">*</span></label>
+                <input type="text" id="field_display_name" name="display_name" required placeholder="e.g. Llama 3.1 8B">
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label for="field_input_price">Input Price ($/1M tokens) <span class="required">*</span></label>
+                    <input type="number" id="field_input_price" name="input_price" step="0.01" min="0" max="1000" required placeholder="0.00">
+                    <small class="form-help">Maximum $1,000.00</small>
+                </div>
+                <div class="form-group">
+                    <label for="field_output_price">Output Price ($/1M tokens) <span class="required">*</span></label>
+                    <input type="number" id="field_output_price" name="output_price" step="0.01" min="0" max="1000" required placeholder="0.00">
+                    <small class="form-help">Maximum $1,000.00</small>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="field_context_window">Context Window</label>
+                <input type="number" id="field_context_window" name="context_window" min="0" max="1000000000" value="0">
+                <small class="form-help">Maximum 1,000,000,000 tokens</small>
+            </div>
+            <div class="form-group">
+                <label>Allowed Plans</label>
+                <div class="checkbox-group">
+                    <label class="checkbox-label"><input type="checkbox" name="plans" value="free" checked> Free</label>
+                    <label class="checkbox-label"><input type="checkbox" name="plans" value="pro" checked> Pro</label>
+                    <label class="checkbox-label"><input type="checkbox" name="plans" value="ultra" checked> Ultra</label>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Model Role</label>
+                <div class="checkbox-group">
+                    <label class="checkbox-label"><input type="checkbox" name="is_guard_model" id="field_is_guard_model"> Guard Model</label>
+                    <label class="checkbox-label"><input type="checkbox" name="is_intent_model" id="field_is_intent_model"> Intent Model</label>
+                </div>
+            </div>
+            <div class="form-group" id="threshold_group" style="display:none;">
+                <label for="field_guard_threshold">Guard Score Threshold</label>
+                <input type="number" id="field_guard_threshold" name="guard_score_threshold" step="0.01" min="0" max="1" value="0.5">
+                <small class="form-help">Queries scoring below this threshold are considered safe (0.0–1.0)</small>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="cancel-button" id="modal_cancel_btn">Cancel</button>
+                <button type="submit" class="submit-button">Save</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script type="module" src="/static/js/models.js"></script>
+{% endblock %}

@@ -4,6 +4,9 @@ from sqlalchemy.orm import Session
 
 from api.config import settings
 from ..utils.create_tool_registry import create_tool_registry
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.tools")
 
 _registry = create_tool_registry()
 _tool_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_TOOLS)
@@ -60,7 +63,7 @@ class ToolsManager:
             if not tool or tool.requires_retrieval:
                 continue
 
-            print(f"Phase 1: Executing tool '{tool_name}' with input: {tool_input}")
+            logger.debug("Tool %s | input=%s", tool_name, str(tool_input)[:200])
 
             if not tool.validate_input(tool_input):
                 results[tool_name] = {"error": f"Invalid input for '{tool_name}'. Expected {tool.input_type.__name__}."}

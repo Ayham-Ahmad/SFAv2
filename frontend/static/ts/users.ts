@@ -34,8 +34,8 @@ async function loadUsers(): Promise<void> {
         : "Never";
 
       const status = user.is_active
-        ? '<span style="color:#869c74">Active</span>'
-        : '<span style="color:#ff6b6b">Inactive</span>';
+        ? '<span class="status-label active">Active</span>'
+        : '<span class="status-label inactive">Inactive</span>';
 
       const username: string =
         user.username.length > 20

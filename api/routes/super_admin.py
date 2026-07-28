@@ -8,8 +8,9 @@ from typing import List
 from ..deps import get_db, check_super_admin_access
 from ..database.models import User
 from ..database.schemas import CompanyOut, UserOut, UserUpdate, CompanyCreate as CC, OnboardRequest
+from ..database.schemas import ModelConfigCreate, ModelConfigUpdate, ModelConfigOut
 from ..database.schemas.interactions import DashboardOut
-from ..database.events import CompanyCRUD, UserCRUD, InteractionCRUD
+from ..database.events import CompanyCRUD, UserCRUD, InteractionCRUD, ModelConfigCRUD, NotificationCRUD
 from ..database.events.dashboard_events import Dashboard
 from backend.utils.responses import create_response
 from ..constants import UserRole
@@ -86,6 +87,9 @@ async def offboard_company(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
 ):
+    if current_user.company_id == company_id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own test company.")
+
     success = CompanyCRUD.delete(db, company_id, current_user.user_id)
     
     if not success:
@@ -167,3 +171,129 @@ async def dashboard_stream(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ── Model Management ─────────────────────────────────────────────────────────
+
+@router.get("/models", response_model=List[ModelConfigOut])
+async def list_models(
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    return ModelConfigCRUD.get_all(db)
+
+
+@router.post("/models", response_model=ModelConfigOut, status_code=status.HTTP_201_CREATED)
+async def create_model(
+    payload: ModelConfigCreate,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    existing = ModelConfigCRUD.get_by_model_id(db, payload.model_id)
+    if existing:
+        raise HTTPException(status_code=400, detail="A model with this ID already exists.")
+    model = ModelConfigCRUD.create(db, payload)
+    if not model:
+        raise HTTPException(status_code=500, detail="Failed to create model.")
+    return model
+
+
+@router.patch("/models/{config_id}", response_model=ModelConfigOut)
+async def update_model(
+    config_id: int,
+    payload: ModelConfigUpdate,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    model = ModelConfigCRUD.update(db, config_id, payload)
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found.")
+    return model
+
+
+@router.patch("/models/{config_id}/toggle")
+async def toggle_model(
+    config_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    model = ModelConfigCRUD.toggle_active(db, config_id)
+    if not model:
+        raise HTTPException(status_code=404, detail="Model not found.")
+    return model
+
+
+@router.delete("/models/{config_id}")
+async def delete_model(
+    config_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    success = ModelConfigCRUD.delete(db, config_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Model not found.")
+    return create_response(True, "Model deleted.")
+
+
+@router.patch("/models/{config_id}/set-guard")
+async def set_guard_model(
+    config_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    model, error = ModelConfigCRUD.set_guard_model(db, config_id)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return model
+
+
+@router.patch("/models/{config_id}/set-intent")
+async def set_intent_model(
+    config_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    model, error = ModelConfigCRUD.set_intent_model(db, config_id)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+    return model
+
+
+# ── Notifications ──────────────────────────────────────────────────────────────
+
+@router.get("/notifications")
+async def list_notifications(
+    unread_only: bool = False,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    return NotificationCRUD.get_all(db, unread_only=unread_only)
+
+
+@router.get("/notifications/count")
+async def notification_count(
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    return {"unread": NotificationCRUD.get_unread_count(db)}
+
+
+@router.post("/notifications/{notification_id}/read")
+async def mark_notification_read(
+    notification_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    ok = NotificationCRUD.mark_read(db, notification_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return create_response(True, "Marked as read.")
+
+
+@router.post("/notifications/read-all")
+async def mark_all_notifications_read(
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    NotificationCRUD.mark_all_read(db)
+    return create_response(True, "All notifications marked as read.")

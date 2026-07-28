@@ -23,6 +23,7 @@ const typeSelect =
 
 function openModal(): void {
   if (modal) modal.style.display = "flex";
+  showFields(typeSelect?.value || "mysql");
 }
 
 function closeModal(): void {
@@ -36,7 +37,7 @@ function showFields(type: string): void {
   allFields.forEach((el) => (el.style.display = "none"));
 
   const target = document.getElementById(`fields_${type}`);
-  if (target) target.style.display = "";
+  if (target) target.style.display = "block";
 }
 
 typeSelect?.addEventListener("change", () => {

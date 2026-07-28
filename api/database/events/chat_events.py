@@ -1,14 +1,14 @@
 from sqlalchemy.orm import Session
 from sqlalchemy import func, case
 from pydantic import BaseModel
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import sentry_sdk
 from typing import Union, Optional, List, Dict, Any
 
-from ..models import Interaction
+from ..models import Interaction, ModelConfig
 from ...utils import to_dict
 from ...constants import InteractionStatus, LlmUsageOut
-from ..schemas.companies import MODEL_PRICING
 
 
 class InteractionCRUD:
@@ -78,8 +78,8 @@ class InteractionCRUD:
                 model_tokens[model_name]["c_tokens"] += tokens.get("c_tokens", 0)
                 model_tokens[model_name]["total_tokens"] += tokens.get("total_tokens", 0)
 
-            model_name = list(mu.keys())[0] if mu else None
-            if model_name:
+            participating_models = list(mu.keys())
+            for model_name in participating_models:
                 model_calls[model_name] = model_calls.get(model_name, 0) + (i.api_call_count or 0)
                 if i.response_time is not None:
                     model_response_times[model_name].append(i.response_time)
@@ -91,20 +91,26 @@ class InteractionCRUD:
                         model_feedback_pos[model_name] = model_feedback_pos.get(model_name, 0) + 1
 
         usage_stats = {}
+        pricing_cache: Dict[str, Dict[str, float]] = {}
+
         for model_name, tokens in model_tokens.items():
             total_cost = 0.0
-            try:
-                from api.constants import AIModel
-                ai_model = AIModel(model_name)
-                rates = MODEL_PRICING.get(ai_model)
-                if rates:
-                    total_cost = round(
-                        (tokens["p_tokens"] / 1_000_000) * rates.input_cost_per_1m
-                        + (tokens["c_tokens"] / 1_000_000) * rates.output_cost_per_1m,
-                        2,
-                    )
-            except (ValueError, KeyError):
-                pass
+            if model_name not in pricing_cache:
+                record = db.query(ModelConfig).filter(ModelConfig.model_id == model_name).first()
+                if record:
+                    pricing_cache[model_name] = {
+                        "input_price": record.input_price,
+                        "output_price": record.output_price,
+                    }
+                else:
+                    pricing_cache[model_name] = {"input_price": 0.0, "output_price": 0.0}
+
+            rates = pricing_cache[model_name]
+            total_cost = float(
+                (Decimal(str(tokens["p_tokens"])) / Decimal("1000000") * Decimal(str(rates["input_price"]))
+                + Decimal(str(tokens["c_tokens"])) / Decimal("1000000") * Decimal(str(rates["output_price"]))
+                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            )
 
             rt = model_response_times.get(model_name, [])
             mem = model_memory.get(model_name, [])

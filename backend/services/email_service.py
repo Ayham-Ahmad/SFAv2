@@ -4,6 +4,9 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 from api.config import settings
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.email")
 
 
 def _build_message(to: str, subject: str, html_body: str) -> MIMEMultipart:
@@ -28,7 +31,7 @@ def send_email(to: str, subject: str, html_body: str) -> bool:
         return True
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        print(f"Email send failed to {to}: {e}")
+        logger.error("Email send failed to %s: %s", to, e)
         return False
 
 

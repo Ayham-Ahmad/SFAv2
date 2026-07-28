@@ -37,8 +37,6 @@
   border: 1px solid var(--text-primary);
 }
 
-/* Toggle */
-
 .billing-toggle {
   display: flex;
   align-items: center;
@@ -68,38 +66,24 @@
   font-weight: bold;
 }
 
-.toggle-switch {
+.billing-toggle .toggle-switch {
   width: 44px;
   height: 24px;
-  background-color: var(--border-default);
-  border: 1px solid var(--border-default);
-  border-radius: 12px;
-  cursor: pointer;
-  position: relative;
-  transition: background-color 0.3s;
 }
 
-.toggle-switch.active {
+.billing-toggle .toggle-switch.active {
   background-color: var(--text-primary);
   border-color: var(--text-primary);
 }
 
-.toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
+.billing-toggle .toggle-knob {
   width: 18px;
   height: 18px;
-  background-color: var(--text-secondary);
-  border-radius: 50%;
-  transition: left 0.3s;
 }
 
-.toggle-switch.active .toggle-knob {
+.billing-toggle .toggle-switch.active .toggle-knob {
   left: 22px;
 }
-
-/* Cards */
 
 .billing-cards {
   display: grid;
@@ -215,7 +199,7 @@
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .billing-btn:hover {
@@ -238,8 +222,6 @@
   pointer-events: none;
 }
 
-/* Cancel */
-
 .billing-cancel-section {
   margin-top: 30px;
   text-align: center;
@@ -254,7 +236,7 @@
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .billing-cancel-btn:hover {
@@ -265,8 +247,6 @@
 .billing-cancel-section.hidden {
   display: none;
 }
-
-/* Modal */
 
 .modal-overlay {
   display: none;
@@ -282,32 +262,26 @@
   display: flex;
 }
 
-.modal-content {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
-  padding: 24px;
+.modal-overlay .modal-content {
   max-width: 400px;
   width: 90%;
   text-align: center;
 }
 
-.modal-title {
+.modal-overlay .modal-title {
   color: var(--accent-gold);
   margin: 0 0 12px 0;
   font-size: 1.1rem;
 }
 
-.modal-text {
+.modal-overlay .modal-text {
   color: var(--text-secondary);
   font-size: 0.9rem;
   margin: 0 0 20px 0;
   line-height: 1.5;
 }
 
-.modal-actions {
-  display: flex;
-  gap: 10px;
+.modal-overlay .modal-actions {
   justify-content: center;
 }
 
@@ -317,7 +291,7 @@
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .modal-btn.cancel {

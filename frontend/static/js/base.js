@@ -1,12 +1,16 @@
 function applyTheme() {
-    let theme = "dark";
+    let theme = "auto";
     const stored = localStorage.getItem("user");
     if (stored) {
         try {
             const parsed = JSON.parse(stored);
-            theme = parsed.user?.ui_prefs?.theme || "dark";
+            theme = parsed.user?.ui_prefs?.theme;
+            if (!theme) {
+                const savedTheme = localStorage.getItem("sfa-theme");
+                theme = savedTheme || "auto";
+            }
         }
-        catch { /* stay dark */ }
+        catch { /* stay auto */ }
     }
     else {
         const savedTheme = localStorage.getItem("sfa-theme");
@@ -14,7 +18,7 @@ function applyTheme() {
             theme = savedTheme;
         }
         else {
-            theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+            theme = "auto";
         }
     }
     let resolved = theme;
@@ -92,8 +96,7 @@ if (storedUser) {
         }
         initializeNav();
         linkElement.href = link;
-        if ((data.user.role === "admin" || data.user.role === "manager") &&
-            data.user.company_name) {
+        if (data.user.company_name) {
             const companyTag = document.getElementById("company_tag");
             if (companyTag) {
                 companyTag.textContent = data.user.company_name;

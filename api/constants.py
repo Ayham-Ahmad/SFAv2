@@ -18,6 +18,7 @@ class ActionType(str, Enum):
 class AIModel(str, Enum):
     LLAMA_33_70B = r"llama-3.3-70b-versatile" 
     LLAMA_31_8B = r"llama-3.1-8b-instant" 
+    OPENAI_GPT_OSS_120B = r"openai/gpt-oss-120b"
     LOCAL_LLM = "local-llm"
     LLAMA_GUARD_86M = r"meta-llama/llama-prompt-guard-2-86m"
 
@@ -39,14 +40,14 @@ PLAN_LIMITS = {
         "managers": 10, 
         "tables": 100, 
         "storage_mb": 500,
-        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B]
+        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B, AIModel.OPENAI_GPT_OSS_120B]
     },
     CompanyPlan.ULTRA: {
         "dbs": 20, 
         "managers": 50, 
         "tables": 1000, 
         "storage_mb": 5000,
-        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B, AIModel.LOCAL_LLM]
+        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B, AIModel.OPENAI_GPT_OSS_120B, AIModel.LOCAL_LLM]
     },
 }
 

@@ -28,6 +28,14 @@ async def lifespan(app: FastAPI):
     print("Connecting to Database...")
     Base.metadata.create_all(bind=engine)
 
+    from api.database.database import SessionLocal
+    from api.database.events.model_events import ModelConfigCRUD
+    db = SessionLocal()
+    try:
+        ModelConfigCRUD.seed_defaults(db)
+    finally:
+        db.close()
+
     from backend.core.event_bus import event_bus
     app.state.event_bus = event_bus
     print("[OK] Event bus attached to app.state.")

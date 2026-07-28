@@ -9,6 +9,9 @@ from sqlalchemy.orm import Session
 from api.constants import FORBIDDEN_KEYWORDS, DatabaseType
 from api.database.events import TentCRUD
 from api.database.models import TentDatabase
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.clean")
 
 
 def extract_react_components(raw_llm_text: str) -> Dict[str, Any]:
@@ -76,7 +79,7 @@ def clean_and_parse_tools(raw_text: str) -> dict:
         clean_text = match.group(1) if match else raw_text
         return json.loads(clean_text.strip())
     except Exception as e:
-        print(f"[ERROR] JSON Parsing Error: {e}")
+        logger.error("JSON Parsing Error: %s", e)
         return None
 
 
@@ -152,14 +155,28 @@ def prepare_tents_summary(tents: List[TentDatabase]):
 
 
 def clean_tents_response(response: str, valid_ids: List[int]):
-    match = re.search(r"\[.*?\]", response)
+    match = re.search(r"\[.*?\]", response, re.DOTALL)
     if match:
         try:
             selected_ids = ast.literal_eval(match.group(0).strip())
             if isinstance(selected_ids, list):
                 return [int(t_id) for t_id in selected_ids if int(t_id) in valid_ids]
         except (ValueError, SyntaxError):
-            return []
+            pass
+
+    code_block = re.search(r"```(?:json)?\s*(.*?)\s*```", response, re.DOTALL)
+    if code_block:
+        try:
+            parsed = json.loads(code_block.group(1).strip())
+            if isinstance(parsed, list):
+                return [int(t_id) for t_id in parsed if int(t_id) in valid_ids]
+        except (json.JSONDecodeError, ValueError):
+            pass
+
+    all_ints = re.findall(r"\b(\d+)\b", response)
+    if all_ints:
+        return [int(x) for x in all_ints if int(x) in valid_ids]
+
     return []
 
 
@@ -215,7 +232,8 @@ def is_query_safe(query: str, db_type: str) -> Tuple[bool, str]:
     if not is_show:
         has_limit = "LIMIT" in normalized
         has_count = bool(re.search(r'\bCOUNT\s*\(', normalized))
-        if not has_limit and not has_count:
+        has_group_by = "GROUP BY" in normalized
+        if not has_limit and not has_count and not has_group_by:
             return False, "Query missing LIMIT clause. All queries must include a LIMIT."
 
     return True, ""

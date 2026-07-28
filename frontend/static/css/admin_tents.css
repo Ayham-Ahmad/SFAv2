@@ -22,48 +22,9 @@
   justify-content: space-between;
 }
 
-.field-hint {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  display: block;
-  margin-top: 2px;
-  margin-bottom: 4px;
-}
-
 #add_tent_modal .modal-content {
   max-height: 80vh;
   overflow-y: auto;
-}
-
-#add_tent_modal label {
-  display: block;
-  margin-top: 12px;
-  margin-bottom: 4px;
-  color: var(--text-primary);
-}
-
-#add_tent_modal input,
-#add_tent_modal select {
-  width: 100%;
-  padding: 10px;
-  background-color: var(--bg-input);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  color: var(--text-primary);
-}
-
-#add_tent_modal input:focus,
-#add_tent_modal select:focus {
-  outline: none;
-  border-color: var(--accent-gold);
-}
-
-#add_tent_modal .modal-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: 20px;
-  gap: 10px;
 }
 
 #add_tent_modal .modal-actions .test-button {
@@ -75,67 +36,12 @@
   font-size: 16px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 #add_tent_modal .modal-actions .test-button:hover {
   background-color: var(--text-primary);
   color: var(--bg-base);
-}
-
-.status-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.status-label {
-  font-size: 0.85rem;
-  font-weight: 600;
-}
-
-.status-label.active {
-  color: var(--color-success);
-}
-
-.status-label.inactive {
-  color: var(--color-danger);
-}
-
-.toggle-switch {
-  width: 36px;
-  height: 20px;
-  background-color: var(--color-danger);
-  border: none;
-  border-radius: 10px;
-  cursor: pointer;
-  position: relative;
-  transition: background-color 0.3s;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.toggle-switch.active {
-  background-color: var(--color-success);
-}
-
-.toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  background-color: var(--text-secondary);
-  border-radius: 50%;
-  transition: left 0.3s;
-}
-
-.toggle-switch.active .toggle-knob {
-  left: 18px;
-}
-
-.toggle-switch:hover {
-  opacity: 0.85;
 }
 
 .conn-dot {

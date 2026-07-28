@@ -1,11 +1,12 @@
 from pathlib import Path
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Query
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
+from typing import List
 
 from ..deps import get_current_active_user, get_db
 from ..database.models import User
-from ..database.events import CompanyCRUD
+from ..database.events import CompanyCRUD, ModelConfigCRUD
 
 router = APIRouter(tags=["UI Views"])
 
@@ -27,3 +28,28 @@ async def get_user_role(current_user: User = Depends(get_current_active_user), d
 @router.get("/partials/{file_name}", response_class=HTMLResponse)
 async def serve_partial_html(request: Request, file_name: str):
     return templates.TemplateResponse(f"partials/{file_name}", {"request": request})
+
+
+@router.get("/api/models/available")
+async def get_available_models(
+    current_user: User = Depends(get_current_active_user),
+    db=Depends(get_db),
+):
+    plan = "free"
+    if current_user.company_id:
+        company = CompanyCRUD.get_by_id(db, current_user.company_id)
+        if company:
+            plan = company.plan or "free"
+    models = ModelConfigCRUD.get_active_for_plan(db, plan)
+
+    return [
+        {
+            "model_id": m.model_id,
+            "display_name": m.display_name,
+            "provider": m.provider,
+            "input_price": m.input_price,
+            "output_price": m.output_price,
+            "context_window": m.context_window,
+        }
+        for m in models if m.model_id != "local-llm"
+    ]

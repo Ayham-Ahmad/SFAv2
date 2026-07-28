@@ -46,28 +46,6 @@
   font-weight: 600;
 }
 
-.form-group input,
-.form-group select {
-  background-color: var(--bg-input);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  padding: 8px 12px;
-  font-size: 14px;
-  font-family: inherit;
-  transition: border-color 0.2s;
-}
-
-.form-group input:focus,
-.form-group select:focus {
-  outline: none;
-  border-color: var(--text-primary);
-}
-
-.form-group select {
-  cursor: pointer;
-}
-
 .settings-readonly {
   color: var(--text-secondary);
   font-size: 14px;
@@ -100,15 +78,13 @@
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .settings-save:hover {
   background-color: var(--accent-gold);
   color: var(--bg-base);
 }
-
-/* Graph nav arrows */
 
 .graph-nav {
   display: flex;
@@ -120,15 +96,15 @@
   background: none;
   border: 1px solid var(--border-default);
   color: var(--text-primary);
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border-radius: 5px;
   cursor: pointer;
   font-size: 14px;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s;
+  transition: border-color 0.2s, color 0.2s;
 }
 
 .graph-nav-btn:hover {
@@ -143,8 +119,6 @@
   min-width: 14px;
   text-align: center;
 }
-
-/* Plan badge */
 
 .plan-badge {
   display: inline-block;
@@ -173,8 +147,6 @@
   color: var(--text-primary);
   border: 1px solid var(--text-primary);
 }
-
-/* Limits */
 
 .plan-section {
   margin-top: 20px;
@@ -234,8 +206,6 @@
   color: var(--text-primary);
 }
 
-/* Local LLM */
-
 .toggle-label {
   display: flex;
   align-items: center;
@@ -260,7 +230,7 @@
   font-size: 14px;
   font-weight: bold;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: background-color 0.3s, color 0.3s;
 }
 
 .test-llm-btn:hover {

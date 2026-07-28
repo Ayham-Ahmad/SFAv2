@@ -1,6 +1,8 @@
-"use strict";
+import { showToast } from "./base.js";
 let isProcessing = false;
 let charts = [];
+let currentInteractionId = null;
+let hasDatabases = false;
 function escapeHtml(s) {
     const d = document.createElement("div");
     d.textContent = s;
@@ -43,17 +45,45 @@ function hideEmpty() {
     if (empty)
         empty.style.display = "none";
 }
-function renderStepLine(tag, tagClass, content, contentClass) {
-    const container = document.getElementById("chat_messages");
+function renderStepLine(tag, tagClass, content, contentClass, target) {
+    const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     const div = document.createElement("div");
     div.className = "step-line";
     div.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content${contentClass ? " " + contentClass : ""}">${escapeHtml(content)}</span>`;
     container.appendChild(div);
+    scrollToBottom();
 }
-function renderUserMessage(text) {
-    const container = document.getElementById("chat_messages");
+function renderLiveStep(name, description, target) {
+    const container = target || document.getElementById("chat_messages");
+    if (!container)
+        return;
+    const existing = document.getElementById(`live-step-${name}`);
+    if (existing) {
+        existing.classList.add("step-done");
+        return;
+    }
+    const div = document.createElement("div");
+    div.className = "step-line live-step step-done";
+    div.id = `live-step-${name}`;
+    const tagClass = ["retrieval", "advisory", "math", "graph"].includes(name) ? "agent" : "system";
+    div.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(name.toUpperCase())}</span><span class="step-content">${escapeHtml(description)}</span>`;
+    container.appendChild(div);
+    scrollToBottom();
+}
+function renderThought(thought, target) {
+    const container = target || document.getElementById("chat_messages");
+    if (!container || !thought)
+        return;
+    const div = document.createElement("div");
+    div.className = "thought-block";
+    div.innerHTML = `<span class="step-tag step-thought">THOUGHT</span><span class="thought-text">${escapeHtml(thought)}</span>`;
+    container.appendChild(div);
+    scrollToBottom();
+}
+function renderUserMessage(text, target) {
+    const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     hideEmpty();
@@ -79,18 +109,30 @@ function removeLoading() {
     if (el)
         el.remove();
 }
-function renderAnswer(text) {
-    const container = document.getElementById("chat_messages");
+function renderAnswer(text, interactionId, target) {
+    const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     const div = document.createElement("div");
     div.className = "answer-block";
-    div.innerHTML = `<div class="answer-label">Final Answer</div>${escapeHtml(text)}`;
+    const feedbackHtml = interactionId
+        ? `<div class="feedback-bar" data-id="${interactionId}">
+               <span class="feedback-label">Was this helpful?</span>
+               <button class="feedback-btn feedback-like" data-id="${interactionId}" data-val="true" title="Like">&#x1F44D;</button>
+               <button class="feedback-btn feedback-dislike" data-id="${interactionId}" data-val="false" title="Dislike">&#x1F44E;</button>
+           </div>`
+        : "";
+    div.innerHTML = `<div class="answer-label">Final Answer</div>${escapeHtml(text)}${feedbackHtml}`;
     container.appendChild(div);
     scrollToBottom();
+    if (interactionId) {
+        div.querySelectorAll(".feedback-btn").forEach((btn) => {
+            btn.addEventListener("click", () => handleFeedback(btn, interactionId));
+        });
+    }
 }
-function renderError(text) {
-    const container = document.getElementById("chat_messages");
+function renderError(text, target) {
+    const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     const div = document.createElement("div");
@@ -99,8 +141,8 @@ function renderError(text) {
     container.appendChild(div);
     scrollToBottom();
 }
-function renderMetaFooter(meta) {
-    const container = document.getElementById("chat_messages");
+function renderMetaFooter(meta, target) {
+    const container = target || document.getElementById("chat_messages");
     if (!container || !meta)
         return;
     const div = document.createElement("div");
@@ -132,25 +174,128 @@ function renderHistoryEntry(entry) {
     if (!container)
         return;
     hideEmpty();
-    const answer = entry.answer || "(no answer)";
+    const eventLog = entry.event_log || [];
     const time = formatTime(entry.created_at);
     const wrapper = document.createElement("div");
-    wrapper.className = "msg";
-    wrapper.style.marginBottom = "20px";
-    wrapper.style.opacity = "0.7";
-    const steps = entry.agent_steps || {};
-    const totalSteps = (steps.retrieval || 0) + (steps.advisory || 0) + (steps.math || 0) + (steps.graph || 0);
-    let metaStr = "";
-    if (entry.response_time)
-        metaStr += `${entry.response_time}s`;
-    if (totalSteps > 0)
-        metaStr += ` | ${totalSteps} steps`;
-    wrapper.innerHTML =
-        `<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px;">${escapeHtml(time)}${metaStr ? " &middot; " + escapeHtml(metaStr) : ""}</div>` +
-            `<div class="answer-block" style="margin:0;border-left-color:var(--border-default);">` +
-            `<div class="answer-label" style="color:var(--text-muted);">Answer</div>` +
-            `${escapeHtml(answer)}</div>`;
+    wrapper.className = "history-entry";
+    wrapper.style.marginBottom = "24px";
+    wrapper.style.paddingBottom = "24px";
+    wrapper.style.borderBottom = "1px solid var(--border-default)";
+    const timestamp = document.createElement("div");
+    timestamp.style.cssText = "font-size:11px;color:var(--text-dim);margin-bottom:8px;";
+    timestamp.textContent = time;
+    wrapper.appendChild(timestamp);
+    if (eventLog.length > 0) {
+        for (const event of eventLog) {
+            if (event.type === "user_message") {
+                const msgDiv = document.createElement("div");
+                msgDiv.className = "msg msg-user";
+                msgDiv.innerHTML = `<span class="msg-prefix">&gt;</span> user: ${escapeHtml(event.message || "")}`;
+                wrapper.appendChild(msgDiv);
+            }
+            else if (event.type === "step") {
+                renderLiveStep(event.name, event.description, wrapper);
+            }
+            else if (event.type === "thought") {
+                renderThought(event.thought, wrapper);
+            }
+            else if (event.type === "answer") {
+                const steps = event.meta?.agent_steps || {};
+                if (steps.retrieval)
+                    renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`, undefined, wrapper);
+                if (steps.advisory)
+                    renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`, undefined, wrapper);
+                if (steps.math)
+                    renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`, undefined, wrapper);
+                if (steps.graph)
+                    renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`, undefined, wrapper);
+                if (event.success) {
+                    renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper);
+                }
+                else {
+                    renderError(event.message || "An error occurred.", wrapper);
+                }
+                renderMetaFooter(event.meta, wrapper);
+                if (event.graphs?.length) {
+                    renderGraphs(event.graphs);
+                }
+            }
+        }
+    }
+    else {
+        const answer = entry.answer || "(no answer)";
+        const steps = entry.agent_steps || {};
+        const totalSteps = (steps.retrieval || 0) + (steps.advisory || 0) + (steps.math || 0) + (steps.graph || 0);
+        let metaStr = "";
+        if (entry.response_time)
+            metaStr += `${entry.response_time}s`;
+        if (entry.api_call_count)
+            metaStr += `${metaStr ? " · " : ""}${entry.api_call_count} API calls`;
+        if (totalSteps > 0)
+            metaStr += `${metaStr ? " · " : ""}${totalSteps} steps`;
+        let tokenStr = "";
+        if (entry.model_used) {
+            let tokens = 0;
+            for (const m of Object.values(entry.model_used)) {
+                tokens += (m.p_tokens || 0) + (m.c_tokens || 0);
+            }
+            if (tokens > 0)
+                tokenStr = tokens > 1000 ? `${(tokens / 1000).toFixed(1)}K` : String(tokens);
+        }
+        let stepLines = "";
+        if (steps.retrieval)
+            stepLines += `<div class="step-line"><span class="step-tag step-agent">RETRIEVAL</span><span class="step-content">${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}</span></div>`;
+        if (steps.advisory)
+            stepLines += `<div class="step-line"><span class="step-tag step-agent">ADVISORY</span><span class="step-content">${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}</span></div>`;
+        if (steps.math)
+            stepLines += `<div class="step-line"><span class="step-tag step-agent">MATH</span><span class="step-content">${steps.math} calculation${steps.math > 1 ? "s" : ""}</span></div>`;
+        if (steps.graph)
+            stepLines += `<div class="step-line"><span class="step-tag step-agent">GRAPH</span><span class="step-content">${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated</span></div>`;
+        let modelStr = "";
+        if (entry.model_used) {
+            const modelNames = Object.keys(entry.model_used);
+            if (modelNames.length > 0)
+                modelStr = modelNames.join(", ");
+        }
+        const fallbackDiv = document.createElement("div");
+        fallbackDiv.innerHTML =
+            `<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px;">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · " + escapeHtml(modelStr) : ""}</div>` +
+                stepLines +
+                `<div class="answer-block" style="margin:0;border-left-color:var(--border-default);">` +
+                `<div class="answer-label" style="color:var(--text-muted);">Answer</div>` +
+                `${escapeHtml(answer)}</div>`;
+        wrapper.appendChild(fallbackDiv);
+    }
+    const feedbackBar = document.createElement("div");
+    feedbackBar.className = "feedback-bar";
+    feedbackBar.style.marginTop = "8px";
+    if (entry.interaction_id) {
+        feedbackBar.innerHTML = `
+            <button class="feedback-btn feedback-like${entry.user_feedback === true ? " selected" : ""}" data-id="${entry.interaction_id}" data-val="true" title="Like">&#x1F44D;</button>
+            <button class="feedback-btn feedback-dislike${entry.user_feedback === false ? " selected" : ""}" data-id="${entry.interaction_id}" data-val="false" title="Dislike">&#x1F44E;</button>`;
+        feedbackBar.querySelectorAll(".feedback-btn").forEach((btn) => {
+            btn.addEventListener("click", () => handleFeedback(btn, entry.interaction_id));
+        });
+    }
+    wrapper.appendChild(feedbackBar);
     container.appendChild(wrapper);
+}
+async function handleFeedback(btn, interactionId) {
+    const val = btn.dataset.val === "true";
+    const bar = btn.closest(".feedback-bar");
+    if (!bar)
+        return;
+    try {
+        const res = await fetch(`/api/chat/feedback/${interactionId}?feedback=${val}`, {
+            method: "POST",
+            credentials: "include",
+        });
+        if (res.ok) {
+            bar.querySelectorAll(".feedback-btn").forEach((b) => b.classList.remove("selected"));
+            btn.classList.add("selected");
+        }
+    }
+    catch { /* silent */ }
 }
 function buildSuggestions() {
     const container = document.getElementById("chat_suggestions");
@@ -277,6 +422,17 @@ async function loadHistory() {
             renderHistoryEntry(entry);
         }
         renderHistoryDivider();
+        try {
+            const graphRes = await fetch("/api/graphs/session", { credentials: "include" });
+            if (graphRes.ok) {
+                const graphData = await graphRes.json();
+                const sessionGraphs = graphData?.data?.graphs || [];
+                if (sessionGraphs.length > 0) {
+                    renderGraphs(sessionGraphs);
+                }
+            }
+        }
+        catch { /* silent */ }
     }
     catch {
         // silent
@@ -289,6 +445,12 @@ async function sendMessage() {
     const text = input.value.trim();
     if (!text)
         return;
+    if (!hasDatabases) {
+        showToast("Add at least one database in admin settings before chatting.", "error");
+        return;
+    }
+    const selector = document.getElementById("model_selector");
+    const selectedModel = selector?.value || "llama-3.1-8b-instant";
     input.value = "";
     input.style.height = "auto";
     renderUserMessage(text);
@@ -300,7 +462,7 @@ async function sendMessage() {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message: text }),
+            body: JSON.stringify({ message: text, model: selectedModel }),
         });
         removeLoading();
         if (!res.ok) {
@@ -309,28 +471,64 @@ async function sendMessage() {
             setStatus("Ready", false);
             return;
         }
-        const json = await res.json();
-        if (!json.success) {
-            renderError(json.message || "An error occurred.");
+        const reader = res.body?.getReader();
+        const decoder = new TextDecoder();
+        if (!reader) {
+            renderError("Failed to read response stream.");
+            setProcessing(false);
+            setStatus("Ready", false);
+            return;
         }
-        else {
-            const steps = json.meta?.agent_steps || {};
-            if (steps.retrieval)
-                renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
-            if (steps.advisory)
-                renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
-            if (steps.math)
-                renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
-            if (steps.graph)
-                renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
-            renderAnswer(json.message || "(empty response)");
-            renderMetaFooter(json.meta);
-            if (json.data?.graphs?.length) {
-                renderGraphs(json.data.graphs);
+        let buffer = "";
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done)
+                break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() || "";
+            for (const line of lines) {
+                if (!line.startsWith("data: "))
+                    continue;
+                const payload = line.slice(6);
+                try {
+                    const event = JSON.parse(payload);
+                    if (event.type === "step") {
+                        renderLiveStep(event.name, event.description);
+                    }
+                    else if (event.type === "thought") {
+                        renderThought(event.thought);
+                    }
+                    else if (event.type === "answer") {
+                        const steps = event.meta?.agent_steps || {};
+                        if (steps.retrieval)
+                            renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
+                        if (steps.advisory)
+                            renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
+                        if (steps.math)
+                            renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
+                        if (steps.graph)
+                            renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
+                        if (event.success) {
+                            renderAnswer(event.message || "(empty response)", event.meta?.interaction_id);
+                        }
+                        else {
+                            renderError(event.message || "An error occurred.");
+                        }
+                        renderMetaFooter(event.meta);
+                        if (event.graphs?.length) {
+                            renderGraphs(event.graphs);
+                        }
+                    }
+                    else if (event.type === "error") {
+                        renderError(event.message || "An error occurred.");
+                    }
+                }
+                catch { /* skip malformed lines */ }
             }
         }
     }
-    catch (e) {
+    catch {
         removeLoading();
         renderError("Network error. Please try again.");
     }
@@ -342,6 +540,28 @@ function stopGeneration() {
         method: "POST",
         credentials: "include",
     }).catch(() => { });
+}
+async function populateModelSelector() {
+    const selector = document.getElementById("model_selector");
+    if (!selector)
+        return;
+    try {
+        const res = await fetch("/api/models/available", { credentials: "include" });
+        if (!res.ok)
+            return;
+        const models = await res.json();
+        selector.innerHTML = "";
+        for (const m of models) {
+            const opt = document.createElement("option");
+            opt.value = m.model_id;
+            opt.textContent = m.display_name;
+            selector.appendChild(opt);
+        }
+        if (selector.options.length > 0) {
+            selector.selectedIndex = selector.options.length - 1;
+        }
+    }
+    catch { /* silent */ }
 }
 function init() {
     const input = document.getElementById("chat_input");
@@ -360,7 +580,50 @@ function init() {
         sendBtn.addEventListener("click", sendMessage);
     if (stopBtn)
         stopBtn.addEventListener("click", stopGeneration);
+    checkDatabases();
+    populateModelSelector();
     buildSuggestions();
     loadHistory();
+}
+async function checkDatabases() {
+    try {
+        const res = await fetch("/api/admin/tents", { credentials: "include" });
+        if (!res.ok) {
+            hasDatabases = false;
+            showNoDatabasesMessage();
+            return;
+        }
+        const tents = await res.json();
+        hasDatabases = tents.some((t) => t.is_connected);
+        if (!hasDatabases) {
+            showNoDatabasesMessage();
+        }
+    }
+    catch {
+        hasDatabases = false;
+        showNoDatabasesMessage();
+    }
+}
+function showNoDatabasesMessage() {
+    const empty = document.getElementById("chat_empty");
+    if (empty) {
+        const title = empty.querySelector(".chat-empty-title");
+        const subtitle = empty.querySelector(".chat-empty-subtitle");
+        const suggestions = empty.querySelector(".chat-suggestions");
+        if (title)
+            title.textContent = "No databases configured";
+        if (subtitle)
+            subtitle.textContent = "Add at least one database in admin settings before using the chat.";
+        if (suggestions)
+            suggestions.style.display = "none";
+    }
+    const input = document.getElementById("chat_input");
+    const sendBtn = document.getElementById("chat_send_btn");
+    if (input) {
+        input.disabled = true;
+        input.placeholder = "Add a database in admin settings to start chatting...";
+    }
+    if (sendBtn)
+        sendBtn.disabled = true;
 }
 init();

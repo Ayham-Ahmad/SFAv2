@@ -1,0 +1,200 @@
+#models_table {
+    table-layout: fixed;
+    width: 100%;
+    font-size: 12px;
+}
+
+#models_table th:nth-child(1)  { width: 14%; }
+#models_table th:nth-child(2)  { width: 34px; }
+#models_table th:nth-child(3)  { width: 18%; }
+#models_table th:nth-child(4)  { width: 60px; }
+#models_table th:nth-child(5)  { width: 68px; }
+#models_table th:nth-child(6)  { width: 55px; }
+#models_table th:nth-child(7)  { width: 50px; }
+#models_table th:nth-child(8)  { width: 56px; }
+#models_table th:nth-child(9)  { width: 70px; }
+#models_table th:nth-child(10) { width: 64px; }
+
+#models_table td:nth-child(1) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.role-cell-col {
+    text-align: center;
+}
+
+#models_table th,
+#models_table td {
+    padding: 5px 6px;
+    white-space: nowrap;
+}
+
+#models_table td code {
+    font-size: 11px;
+}
+
+.header-actions {
+    justify-content: space-between;
+}
+
+.toggle-btn {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 1px 3px;
+}
+
+.toggle-btn .status-label {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 3px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.toggle-btn .status-label.active {
+    background-color: var(--color-success-subtle);
+    color: var(--color-success);
+}
+
+.toggle-btn .status-label.inactive {
+    background-color: var(--color-danger-subtle);
+    color: var(--color-danger);
+}
+
+.actions-cell {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+}
+
+.action-btn {
+    background: none;
+    border: 1px solid var(--border-default);
+    color: var(--text-secondary);
+    border-radius: 3px;
+    padding: 2px 5px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: border-color 0.2s, color 0.2s;
+}
+
+.action-btn:hover {
+    border-color: var(--accent-gold);
+    color: var(--accent-gold);
+}
+
+.delete-btn:hover {
+    border-color: var(--color-danger);
+    color: var(--color-danger);
+}
+
+.form-row {
+    display: flex;
+    gap: 16px;
+}
+
+.form-row .form-group {
+    flex: 1;
+}
+
+#model_modal .modal-content {
+    max-width: 520px;
+    width: 90%;
+    max-height: 90vh;
+    overflow-y: auto;
+}
+
+#model_modal .modal-actions {
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+
+.checkbox-group {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.checkbox-label input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent-gold);
+    cursor: pointer;
+}
+
+.checkbox-label input[type="checkbox"]:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.checkbox-label:has(input[type="checkbox"]:disabled) {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.plan-badge {
+    display: inline-block;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.plan-badge.plan-free {
+    background: var(--border-default);
+    color: var(--text-muted);
+}
+
+.plan-badge.plan-pro {
+    background: var(--accent-gold-subtle);
+    color: var(--accent-gold);
+}
+
+.plan-badge.plan-ultra {
+    background: var(--tier-ultra-bg);
+    color: var(--text-primary);
+}
+
+.role-badge {
+    display: inline-block;
+    padding: 0px 4px;
+    border-radius: 3px;
+    font-size: 9px;
+    font-weight: 700;
+    vertical-align: middle;
+    margin-right: 2px;
+}
+
+.role-badge.role-guard {
+    background: var(--color-danger-subtle);
+    color: var(--color-danger);
+}
+
+.role-badge.role-intent {
+    background: var(--accent-gold-subtle);
+    color: var(--accent-gold);
+}
+
+.form-help {
+    display: block;
+    font-size: 12px;
+    color: var(--text-muted);
+    margin-top: 4px;
+}
+
+.required {
+    color: var(--color-danger);
+    margin-left: 2px;
+}

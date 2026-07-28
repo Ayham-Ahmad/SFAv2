@@ -7,19 +7,24 @@ output: a list of tents IDs, updated usage_metrics
 
 import sentry_sdk
 from sqlalchemy.orm import Session
-from typing import List, Dict, Tuple, Any
+from typing import List, Optional, Dict, Tuple, Any
 
 from ..core.llm_client import call_llm
 from api.database.events.tent_events import TentCRUD
 from api.constants import AIModel
 from ..services.prompts import TentAgentPrompt
 from ..utils.clean import prepare_tents_summary, clean_tents_response
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.tents")
 
 async def get_relevant_tents(
     user_query: str,
     db: Session,
     company_id: int,
-    usage_metrics: Dict[str, Any]
+    usage_metrics: Dict[str, Any],
+    model: str = AIModel.LLAMA_31_8B,
+    fallback_models: Optional[List[str]] = None,
 ) -> Tuple[List[int], Dict[str, Any]]:
 
     tents = TentCRUD.get_tents_by_company(db, company_id)
@@ -37,17 +42,19 @@ async def get_relevant_tents(
     try:
         response, usage_metrics = await call_llm(
             prompt,
-            model=AIModel.LLAMA_31_8B,
-            usage_metrics=usage_metrics
+            model=model,
+            usage_metrics=usage_metrics,
+            fallback_models=fallback_models,
         )
+        logger.debug("Tents raw response: %s", response[:200])
         selected = clean_tents_response(response, valid_ids)
 
         if not selected:
-            print("Tents agent: no valid IDs parsed from model response — returning []")
+            logger.warning("Tents: no valid IDs parsed | valid_ids=%s", valid_ids)
 
         return selected, usage_metrics
 
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        print(f"Tents agent error: {e}")
+        logger.error("Tents agent error: %s", e)
         return [], usage_metrics

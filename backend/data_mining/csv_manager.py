@@ -9,6 +9,9 @@ from .base import BaseDataManager
 from .sqlite_manager import SQLiteManager
 from ..utils.responses import create_response
 from ..utils.calculating import calculate_csv_size_mb
+from ..utils.logger import logging
+
+logger = logging.getLogger("sfa.csv")
 
 
 class CSVManager(BaseDataManager):
@@ -81,7 +84,7 @@ class CSVManager(BaseDataManager):
             return False
 
         except Exception as e:
-            print(f"DEBUG: CSV connect error: {str(e)}")
+            logger.error("CSV connect error: %s", e)
             self.is_connected = False
             return False
 
@@ -113,7 +116,7 @@ class CSVManager(BaseDataManager):
         try:
             response = self.sqlite_engine.get_full_schema(include_samples=True)
         except Exception as e:
-            print(f"DEBUG: SQLite engine schema error: {str(e)}")
+            logger.error("SQLite engine schema error: %s", e)
             return create_response(
                 success=False, 
                 message="Internal SQLite error during schema extraction", 

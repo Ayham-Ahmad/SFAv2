@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 
+{% block title %}Databases - SFA{% endblock %}
+
 {% block sheet %}
 <link rel="stylesheet" href="/static/css/admin_tents.css">
 {% endblock %}
@@ -35,9 +37,9 @@
     </div>
 </div>
 
-<div id="add_tent_modal" class="modal">
+<div id="add_tent_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="tent_modal_title">
     <div class="modal-content card">
-        <h3 class="card-title">Add Database</h3>
+        <h3 class="card-title" id="tent_modal_title">Add Database</h3>
         <hr>
         <form id="add_tent_form">
             <label for="tent_db_name">Display Name</label>

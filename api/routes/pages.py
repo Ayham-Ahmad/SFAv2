@@ -109,3 +109,11 @@ async def super_usage(
     current_user: User = Depends(check_super_admin_access)
 ):
     return _page(request, "super_admin/usage.html")
+
+
+@router.get("/super-admin/models", response_class=HTMLResponse)
+async def super_models(
+    request: Request,
+    current_user: User = Depends(check_super_admin_access)
+):
+    return _page(request, "super_admin/models.html")

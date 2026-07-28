@@ -64,8 +64,64 @@ function connectSSE(): void {
   };
 }
 
+interface Notification {
+  notification_id: number;
+  message: string;
+  level: string;
+  created_at: string;
+  read: boolean;
+}
+
+async function loadNotifications(): Promise<void> {
+  const container = document.getElementById("notifications_list");
+  const markAllBtn = document.getElementById("notif_mark_all");
+  if (!container) return;
+
+  try {
+    const res = await fetch("/api/super-admin/notifications", { credentials: "include" });
+    if (!res.ok) return;
+    const notifications: Notification[] = await res.json();
+
+    if (notifications.length === 0) {
+      container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">No notifications.</div>';
+      return;
+    }
+
+    const hasUnread = notifications.some((n) => !n.read);
+    if (markAllBtn) markAllBtn.style.display = hasUnread ? "" : "none";
+
+    container.innerHTML = "";
+    for (const n of notifications) {
+      const div = document.createElement("div");
+      div.style.cssText = `display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border-default);${n.read ? "opacity:0.6;" : ""}`;
+      const levelColors: Record<string, string> = { warning: "var(--accent-gold)", error: "var(--color-danger)", info: "var(--text-muted)" };
+      const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${levelColors[n.level] || "var(--text-muted)"};margin-right:8px;flex-shrink:0;"></span>`;
+      const time = new Date(n.created_at).toLocaleString();
+      div.innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px;flex:1;font-size:13px;">${dot}<div><div>${escapeHtml(n.message)}</div><div style="color:var(--text-muted);font-size:11px;margin-top:2px;">${escapeHtml(time)}</div></div></div>`;
+      container.appendChild(div);
+    }
+
+    if (markAllBtn) {
+      markAllBtn.onclick = async () => {
+        await fetch("/api/super-admin/notifications/read-all", { method: "POST", credentials: "include" });
+        loadNotifications();
+      };
+    }
+  } catch {
+    container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Failed to load notifications.</div>';
+  }
+}
+
+function escapeHtml(s: string): string {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
   initCards();
   await initialFetch();
   connectSSE();
+  loadNotifications();
+  setInterval(loadNotifications, 30000);
 });
