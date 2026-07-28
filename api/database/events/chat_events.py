@@ -9,6 +9,9 @@ from typing import Union, Optional, List, Dict, Any
 from ..models import Interaction, ModelConfig
 from ...utils import to_dict
 from ...constants import InteractionStatus, LlmUsageOut
+from backend.utils.logger import logging
+
+logger = logging.getLogger("sfa.chat_events")
 
 
 class InteractionCRUD:
@@ -24,7 +27,7 @@ class InteractionCRUD:
             return new_interaction
         except Exception as e:
             sentry_sdk.capture_exception(e)
-            print(f"Error while creating interaction: {str(e)}")
+            logger.error("Error creating interaction: %s", e)
             db.rollback()
             return None
 

@@ -87,8 +87,8 @@ function renderFeedback(pct: number): string {
 
   return `
     <div class="feedback-bar-wrapper">
-      <div class="feedback-bar">
-        <div class="feedback-bar-fill ${cls}" style="width: ${clamped}%"></div>
+      <div class="feedback-bar-graph">
+        <div class="feedback-bar-graph-fill ${cls}" style="width: ${clamped}%"></div>
       </div>
       <span class="feedback-value">${clamped.toFixed(0)}%</span>
     </div>

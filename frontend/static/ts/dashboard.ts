@@ -1,3 +1,4 @@
+import { escapeHtml } from "./base.js";
 import type { DashboardStatus } from "./types.js";
 
 const cards: Record<string, HTMLDivElement> = {};
@@ -112,16 +113,8 @@ async function loadNotifications(): Promise<void> {
   }
 }
 
-function escapeHtml(s: string): string {
-  const d = document.createElement("div");
-  d.textContent = s;
-  return d.innerHTML;
-}
-
-document.addEventListener("DOMContentLoaded", async () => {
-  initCards();
-  await initialFetch();
-  connectSSE();
-  loadNotifications();
-  setInterval(loadNotifications, 30000);
-});
+initCards();
+await initialFetch();
+connectSSE();
+loadNotifications();
+setInterval(loadNotifications, 30000);

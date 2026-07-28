@@ -1,4 +1,4 @@
-import { showToast } from "./base.js";
+import { showToast, getInitials, resolveTheme } from "./base.js";
 
 interface UserProfile {
   user_id: number;
@@ -29,15 +29,6 @@ function formatDate(iso: string | null): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
-function getInitials(name: string): string {
-  return name
-    .split(/[\s_]+/)
-    .map((w) => w[0])
-    .join("")
-    .toUpperCase()
-    .slice(0, 2);
-}
-
 function isSuperAdmin(): boolean {
   const stored = localStorage.getItem("user");
   if (!stored) return false;
@@ -63,7 +54,7 @@ let originalUsername = "";
 /* ---- Profile Data ---- */
 
 async function loadProfile(): Promise<void> {
-  const res = await fetch("/api/users/me");
+  const res = await fetch("/api/users/me", { credentials: "include" });
   if (!res.ok) return;
   const user: UserProfile = await res.json();
 
@@ -104,7 +95,7 @@ async function loadProfile(): Promise<void> {
 
 async function loadCompany(): Promise<void> {
   if (isSuperAdmin()) return;
-  const res = await fetch("/api/admin/company");
+  const res = await fetch("/api/admin/company", { credentials: "include" });
   if (!res.ok) return;
   const company: CompanyProfile = await res.json();
 
@@ -132,7 +123,7 @@ async function loadCompany(): Promise<void> {
 async function uploadAvatar(file: File): Promise<void> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch("/api/users/me/avatar", { method: "POST", body: form });
+  const res = await fetch("/api/users/me/avatar", { method: "POST", body: form, credentials: "include" });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Upload failed" }));
     showToast(err.detail || "Upload failed", "error");
@@ -150,7 +141,7 @@ async function uploadAvatar(file: File): Promise<void> {
 }
 
 async function removeAvatar(): Promise<void> {
-  const res = await fetch("/api/users/me/avatar", { method: "DELETE" });
+  const res = await fetch("/api/users/me/avatar", { method: "DELETE", credentials: "include" });
   if (!res.ok) return;
   const user: UserProfile = await res.json();
   const avatarCircle = document.getElementById("avatar_display")!;
@@ -165,7 +156,7 @@ async function removeAvatar(): Promise<void> {
 async function uploadLogo(file: File): Promise<void> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch("/api/admin/company/logo", { method: "POST", body: form });
+  const res = await fetch("/api/admin/company/logo", { method: "POST", body: form, credentials: "include" });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: "Upload failed" }));
     showToast(err.detail || "Upload failed", "error");
@@ -179,7 +170,7 @@ async function uploadLogo(file: File): Promise<void> {
 }
 
 async function removeLogo(): Promise<void> {
-  const res = await fetch("/api/admin/company/logo", { method: "DELETE" });
+  const res = await fetch("/api/admin/company/logo", { method: "DELETE", credentials: "include" });
   if (!res.ok) return;
   const logoImg = document.getElementById("company_logo_display") as HTMLImageElement;
   logoImg.src = "/static/images/SFA_logo.png";
@@ -194,7 +185,7 @@ async function handleProfileSubmit(e: Event): Promise<void> {
   const username = (document.getElementById("profile_username") as HTMLInputElement).value.trim();
 
   if (username !== originalUsername) {
-    const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(username)}`);
+    const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(username)}`, { credentials: "include" });
     if (checkRes.ok) {
       const checkData = await checkRes.json();
       if (!checkData.available) {
@@ -208,6 +199,7 @@ async function handleProfileSubmit(e: Event): Promise<void> {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username }),
+    credentials: "include",
   });
 
   if (!res.ok) {
@@ -247,6 +239,7 @@ async function handlePasswordSubmit(e: Event): Promise<void> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ current_password: current, new_password: newPass }),
+    credentials: "include",
   });
 
   if (!res.ok) {
@@ -262,10 +255,7 @@ async function handlePasswordSubmit(e: Event): Promise<void> {
 async function handleThemeChange(e: Event): Promise<void> {
   const theme = (e.target as HTMLInputElement).value;
 
-  let resolved = theme;
-  if (theme === "auto") {
-    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
+  let resolved = resolveTheme(theme);
 
   document.documentElement.dataset.theme = resolved;
 
@@ -282,6 +272,7 @@ async function handleThemeChange(e: Event): Promise<void> {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ui_prefs: { theme, language: "en" } }),
+    credentials: "include",
   });
 }
 
@@ -297,7 +288,7 @@ async function init(): Promise<void> {
   usernameInput.addEventListener("blur", async () => {
     const val = usernameInput.value.trim();
     if (val && val !== originalUsername) {
-      const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(val)}`);
+      const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(val)}`, { credentials: "include" });
       if (checkRes.ok) {
         const data = await checkRes.json();
         if (!data.available) {

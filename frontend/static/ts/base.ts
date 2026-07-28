@@ -201,6 +201,38 @@ export function confirmDoubleAction(
 (window as any).showToast = showToast;
 (window as any).confirmDoubleAction = confirmDoubleAction;
 
+export function escapeHtml(s: string): string {
+  const d = document.createElement("div");
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+export function getInitials(name: string): string {
+  return name
+    .split(/[\s_]+/)
+    .map((w) => w[0])
+    .join("")
+    .toUpperCase()
+    .slice(0, 2);
+}
+
+export function resolveTheme(theme: string): string {
+  if (theme === "auto") {
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  }
+  return theme;
+}
+
+export async function loadCompanyProfile(): Promise<{ company_name: string; plan: string; databases_count: number; managers_count: number; total_tables_count: number; total_storage_mb: number; logo: string | null } | null> {
+  try {
+    const res = await fetch("/api/admin/company", { credentials: "include" });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 const isLoginPage = window.location.pathname === "/login";
 if (!isLoginPage && !localStorage.getItem("user")) {
   window.location.href = "/login";

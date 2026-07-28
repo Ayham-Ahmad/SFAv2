@@ -16,3 +16,5 @@ skills/
 opencode.json
 planning-with-files
 *.md
+*.skill
+.opencode

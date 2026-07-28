@@ -24,5 +24,4 @@ __all__ = [
     "get_current_snapshot",
     "get_modifications_by_entity",
     "get_all_modifications",
-    "get_tents_by_company"
 ]

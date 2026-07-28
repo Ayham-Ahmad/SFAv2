@@ -277,7 +277,7 @@ async function loadTents(): Promise<void> {
     });
 
     tableBody.querySelectorAll<HTMLButtonElement>(".toggle-switch").forEach((btn) => {
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", async () => {
         const tentId = Number(btn.dataset.id);
         const isActive = btn.dataset.active === "true";
 
@@ -299,21 +299,20 @@ async function loadTents(): Promise<void> {
             }
           }, "Deactivate");
         } else {
-          fetch(`/api/tents/${tentId}`, {
+          const res = await fetch(`/api/tents/${tentId}`, {
             method: "PATCH",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ is_active: true }),
-          }).then(async (res) => {
-            if (res.ok) {
-              showToast("Database activated.", "success");
-              await loadCompany();
-              loadTents();
-            } else {
-              const data = await res.json();
-              showToast(data.detail || "Failed to activate database.", "error");
-            }
           });
+          if (res.ok) {
+            showToast("Database activated.", "success");
+            await loadCompany();
+            loadTents();
+          } else {
+            const data = await res.json();
+            showToast(data.detail || "Failed to activate database.", "error");
+          }
         }
       });
     });

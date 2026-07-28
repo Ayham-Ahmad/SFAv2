@@ -1,13 +1,7 @@
-import { showToast } from "./base.js";
+import { showToast, escapeHtml } from "./base.js";
 let isProcessing = false;
 let charts = [];
-let currentInteractionId = null;
 let hasDatabases = false;
-function escapeHtml(s) {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
-}
 function formatTime(iso) {
     const d = new Date(iso);
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

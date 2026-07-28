@@ -5,7 +5,7 @@ async function loadCompanies() {
     if (!tableBody)
         return;
     tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
-    const response = await fetch("/api/super-admin/companies");
+    const response = await fetch("/api/super-admin/companies", { credentials: "include" });
     if (response.ok) {
         const companies = await response.json();
         tableBody.innerHTML = "";
@@ -53,6 +53,7 @@ async function loadCompanies() {
 async function deleteCompany(companyId, companyName) {
     const response = await fetch(`/api/super-admin/companies/${companyId}`, {
         method: "DELETE",
+        credentials: "include",
     });
     if (response.ok) {
         showToast(`The company ${companyName} was deleted.`, "success");

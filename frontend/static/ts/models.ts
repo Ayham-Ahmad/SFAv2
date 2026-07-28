@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml } from "./base.js";
 
 interface ModelConfig {
   model_config_id: number;
@@ -140,12 +140,6 @@ async function loadModels(): Promise<void> {
     tableBody.innerHTML = "<tr><td colspan='10'>Failed to load models.</td></tr>";
     showToast("Failed to load models.", "error");
   }
-}
-
-function escapeHtml(s: string): string {
-  const d = document.createElement("div");
-  d.textContent = s;
-  return d.innerHTML;
 }
 
 function formatContextWindow(n: number): string {

@@ -4,7 +4,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import sentry_sdk
-from .config import settings 
+from .config import settings
+from backend.utils.logger import logging
+
+logger = logging.getLogger("sfa.main")
 
 from api.routes.auth        import router as auth_router
 from api.routes.tents       import router as tents_router
@@ -23,9 +26,9 @@ from .database.database import engine, Base
 async def lifespan(app: FastAPI):
     from backend.utils.encryption import validate_encryption_key
     validate_encryption_key()
-    print("[OK] Encryption key valid.")
+    logger.info("Encryption key valid.")
     
-    print("Connecting to Database...")
+    logger.info("Connecting to Database...")
     Base.metadata.create_all(bind=engine)
 
     from api.database.database import SessionLocal
@@ -38,27 +41,27 @@ async def lifespan(app: FastAPI):
 
     from backend.core.event_bus import event_bus
     app.state.event_bus = event_bus
-    print("[OK] Event bus attached to app.state.")
+    logger.info("Event bus attached to app.state.")
 
-    print("Warming up AI modules and Vector DB...")
+    logger.info("Warming up AI modules and Vector DB...")
     from langchain_groq import ChatGroq
     from backend.core.RAG.db_loader import load_vector_db 
     vector_db = load_vector_db()
     if vector_db:
         app.state.vector_db = vector_db
-        print("[OK] Vector DB attached to app.state.")
+        logger.info("Vector DB attached to app.state.")
 
-    print("Warmup complete")
+    logger.info("Warmup complete")
     yield
 
-    print("Disposing Database Engine...")
+    logger.info("Disposing Database Engine...")
     engine.dispose()
     
     if hasattr(app.state, "vector_db"):
         del app.state.vector_db
-        print("Cleared Vector DB from memory.")
+        logger.info("Cleared Vector DB from memory.")
         
-    print("Shutdown complete.")
+    logger.info("Shutdown complete.")
 
 sentry_sdk.init(dsn=settings.SENTRY_SDK_DNS, send_default_pii=True)
 
@@ -85,5 +88,5 @@ app.include_router(views_router)
 app.mount("/static", StaticFiles(directory="./frontend/static"), name="static")
 
 if __name__ == "__main__":
-    print("Starting SFA Server...")
+    logger.info("Starting SFA Server...")
     uvicorn.run("api.main:app", host="127.0.0.1", port=8000, reload=True)

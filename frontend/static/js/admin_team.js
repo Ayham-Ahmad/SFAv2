@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction } from "./base.js";
+import { showToast, confirmDoubleAction, getInitials, loadCompanyProfile } from "./base.js";
 import { MANAGER_LIMITS } from "./types.js";
 let currentUserId = 0;
 let managersLimit = 2;
@@ -48,14 +48,6 @@ function updateAddButton() {
         addBtn.style.opacity = "1";
         addBtn.style.cursor = "pointer";
     }
-}
-function getInitials(name) {
-    return name
-        .split(/[\s_]+/)
-        .map((w) => w[0])
-        .join("")
-        .toUpperCase()
-        .slice(0, 2);
 }
 async function loadUsers() {
     if (!tableBody)
@@ -135,7 +127,7 @@ async function loadUsers() {
             });
         });
         tableBody.querySelectorAll(".toggle-switch").forEach((btn) => {
-            btn.addEventListener("click", () => {
+            btn.addEventListener("click", async () => {
                 const userId = Number(btn.dataset.id);
                 const isActive = btn.dataset.active === "true";
                 if (isActive) {
@@ -158,22 +150,21 @@ async function loadUsers() {
                     }, "Deactivate");
                 }
                 else {
-                    fetch(`/api/admin/users/${userId}`, {
+                    const res = await fetch(`/api/admin/users/${userId}`, {
                         method: "PATCH",
                         credentials: "include",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ is_active: true }),
-                    }).then(async (res) => {
-                        if (res.ok) {
-                            showToast("Member activated.", "success");
-                            await loadCompany();
-                            loadUsers();
-                        }
-                        else {
-                            const data = await res.json();
-                            showToast(data.detail || "Failed to activate member.", "error");
-                        }
                     });
+                    if (res.ok) {
+                        showToast("Member activated.", "success");
+                        await loadCompany();
+                        loadUsers();
+                    }
+                    else {
+                        const data = await res.json();
+                        showToast(data.detail || "Failed to activate member.", "error");
+                    }
                 }
             });
         });

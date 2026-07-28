@@ -1,17 +1,10 @@
-import { showToast } from "./base.js";
+import { showToast, escapeHtml } from "./base.js";
 
 declare const Chart: any;
 
 let isProcessing = false;
 let charts: any[] = [];
-let currentInteractionId: number | null = null;
 let hasDatabases = false;
-
-function escapeHtml(s: string): string {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
-}
 
 function formatTime(iso: string): string {
     const d = new Date(iso);

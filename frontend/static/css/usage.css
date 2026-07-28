@@ -22,7 +22,7 @@
   gap: 8px;
 }
 
-.feedback-bar {
+.feedback-bar-graph {
   width: 80px;
   height: 8px;
   background-color: var(--border-default);
@@ -30,21 +30,21 @@
   overflow: hidden;
 }
 
-.feedback-bar-fill {
+.feedback-bar-graph-fill {
   height: 100%;
   border-radius: 4px;
   transition: width 0.4s ease;
 }
 
-.feedback-bar-fill.positive {
+.feedback-bar-graph-fill.positive {
   background-color: var(--text-primary);
 }
 
-.feedback-bar-fill.negative {
+.feedback-bar-graph-fill.negative {
   background-color: var(--color-danger);
 }
 
-.feedback-bar-fill.neutral {
+.feedback-bar-graph-fill.neutral {
   background-color: var(--text-muted);
 }
 

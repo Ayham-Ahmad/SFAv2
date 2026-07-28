@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml } from "./base.js";
 const tableBody = document.querySelector("#models_table_body");
 const addBtn = document.getElementById("add_model_btn");
 const modal = document.getElementById("model_modal");
@@ -118,11 +118,6 @@ async function loadModels() {
         tableBody.innerHTML = "<tr><td colspan='10'>Failed to load models.</td></tr>";
         showToast("Failed to load models.", "error");
     }
-}
-function escapeHtml(s) {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
 }
 function formatContextWindow(n) {
     if (n >= 1_000_000_000)

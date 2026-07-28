@@ -35,9 +35,9 @@ async function login() {
         if (data.user.ui_prefs?.theme) {
             localStorage.setItem("sfa-theme", data.user.ui_prefs.theme);
         }
-        const error_element = document.getElementById("error_message");
-        if (error_element)
-            error_element.className = "hidden-message";
+        const errorElement = document.getElementById("error_message");
+        if (errorElement)
+            errorElement.className = "hidden-message";
         if (data.user.role === "superadmin") {
             window.location.href = "/super-admin/dashboard";
         }
@@ -50,10 +50,10 @@ async function login() {
     }
     else {
         const error = await response.json();
-        const error_element = document.getElementById("error_message");
-        if (error_element != null) {
-            error_element.textContent = error.detail;
-            error_element.className = "error-visible";
+        const errorElement = document.getElementById("error_message");
+        if (errorElement != null) {
+            errorElement.textContent = error.detail;
+            errorElement.className = "error-visible";
         }
     }
 }
@@ -85,17 +85,17 @@ async function signUp() {
     }
     else {
         const error = await response.json();
-        const error_element = document.getElementById("error_message");
-        if (error_element != null) {
-            error_element.textContent = error.detail;
-            error_element.className = "error-visible";
+        const errorElement = document.getElementById("error_message");
+        if (errorElement != null) {
+            errorElement.textContent = error.detail;
+            errorElement.className = "error-visible";
         }
     }
 }
 function loginCard() {
-    const error_element = document.getElementById("error_message");
-    if (error_element)
-        error_element.className = "hidden-message";
+    const errorElement = document.getElementById("error_message");
+    if (errorElement)
+        errorElement.className = "hidden-message";
     const signUp = document.getElementById("sign_up_body");
     const login = document.getElementById("login_body");
     if (signUp instanceof HTMLElement) {
@@ -106,9 +106,9 @@ function loginCard() {
     }
 }
 function signUpCard() {
-    const error_element = document.getElementById("error_message");
-    if (error_element)
-        error_element.className = "hidden-message";
+    const errorElement = document.getElementById("error_message");
+    if (errorElement)
+        errorElement.className = "hidden-message";
     const signUp = document.getElementById("sign_up_body");
     const login = document.getElementById("login_body");
     if (login instanceof HTMLElement) {

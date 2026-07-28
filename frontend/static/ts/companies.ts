@@ -11,7 +11,7 @@ async function loadCompanies(): Promise<void> {
   if (!tableBody) return;
   tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
 
-  const response = await fetch("/api/super-admin/companies");
+  const response = await fetch("/api/super-admin/companies", { credentials: "include" });
 
   if (response.ok) {
     const companies: CompanyOut[] = await response.json();
@@ -76,6 +76,7 @@ async function deleteCompany(
 ): Promise<void> {
   const response = await fetch(`/api/super-admin/companies/${companyId}`, {
     method: "DELETE",
+    credentials: "include",
   });
 
   if (response.ok) {

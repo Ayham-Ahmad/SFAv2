@@ -160,6 +160,36 @@ export function confirmDoubleAction(message, onConfirm, label = "Delete") {
 }
 window.showToast = showToast;
 window.confirmDoubleAction = confirmDoubleAction;
+export function escapeHtml(s) {
+    const d = document.createElement("div");
+    d.textContent = s;
+    return d.innerHTML;
+}
+export function getInitials(name) {
+    return name
+        .split(/[\s_]+/)
+        .map((w) => w[0])
+        .join("")
+        .toUpperCase()
+        .slice(0, 2);
+}
+export function resolveTheme(theme) {
+    if (theme === "auto") {
+        return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    }
+    return theme;
+}
+export async function loadCompanyProfile() {
+    try {
+        const res = await fetch("/api/admin/company", { credentials: "include" });
+        if (!res.ok)
+            return null;
+        return await res.json();
+    }
+    catch {
+        return null;
+    }
+}
 const isLoginPage = window.location.pathname === "/login";
 if (!isLoginPage && !localStorage.getItem("user")) {
     window.location.href = "/login";

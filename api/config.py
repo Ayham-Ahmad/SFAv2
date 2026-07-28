@@ -3,6 +3,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
 from pydantic import Field
+from backend.utils.logger import logging
+
+logger = logging.getLogger("sfa.config")
 
 env_path = Path(__file__).parent.parent / ".env"
 load_dotenv(dotenv_path=env_path)
@@ -60,4 +63,4 @@ if settings.DATABASE_URL.startswith("sqlite"):
     db_folder   = Path(db_path_str).parent
     if not db_folder.exists():
         db_folder.mkdir(parents=True, exist_ok=True)
-        print(f"--- Environment Setup: Created directory {db_folder} ---")
+        logger.info("Created directory: %s", db_folder)

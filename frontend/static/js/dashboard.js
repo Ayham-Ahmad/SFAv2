@@ -1,3 +1,4 @@
+import { escapeHtml } from "./base.js";
 const cards = {};
 const prev = {};
 function initCards() {
@@ -95,16 +96,8 @@ async function loadNotifications() {
         container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Failed to load notifications.</div>';
     }
 }
-function escapeHtml(s) {
-    const d = document.createElement("div");
-    d.textContent = s;
-    return d.innerHTML;
-}
-document.addEventListener("DOMContentLoaded", async () => {
-    initCards();
-    await initialFetch();
-    connectSSE();
-    loadNotifications();
-    setInterval(loadNotifications, 30000);
-});
-export {};
+initCards();
+await initialFetch();
+connectSSE();
+loadNotifications();
+setInterval(loadNotifications, 30000);

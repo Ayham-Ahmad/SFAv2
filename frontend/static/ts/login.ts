@@ -1,4 +1,4 @@
-import type { User } from "./base";
+import type { User } from "./base.js";
 
 interface UserLoginDetails {
   username: string;
@@ -70,8 +70,8 @@ async function login(): Promise<void> {
       localStorage.setItem("sfa-theme", data.user.ui_prefs.theme);
     }
 
-    const error_element = document.getElementById("error_message");
-    if (error_element) error_element.className = "hidden-message";
+    const errorElement = document.getElementById("error_message");
+    if (errorElement) errorElement.className = "hidden-message";
 
     if (data.user.role === "superadmin") {
       window.location.href = "/super-admin/dashboard";
@@ -83,11 +83,11 @@ async function login(): Promise<void> {
   } else {
     const error = await response.json();
 
-    const error_element = document.getElementById("error_message");
+    const errorElement = document.getElementById("error_message");
 
-    if (error_element != null) {
-      error_element.textContent = error.detail;
-      error_element.className = "error-visible";
+    if (errorElement != null) {
+      errorElement.textContent = error.detail;
+      errorElement.className = "error-visible";
     }
   }
 }
@@ -126,18 +126,18 @@ async function signUp(): Promise<void> {
     }
   } else {
     const error = await response.json();
-    const error_element = document.getElementById("error_message");
+    const errorElement = document.getElementById("error_message");
 
-    if (error_element != null) {
-      error_element.textContent = error.detail;
-      error_element.className = "error-visible";
+    if (errorElement != null) {
+      errorElement.textContent = error.detail;
+      errorElement.className = "error-visible";
     }
   }
 }
 
 function loginCard(): void {
-  const error_element = document.getElementById("error_message");
-  if (error_element) error_element.className = "hidden-message";
+  const errorElement = document.getElementById("error_message");
+  if (errorElement) errorElement.className = "hidden-message";
 
   const signUp = document.getElementById("sign_up_body");
   const login = document.getElementById("login_body");
@@ -152,8 +152,8 @@ function loginCard(): void {
 }
 
 function signUpCard(): void {
-  const error_element = document.getElementById("error_message");
-  if (error_element) error_element.className = "hidden-message";
+  const errorElement = document.getElementById("error_message");
+  if (errorElement) errorElement.className = "hidden-message";
 
   const signUp = document.getElementById("sign_up_body");
   const login = document.getElementById("login_body");

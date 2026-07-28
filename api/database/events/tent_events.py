@@ -10,6 +10,9 @@ from ...constants import TableName, ActionType, PLAN_LIMITS, DatabaseType
 from ...utils import to_dict
 from backend.utils.encryption import encrypt_config
 from backend.services.tenant_manager import MultiTenantDBManager
+from backend.utils.logger import logging
+
+logger = logging.getLogger("sfa.tent_events")
 
 
 class TentCRUD:
@@ -45,7 +48,7 @@ class TentCRUD:
                 company_old_snapshot = get_current_snapshot(company)
 
             else:
-                print("You are not Authorized")
+                logger.warning("Unauthorized access attempt in TentCRUD")
                 return 0
 
         new_tent = TentDatabase(**data)

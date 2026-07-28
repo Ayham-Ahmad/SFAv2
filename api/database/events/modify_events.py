@@ -6,6 +6,9 @@ from typing import Optional
 from ..models import User, Company, TentDatabase, Modification
 from ...constants import TableName, ActionType
 from ..database import Base
+from backend.utils.logger import logging
+
+logger = logging.getLogger("sfa.modify_events")
 
 def _get_id_column_name(target: str): # ✅
     if target == TableName.USERS:
@@ -24,7 +27,7 @@ def _get_entity(db: Session, entity_id: int, target: str): # ✅
     model = {TableName.USERS: User, TableName.COMPANIES: Company, TableName.TENTS: TentDatabase}.get(target)
         
     if not model:
-        print(f"[{Path(__file__).name}] Model name is not here")
+        logger.warning("Model name not found: %s", target)
         return None
     
     id_attr = getattr(model, _get_id_column_name(target))
