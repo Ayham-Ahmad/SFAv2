@@ -1,4 +1,4 @@
-import type { User } from "./base.js";
+import { applyTheme, type User } from "./base.js";
 
 interface UserLoginDetails {
   username: string;
@@ -66,9 +66,9 @@ async function login(): Promise<void> {
 
     localStorage.setItem("user", JSON.stringify(data));
 
-    if (data.user.ui_prefs?.theme) {
-      localStorage.setItem("sfa-theme", data.user.ui_prefs.theme);
-    }
+    const theme = data.user.ui_prefs?.theme || "auto";
+    localStorage.setItem("sfa-theme", theme);
+    applyTheme();
 
     const errorElement = document.getElementById("error_message");
     if (errorElement) errorElement.className = "hidden-message";

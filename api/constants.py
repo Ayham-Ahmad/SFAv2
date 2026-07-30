@@ -75,8 +75,8 @@ class LlmUsageOut(str, Enum):
     AMU = "avg_memory_usage"
 
 class ThemesTypes(str, Enum):
-    LIGHT = "light"
     DARK = "dark"
+    LIGHT = "light"
     AUTO = "auto"
 
 class Languages(str, Enum):

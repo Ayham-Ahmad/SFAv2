@@ -17,7 +17,7 @@
 }
 
 .settings-card-title {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   margin: 0 0 10px 0;
   font-size: 1.1rem;
 }
@@ -72,8 +72,8 @@
 .settings-save {
   padding: 8px 20px;
   background-color: var(--bg-base);
-  color: var(--accent-gold);
-  border: 1px solid var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -82,7 +82,7 @@
 }
 
 .settings-save:hover {
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   color: var(--bg-base);
 }
 
@@ -108,12 +108,12 @@
 }
 
 .graph-nav-btn:hover {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
 .graph-nav-label {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   font-weight: bold;
   font-size: 0.9rem;
   min-width: 14px;
@@ -138,8 +138,8 @@
 
 .plan-badge.pro {
   background-color: var(--tier-pro-bg);
-  color: var(--accent-gold);
-  border: 1px solid var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
 }
 
 .plan-badge.ultra {
@@ -217,7 +217,7 @@
 .toggle-label input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  accent-color: var(--text-primary);
+  accent-color: var(--accent-primary);
   cursor: pointer;
 }
 

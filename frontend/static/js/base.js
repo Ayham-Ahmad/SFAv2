@@ -1,46 +1,14 @@
-function applyTheme() {
-    let theme = "auto";
-    const stored = localStorage.getItem("user");
-    if (stored) {
-        try {
-            const parsed = JSON.parse(stored);
-            theme = parsed.user?.ui_prefs?.theme;
-            if (!theme) {
-                const savedTheme = localStorage.getItem("sfa-theme");
-                theme = savedTheme || "auto";
-            }
-        }
-        catch { /* stay auto */ }
-    }
-    else {
-        const savedTheme = localStorage.getItem("sfa-theme");
-        if (savedTheme) {
-            theme = savedTheme;
-        }
-        else {
-            theme = "auto";
-        }
-    }
-    let resolved = theme;
-    if (theme === "auto") {
-        resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-    document.documentElement.dataset.theme = resolved;
+export function resolveTheme() {
+    const saved = localStorage.getItem("sfa-theme");
+    if (saved === "dark")
+        return "dark";
+    if (saved === "light")
+        return "light";
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
-applyTheme();
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-    const stored = localStorage.getItem("user");
-    if (stored) {
-        try {
-            const parsed = JSON.parse(stored);
-            if (parsed.user?.ui_prefs?.theme === "auto") {
-                const resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-                document.documentElement.dataset.theme = resolved;
-            }
-        }
-        catch { /* ignore */ }
-    }
-});
+export function applyTheme() {
+    document.documentElement.setAttribute("data-theme", resolveTheme());
+}
 async function initializeNav() {
     const navBody = document.querySelector("#dynamic_nav");
     if (!navBody)
@@ -137,7 +105,7 @@ export function confirmDoubleAction(message, onConfirm, label = "Delete") {
         clickCount++;
         if (clickCount === 1) {
             actionBtn.textContent = "Click again to confirm";
-            actionBtn.style.backgroundColor = "var(--color-danger)";
+            actionBtn.style.backgroundColor = "var(--negative)";
             actionBtn.style.color = "var(--bg-base)";
         }
         else if (clickCount === 2) {
@@ -182,12 +150,6 @@ export function getInitials(name) {
         .toUpperCase()
         .slice(0, 2);
 }
-export function resolveTheme(theme) {
-    if (theme === "auto") {
-        return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-    }
-    return theme;
-}
 export async function loadCompanyProfile() {
     try {
         const res = await fetch("/api/admin/company", { credentials: "include" });
@@ -199,6 +161,12 @@ export async function loadCompanyProfile() {
         return null;
     }
 }
+applyTheme();
+window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+    const saved = localStorage.getItem("sfa-theme");
+    if (!saved || saved === "auto")
+        applyTheme();
+});
 const isLoginPage = window.location.pathname === "/login";
 if (!isLoginPage && !localStorage.getItem("user")) {
     window.location.href = "/login";

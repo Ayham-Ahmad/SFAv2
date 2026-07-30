@@ -95,7 +95,7 @@ async function loadNotifications(): Promise<void> {
     for (const n of notifications) {
       const div = document.createElement("div");
       div.style.cssText = `display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border-default);${n.read ? "opacity:0.6;" : ""}`;
-      const levelColors: Record<string, string> = { warning: "var(--accent-gold)", error: "var(--color-danger)", info: "var(--text-muted)" };
+      const levelColors: Record<string, string> = { warning: "var(--accent-primary)", error: "var(--negative)", info: "var(--text-muted)" };
       const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${levelColors[n.level] || "var(--text-muted)"};margin-right:8px;flex-shrink:0;"></span>`;
       const time = new Date(n.created_at).toLocaleString();
       div.innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px;flex:1;font-size:13px;">${dot}<div><div>${escapeHtml(n.message)}</div><div style="color:var(--text-muted);font-size:11px;margin-top:2px;">${escapeHtml(time)}</div></div></div>`;

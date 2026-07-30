@@ -1,4 +1,4 @@
-import { showToast, getInitials, resolveTheme } from "./base.js";
+import { showToast, getInitials, applyTheme } from "./base.js";
 
 interface UserProfile {
   user_id: number;
@@ -8,7 +8,7 @@ interface UserProfile {
   company_id: number;
   user_created_at: string;
   last_login: string | null;
-  ui_prefs: { theme: string; language: string };
+  ui_prefs: { language: string; theme?: string };
   avatar: string | null;
 }
 
@@ -40,6 +40,7 @@ function isManager(): boolean {
 }
 
 let originalUsername = "";
+let currentUiPrefs: { language: string; theme?: string } = { language: "en" };
 
 /* ---- Profile Data ---- */
 
@@ -49,6 +50,7 @@ async function loadProfile(): Promise<void> {
   const user: UserProfile = await res.json();
 
   originalUsername = user.username;
+  currentUiPrefs = user.ui_prefs;
   document.getElementById("profile_username")!.setAttribute("value", user.username);
   document.getElementById("profile_email")!.setAttribute("value", user.email);
   document.getElementById("profile_role")!.textContent = user.role;
@@ -74,11 +76,6 @@ async function loadProfile(): Promise<void> {
     avatarCircle.innerHTML = `<span class="avatar-initials">${initials}</span>`;
     avatarRemove.style.display = "none";
   }
-
-  const themeRadio = document.querySelector<HTMLInputElement>(
-    `input[name="theme"][value="${user.ui_prefs?.theme || "dark"}"]`
-  );
-  if (themeRadio) themeRadio.checked = true;
 
   document.getElementById("company_card")!.style.display = "flex";
 }
@@ -241,30 +238,6 @@ async function handlePasswordSubmit(e: Event): Promise<void> {
   showToast("Password changed", "success");
 }
 
-async function handleThemeChange(e: Event): Promise<void> {
-  const theme = (e.target as HTMLInputElement).value;
-
-  let resolved = resolveTheme(theme);
-
-  document.documentElement.dataset.theme = resolved;
-
-  localStorage.setItem("sfa-theme", theme);
-
-  const stored = localStorage.getItem("user");
-  if (stored) {
-    const parsed = JSON.parse(stored);
-    parsed.user.ui_prefs = { ...parsed.user.ui_prefs, theme };
-    localStorage.setItem("user", JSON.stringify(parsed));
-  }
-
-  await fetch("/api/users/me", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ui_prefs: { theme, language: "en" } }),
-    credentials: "include",
-  });
-}
-
 /* ---- Init ---- */
 
 async function init(): Promise<void> {
@@ -287,10 +260,6 @@ async function init(): Promise<void> {
     }
   });
 
-  document.querySelectorAll<HTMLInputElement>('input[name="theme"]').forEach((radio) => {
-    radio.addEventListener("change", handleThemeChange);
-  });
-
   document.getElementById("avatar_input")!.addEventListener("change", (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (file) uploadAvatar(file);
@@ -311,6 +280,47 @@ async function init(): Promise<void> {
     if (logoLabel) logoLabel.style.display = "none";
     document.getElementById("logo_remove_btn")!.style.display = "none";
   }
+
+  renderThemeOptions();
+}
+
+function renderThemeOptions(): void {
+  const currentTheme = localStorage.getItem("sfa-theme") || "auto";
+  const container = document.getElementById("theme_options");
+  if (!container) return;
+  const themes = [
+    { value: "dark", label: "Dark", icon: "\u{1F319}" },
+    { value: "light", label: "Light", icon: "\u2600\uFE0F" },
+    { value: "auto", label: "Auto", icon: "\u{1F4BB}" },
+  ];
+  container.innerHTML = themes.map((t) => `
+    <button class="theme-option${currentTheme === t.value ? " active" : ""}" data-theme="${t.value}">
+      <span class="theme-option-icon">${t.icon}</span>
+      ${t.label}
+    </button>
+  `).join("");
+  container.querySelectorAll(".theme-option").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const theme = (btn as HTMLElement).dataset.theme!;
+      localStorage.setItem("sfa-theme", theme);
+      applyTheme();
+      container.querySelectorAll(".theme-option").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const mergedPrefs = { ...currentUiPrefs, theme };
+      const res = await fetch("/api/users/me", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ui_prefs: mergedPrefs }),
+        credentials: "include",
+      });
+      if (res.ok) {
+        const updated: UserProfile = await res.json();
+        currentUiPrefs = updated.ui_prefs;
+      } else {
+        showToast("Failed to save theme preference", "error");
+      }
+    });
+  });
 }
 
 init();

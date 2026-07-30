@@ -1,3 +1,4 @@
+import { applyTheme } from "./base.js";
 const loginForm = document.querySelector("#login_body");
 loginForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -32,9 +33,9 @@ async function login() {
     if (response.ok) {
         const data = await response.json();
         localStorage.setItem("user", JSON.stringify(data));
-        if (data.user.ui_prefs?.theme) {
-            localStorage.setItem("sfa-theme", data.user.ui_prefs.theme);
-        }
+        const theme = data.user.ui_prefs?.theme || "auto";
+        localStorage.setItem("sfa-theme", theme);
+        applyTheme();
         const errorElement = document.getElementById("error_message");
         if (errorElement)
             errorElement.className = "hidden-message";
@@ -121,4 +122,3 @@ function signUpCard() {
         signUp.style.display = "block";
     }
 }
-export {};

@@ -1,3 +1,16 @@
+export type Theme = "dark" | "light";
+
+export function resolveTheme(): Theme {
+  const saved = localStorage.getItem("sfa-theme");
+  if (saved === "dark") return "dark";
+  if (saved === "light") return "light";
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+export function applyTheme(): void {
+  document.documentElement.setAttribute("data-theme", resolveTheme());
+}
+
 export interface User {
   user_id: number;
   username: string;
@@ -5,53 +18,10 @@ export interface User {
   company_id: number;
   company_name?: string;
   role: string;
-  ui_prefs?: { theme: string; language: string };
+  ui_prefs?: { language: string; theme?: string };
 }
 
-function applyTheme(): void {
-  let theme = "auto";
 
-  const stored = localStorage.getItem("user");
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored);
-      theme = parsed.user?.ui_prefs?.theme;
-      if (!theme) {
-        const savedTheme = localStorage.getItem("sfa-theme");
-        theme = savedTheme || "auto";
-      }
-    } catch { /* stay auto */ }
-  } else {
-    const savedTheme = localStorage.getItem("sfa-theme");
-    if (savedTheme) {
-      theme = savedTheme;
-    } else {
-      theme = "auto";
-    }
-  }
-
-  let resolved = theme;
-  if (theme === "auto") {
-    resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-
-  document.documentElement.dataset.theme = resolved;
-}
-
-applyTheme();
-
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
-  const stored = localStorage.getItem("user");
-  if (stored) {
-    try {
-      const parsed = JSON.parse(stored);
-      if (parsed.user?.ui_prefs?.theme === "auto") {
-        const resolved = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-        document.documentElement.dataset.theme = resolved;
-      }
-    } catch { /* ignore */ }
-  }
-});
 
 async function initializeNav(): Promise<void> {
   const navBody = document.querySelector<HTMLDivElement>("#dynamic_nav");
@@ -174,7 +144,7 @@ export function confirmDoubleAction(
     clickCount++;
     if (clickCount === 1) {
       actionBtn.textContent = "Click again to confirm";
-      actionBtn.style.backgroundColor = "var(--color-danger)";
+      actionBtn.style.backgroundColor = "var(--negative)";
       actionBtn.style.color = "var(--bg-base)";
     } else if (clickCount === 2) {
       cleanup();
@@ -226,13 +196,6 @@ export function getInitials(name: string): string {
     .slice(0, 2);
 }
 
-export function resolveTheme(theme: string): string {
-  if (theme === "auto") {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  }
-  return theme;
-}
-
 export async function loadCompanyProfile(): Promise<{ company_name: string; plan: string; databases_count: number; managers_count: number; total_tables_count: number; total_storage_mb: number; logo: string | null } | null> {
   try {
     const res = await fetch("/api/admin/company", { credentials: "include" });
@@ -242,6 +205,13 @@ export async function loadCompanyProfile(): Promise<{ company_name: string; plan
     return null;
   }
 }
+
+applyTheme();
+
+window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+  const saved = localStorage.getItem("sfa-theme");
+  if (!saved || saved === "auto") applyTheme();
+});
 
 const isLoginPage = window.location.pathname === "/login";
 if (!isLoginPage && !localStorage.getItem("user")) {

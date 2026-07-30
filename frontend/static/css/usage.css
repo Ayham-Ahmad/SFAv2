@@ -1,3 +1,9 @@
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1.5rem;
+}
+
 .card {
   height: 100%;
   min-height: 150px;
@@ -37,11 +43,11 @@
 }
 
 .feedback-bar-graph-fill.positive {
-  background-color: var(--text-primary);
+  background-color: var(--positive);
 }
 
 .feedback-bar-graph-fill.negative {
-  background-color: var(--color-danger);
+  background-color: var(--negative);
 }
 
 .feedback-bar-graph-fill.neutral {

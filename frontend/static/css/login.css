@@ -1,13 +1,26 @@
+.login-page {
+  height: 100vh;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+
 .login-card {
   width: 24rem;
+  border-radius: 10px;
 }
 
-.login-tab {
-  margin-right: 25%;
+.login-card > .card-header:first-child {
+  border-radius: 10px 10px 0 0;
 }
 
-.signup-tab {
-  margin-left: 25%;
+.login-card-body {
+  padding: 1.25rem;
+}
+
+.login-card-header {
+  display: flex;
+  justify-content: space-evenly;
 }
 
 .card:hover {
@@ -22,14 +35,16 @@
 
 .login:hover,
 .sign-up:hover {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   text-decoration: underline;
-  text-decoration-color: var(--accent-gold);
+  text-decoration-color: var(--accent-primary);
   cursor: pointer;
 }
 
 hr {
-  border-color: var(--border-default);
+  margin: 1rem 0;
+  border: none;
+  border-top: 1px solid var(--border-default);
 }
 
 label {
@@ -41,8 +56,8 @@ button[type="submit"] {
   width: 100%;
   padding: 10px;
   background-color: var(--bg-base);
-  color: var(--accent-gold);
-  border: 1px solid var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
   border-radius: 5px;
   font-size: 18px;
   font-weight: bold;
@@ -51,7 +66,7 @@ button[type="submit"] {
 }
 
 button[type="submit"]:hover {
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   color: var(--bg-base);
 }
 
@@ -69,7 +84,7 @@ button[type="submit"]:hover {
   border-radius: 5px;
   background-color: var(--delete-btn-bg);
   border: 1px solid var(--error-border);
-  color: var(--color-danger);
+  color: var(--negative);
 }
 
 .success-visible {
@@ -78,6 +93,6 @@ button[type="submit"]:hover {
   padding: 10px;
   border-radius: 5px;
   background-color: var(--tier-ultra-bg);
-  border: 1px solid var(--color-success);
-  color: var(--color-success);
+  border: 1px solid var(--positive);
+  color: var(--positive);
 }

@@ -35,7 +35,7 @@
   width: 100px;
   height: 100px;
   border-radius: 50%;
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -85,7 +85,7 @@
   right: 0;
   width: 28px;
   height: 28px;
-  background-color: var(--color-danger);
+  background-color: var(--negative);
   color: var(--bg-base);
   border: none;
   border-radius: 50%;
@@ -104,7 +104,7 @@
 }
 
 .avatar-name {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   font-size: 1.2rem;
   margin: 0 0 6px 0;
 }
@@ -161,7 +161,7 @@
   right: 0;
   width: 28px;
   height: 28px;
-  background-color: var(--color-danger);
+  background-color: var(--negative);
   color: var(--bg-base);
   border: none;
   border-radius: 50%;
@@ -188,7 +188,7 @@
 }
 
 .company-details .company-name {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   font-weight: bold;
   font-size: 1rem;
 }
@@ -205,16 +205,19 @@
 .company-details .company-plan.free {
   background-color: var(--border-default);
   color: var(--text-muted);
+  border: 1px solid var(--text-muted);
 }
 
 .company-details .company-plan.pro {
   background-color: var(--tier-pro-bg);
-  color: var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
 }
 
 .company-details .company-plan.ultra {
   background-color: var(--tier-ultra-bg);
   color: var(--text-primary);
+  border: 1px solid var(--text-primary);
 }
 
 .company-details .company-stat {
@@ -235,61 +238,44 @@
   margin-top: 10px;
 }
 
-.theme-toggle-row {
-  display: flex;
-  gap: 12px;
-}
-
-.theme-option {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-}
-
-.theme-option input[type="radio"] {
-  display: none;
-}
-
-.theme-option-label {
-  padding: 8px 20px;
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-muted);
-  background-color: var(--bg-base);
-  cursor: pointer;
-  transition: background-color 0.2s, color 0.2s, border-color 0.2s;
-}
-
-.theme-option input[type="radio"]:checked + .theme-option-label {
-  color: var(--bs-emphasis-color);
-  border-color: transparent;
-}
-
-.theme-option input[type="radio"][value="dark"]:checked + .theme-option-label {
-  background-color: var(--color-success);
-}
-
-.theme-option input[type="radio"][value="light"]:checked + .theme-option-label {
-  background-color: var(--color-success);
-}
-
-.theme-option input[type="radio"][value="auto"]:checked + .theme-option-label {
-  background-color: var(--accent-gold);
-  color: var(--bg-base);
-}
-
-.theme-option-label:hover {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
-}
-
-.theme-option input[type="radio"]:checked + .theme-option-label:hover {
-  color: var(--bs-emphasis-color);
-}
-
 input[readonly] {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+.theme-options {
+  display: flex;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.theme-option {
+  flex: 1;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.2s, background-color 0.2s;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  background: transparent;
+  font-family: inherit;
+}
+
+.theme-option:hover {
+  border-color: var(--accent-primary);
+}
+
+.theme-option.active {
+  border-color: var(--accent-primary);
+  background: var(--accent-subtle);
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.theme-option-icon {
+  font-size: 1.5rem;
+  display: block;
+  margin-bottom: 4px;
 }

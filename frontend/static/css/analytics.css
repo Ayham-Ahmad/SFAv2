@@ -36,7 +36,7 @@
     font-family: monospace;
     font-size: 13px;
     font-weight: 600;
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     text-transform: uppercase;
     letter-spacing: 0.05em;
 }
@@ -51,7 +51,7 @@
 }
 
 .chat-status.processing {
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     animation: pulse-status 1.5s ease-in-out infinite;
 }
 
@@ -81,7 +81,7 @@
 
 .chat-empty-icon {
     font-size: 48px;
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     opacity: 0.5;
     margin-bottom: 8px;
 }
@@ -121,8 +121,8 @@
 }
 
 .suggestion-chip:hover {
-    color: var(--accent-gold);
-    border-color: var(--accent-gold);
+    color: var(--accent-primary);
+    border-color: var(--accent-primary);
     background: var(--bg-hover);
 }
 
@@ -137,7 +137,7 @@
 }
 
 .msg-prefix {
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     font-weight: 600;
 }
 
@@ -161,14 +161,14 @@
     text-align: center;
 }
 
-.step-tent { background: #1a4a4a; color: #4ecdc4; }
-.step-tables { background: #1a3a4a; color: #6ec6e6; }
-.step-plan { background: #3a3a1a; color: var(--accent-gold); }
-.step-agent { background: #1a3a2a; color: #6ecb6e; }
-.step-verifier { background: #4a3a1a; color: #e6a54e; }
-.step-error { background: #4a1a1a; color: #e65e5e; }
-.step-system { background: var(--bg-surface); color: var(--text-muted); }
-.step-thought { background: #2a2a3a; color: #9a9abf; }
+.step-tent { background: var(--bg-surface); color: var(--text-primary); }
+.step-tables { background: var(--bg-surface); color: var(--text-primary); }
+.step-plan { background: var(--accent-primary); color: var(--text-primary); }
+.step-agent { background: var(--positive); color: var(--text-primary); }
+.step-verifier { background: var(--bg-surface); color: var(--text-primary); }
+.step-error { background: var(--negative); color: var(--text-primary); }
+.step-system { background: var(--warm-neutral); color: var(--text-primary); }
+.step-thought { background: var(--bg-surface-raised); color: var(--text-secondary); }
 
 .thought-block {
     display: flex;
@@ -217,7 +217,7 @@
 }
 
 .step-content.action {
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     font-weight: 600;
 }
 
@@ -225,7 +225,7 @@
     margin: 16px 0;
     padding: 16px;
     border: 1px solid var(--border-default);
-    border-left: 3px solid var(--accent-gold);
+    border-left: 3px solid var(--accent-primary);
     border-radius: 4px;
     background: var(--bg-surface);
     color: var(--text-primary);
@@ -238,7 +238,7 @@
 .answer-label {
     font-size: 10px;
     font-weight: 700;
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     text-transform: uppercase;
     letter-spacing: 0.05em;
     margin-bottom: 8px;
@@ -265,17 +265,17 @@
 .error-block {
     margin: 16px 0;
     padding: 12px 16px;
-    border: 1px solid var(--color-danger);
-    border-left: 3px solid var(--color-danger);
+    border: 1px solid var(--negative);
+    border-left: 3px solid var(--negative);
     border-radius: 4px;
-    background: rgba(220, 53, 69, 0.08);
-    color: var(--color-danger);
+    background: var(--negative-subtle);
+    color: var(--negative);
     font-size: 13px;
 }
 
 .error-code {
     font-weight: 700;
-    color: var(--color-danger);
+    color: var(--negative);
     margin-right: 6px;
 }
 
@@ -311,7 +311,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--accent-gold);
+    background: var(--accent-primary);
     animation: dot-bounce 1.2s ease-in-out infinite;
 }
 
@@ -342,7 +342,7 @@
 }
 
 .chat-input-wrapper:focus-within {
-    border-color: var(--accent-gold);
+    border-color: var(--accent-primary);
 }
 
 .chat-input-wrapper textarea {
@@ -384,7 +384,7 @@
 }
 
 .chat-send-btn {
-    background: var(--accent-gold);
+    background: var(--accent-primary);
     color: var(--bg-base);
 }
 
@@ -398,7 +398,7 @@
 }
 
 .chat-stop-btn {
-    background: var(--color-danger);
+    background: var(--negative);
     color: white;
 }
 
@@ -464,7 +464,7 @@
 .graph-card-title {
     font-size: 13px;
     font-weight: 600;
-    color: var(--accent-gold);
+    color: var(--accent-primary);
     margin-bottom: 12px;
 }
 
@@ -513,7 +513,7 @@
 }
 
 .model-selector:focus {
-    border-color: var(--accent-gold);
+    border-color: var(--accent-primary);
     outline: none;
 }
 
@@ -542,13 +542,13 @@
 }
 
 .feedback-btn:hover {
-    border-color: var(--accent-gold);
+    border-color: var(--accent-primary);
     transform: scale(1.15);
 }
 
 .feedback-btn.selected {
-    border-color: var(--accent-gold);
-    background: var(--accent-gold-subtle);
+    border-color: var(--accent-primary);
+    background: var(--accent-subtle);
 }
 
 .live-step {
@@ -560,13 +560,7 @@
     opacity: 1;
 }
 
-[data-theme="dark"] .step-tent { background: #1a5a5a; color: #6eede4; }
-[data-theme="dark"] .step-tables { background: #1a4a5a; color: #8ed6f6; }
-[data-theme="dark"] .step-plan { background: #4a4a1a; color: var(--accent-gold); }
-[data-theme="dark"] .step-agent { background: #1a4a2a; color: #8eeb8e; }
-[data-theme="dark"] .step-verifier { background: #5a4a1a; color: #f6b56e; }
-[data-theme="dark"] .step-error { background: #5a1a1a; color: #f67e7e; }
-[data-theme="dark"] .step-thought { background: #3a3a4a; color: #babae5; }
+
 
 @media (max-width: 768px) {
     .analytics-layout {

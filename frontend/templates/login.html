@@ -6,48 +6,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SFA - Login</title>
     <link rel="icon" href="/static/images/SFA_logo.png">
-    <script>
-    (function() {
-      var t = 'auto';
-      try {
-        var s = localStorage.getItem('user');
-        if (s) { var u = JSON.parse(s).user?.ui_prefs?.theme; t = u || localStorage.getItem('sfa-theme') || 'auto'; }
-        else { var k = localStorage.getItem('sfa-theme'); if (k) t = k; }
-      } catch(e) {}
-      if (t === 'auto') t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-      document.documentElement.dataset.theme = t;
-    })();
-    </script>
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet"
-        integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link rel="stylesheet" href="/static/css/base.css">
     <link rel="stylesheet" href="/static/css/login.css">
+    <script>!function(){var t=localStorage.getItem("sfa-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);else if(window.matchMedia("(prefers-color-scheme: light)").matches)document.documentElement.setAttribute("data-theme","light")}();</script>
 </head>
 
 <body>
 
-    <div class="container vh-100 d-flex justify-content-center align-items-center">
+    <div class="login-page">
         <div class="card login-card">
-            <div class="card-body">
-
-                <div class="card-header d-flex justify-content-space-between">
-                    <div class="login login-tab">
-                        <h3>Login</h3>
-                    </div>
-                    <div class="sign-up signup-tab">
-                        <h3>SignUp</h3>
-                    </div>
+            <div class="card-header login-card-header">
+                <div class="login login-tab">
+                    <h3>Login</h3>
                 </div>
+                <div class="sign-up signup-tab">
+                    <h3>SignUp</h3>
+                </div>
+            </div>
+
+            <div class="login-card-body">
 
                 <hr>
 
                 <form class="login-body" id="login_body">
 
-                    <label for="login_username" class="mb-1">Username:</label>
+                    <label for="login_username">Username:</label>
                     <input type="text" id="login_username" name="login_username" placeholder="username" minlength="3"
                         maxlength="30" required>
 
-                    <label for="login_password" class="mb-1">Password:</label>
+                    <label for="login_password">Password:</label>
                     <input type="password" id="login_password" name="login_password" placeholder="password"
                         minlength="8" maxlength="128" required>
 
@@ -60,19 +47,19 @@
 
                 <form class="sign-up-body" id="sign_up_body" style="display: none;">
 
-                    <label for="signup_username" class="mb-1">Username:</label>
+                    <label for="signup_username">Username:</label>
                     <input type="text" id="signup_username" name="signup_username" placeholder="username" minlength="3"
                         maxlength="30" required>
 
-                    <label for="signup_email" class="mb-1">Email:</label>
+                    <label for="signup_email">Email:</label>
                     <input type="email" id="signup_email" name="signup_email" placeholder="email" minlength="5"
                         maxlength="254" required>
 
-                    <label for="signup_password" class="mb-1">Password:</label>
+                    <label for="signup_password">Password:</label>
                     <input type="password" id="signup_password" name="signup_password" placeholder="password"
                         minlength="8" maxlength="128" required>
 
-                    <label for="company_name" class="mb-1">Company Name:</label>
+                    <label for="company_name">Company Name:</label>
                     <input type="text" id="company_name" name="company_name" placeholder="company name" minlength="2"
                         maxlength="100" required>
 

@@ -36,13 +36,13 @@
 }
 
 .action-btn:hover {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
 .delete-btn:hover {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
+  border-color: var(--negative);
+  color: var(--negative);
 }
 
 .refresh-schema-btn:disabled {
@@ -72,8 +72,8 @@
 }
 
 #refresh_all_btn:hover {
-  border-color: var(--accent-gold);
-  color: var(--accent-gold);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
 #refresh_all_btn:disabled {
@@ -115,17 +115,17 @@
 }
 
 .conn-dot.connected {
-  background-color: #22c55e;
-  box-shadow: 0 0 6px #22c55e;
+  background-color: var(--positive);
+  box-shadow: 0 0 6px var(--positive);
 }
 
 .conn-dot.disconnected {
-  background-color: #ef4444;
-  box-shadow: 0 0 6px #ef4444;
+  background-color: var(--negative);
+  box-shadow: 0 0 6px var(--negative);
 }
 
 .conn-dot.loading {
-  background-color: var(--text-muted, #888);
+  background-color: var(--text-muted);
   animation: conn-pulse 1.2s ease-in-out infinite;
 }
 
@@ -146,7 +146,7 @@
 .card-overlay {
   position: absolute;
   inset: 0;
-  background: var(--bg-surface, rgba(0,0,0,0.6));
+  background: var(--overlay-bg);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -154,15 +154,15 @@
   gap: 12px;
   z-index: 10;
   border-radius: inherit;
-  color: var(--text-primary, #fff);
+  color: var(--text-primary);
   font-size: 14px;
 }
 
 .spinner {
   width: 32px;
   height: 32px;
-  border: 3px solid var(--border-default, #555);
-  border-top-color: var(--accent-gold, #d4a84b);
+  border: 3px solid var(--border-default);
+  border-top-color: var(--accent-primary);
   border-radius: 50%;
   animation: card-spin 0.8s linear infinite;
 }

@@ -1,3 +1,9 @@
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1.5rem;
+}
+
 .card {
   height: 100%;
   min-height: 150px;
@@ -17,7 +23,7 @@
 
 @keyframes cardPulse {
   0%   { border-color: var(--border-default); box-shadow: 0 4px 12px var(--shadow-default); }
-  30%  { border-color: var(--accent-gold); box-shadow: 0 4px 24px var(--accent-gold-glow); }
+  30%  { border-color: var(--accent-primary); box-shadow: 0 4px 24px var(--accent-glow); }
   100% { border-color: var(--border-default); box-shadow: 0 4px 12px var(--shadow-default); }
 }
 

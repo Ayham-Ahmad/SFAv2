@@ -27,8 +27,8 @@
 
 .billing-current-plan.pro {
   background-color: var(--tier-pro-bg);
-  color: var(--accent-gold);
-  border: 1px solid var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
 }
 
 .billing-current-plan.ultra {
@@ -72,8 +72,7 @@
 }
 
 .billing-toggle .toggle-switch.active {
-  background-color: var(--text-primary);
-  border-color: var(--text-primary);
+  background-color: var(--positive);
 }
 
 .billing-toggle .toggle-knob {
@@ -107,14 +106,14 @@
 }
 
 .billing-card.featured {
-  border-color: var(--accent-gold);
+  border-color: var(--accent-primary);
 }
 
 .billing-card-badge {
   position: absolute;
   top: -1px;
   right: 20px;
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   color: var(--bg-base);
   padding: 4px 12px;
   border-radius: 0 0 6px 6px;
@@ -134,7 +133,7 @@
 }
 
 .billing-card-name {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   font-size: 1.2rem;
   margin: 0 0 10px 0;
 }
@@ -193,8 +192,8 @@
   width: 100%;
   padding: 10px 0;
   background-color: var(--bg-base);
-  color: var(--accent-gold);
-  border: 1px solid var(--accent-gold);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -203,17 +202,17 @@
 }
 
 .billing-btn:hover {
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   color: var(--bg-base);
 }
 
 .billing-btn.primary {
-  background-color: var(--accent-gold);
+  background-color: var(--accent-primary);
   color: var(--bg-base);
 }
 
 .billing-btn.primary:hover {
-  background-color: var(--accent-gold-hover);
+  background-color: var(--accent-hover);
 }
 
 .billing-btn:disabled {
@@ -229,9 +228,9 @@
 
 .billing-cancel-btn {
   padding: 10px 24px;
-  background-color: var(--bg-base);
-  color: var(--color-danger);
-  border: 1px solid var(--color-danger);
+  background-color: var(--delete-btn-bg);
+  color: var(--negative);
+  border: 1px solid var(--negative);
   border-radius: 5px;
   font-size: 14px;
   font-weight: bold;
@@ -240,8 +239,8 @@
 }
 
 .billing-cancel-btn:hover {
-  background-color: var(--color-danger);
-  color: var(--bg-base);
+  background-color: var(--negative);
+  color: var(--delete-btn-bg);
 }
 
 .billing-cancel-section.hidden {
@@ -269,7 +268,7 @@
 }
 
 .modal-overlay .modal-title {
-  color: var(--accent-gold);
+  color: var(--accent-primary);
   margin: 0 0 12px 0;
   font-size: 1.1rem;
 }
@@ -306,12 +305,12 @@
 }
 
 .modal-btn.confirm {
-  background-color: var(--bg-base);
-  color: var(--color-danger);
-  border: 1px solid var(--color-danger);
+  background-color: var(--delete-btn-bg);
+  color: var(--negative);
+  border: 1px solid var(--negative);
 }
 
 .modal-btn.confirm:hover {
-  background-color: var(--color-danger);
-  color: var(--bg-base);
+  background-color: var(--negative);
+  color: var(--delete-btn-bg);
 }

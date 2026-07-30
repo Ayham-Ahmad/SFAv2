@@ -440,10 +440,10 @@ function renderGraphs(graphs: any[]) {
         const labels = (g.data || []).map((row: any) => row[g.x_column] ?? "");
         const values = (g.data || []).map((row: any) => row[g.y_column] ?? 0);
 
+        const gridColor = "rgba(56,97,108,0.12)";
+        const textColor = "#92cad1";
+        const accentGold = "#3ea1b3";
         const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        const gridColor = isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)";
-        const textColor = isDark ? "#adb5bd" : "#6c757d";
-        const accentGold = "#ffc107";
 
         let chartType = g.graph_type;
         if (chartType === "area") chartType = "line";
@@ -451,7 +451,7 @@ function renderGraphs(graphs: any[]) {
         const dataset: any = {
             label: g.y_column || "Value",
             data: values,
-            backgroundColor: chartType === "line" ? "rgba(255,193,7,0.15)" : accentGold,
+            backgroundColor: chartType === "line" ? "rgba(62,161,179,0.15)" : accentGold,
             borderColor: accentGold,
             borderWidth: chartType === "line" ? 2 : 1,
             tension: 0.3,

@@ -1,12 +1,12 @@
 from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime
 from typing import Optional
-from ...constants import UserRole, ThemesTypes, Languages
+from ...constants import UserRole, Languages, ThemesTypes
 from .base import BaseSchema
 
 class UserPreferences(BaseModel):
-    theme: ThemesTypes = ThemesTypes.AUTO
     language: Languages = Languages.ENGLISH
+    theme: ThemesTypes = ThemesTypes.AUTO
 
 class UserBase(BaseSchema):
     username: str

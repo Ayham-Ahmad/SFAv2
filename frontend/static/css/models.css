@@ -54,16 +54,6 @@
     font-weight: 600;
 }
 
-.toggle-btn .status-label.active {
-    background-color: var(--color-success-subtle);
-    color: var(--color-success);
-}
-
-.toggle-btn .status-label.inactive {
-    background-color: var(--color-danger-subtle);
-    color: var(--color-danger);
-}
-
 .actions-cell {
     display: flex;
     gap: 4px;
@@ -82,13 +72,13 @@
 }
 
 .action-btn:hover {
-    border-color: var(--accent-gold);
-    color: var(--accent-gold);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
 }
 
 .delete-btn:hover {
-    border-color: var(--color-danger);
-    color: var(--color-danger);
+    border-color: var(--negative);
+    color: var(--negative);
 }
 
 .form-row {
@@ -130,7 +120,7 @@
 .checkbox-label input[type="checkbox"] {
     width: 16px;
     height: 16px;
-    accent-color: var(--accent-gold);
+    accent-color: var(--accent-primary);
     cursor: pointer;
 }
 
@@ -155,16 +145,19 @@
 .plan-badge.plan-free {
     background: var(--border-default);
     color: var(--text-muted);
+    border: 1px solid var(--text-muted);
 }
 
 .plan-badge.plan-pro {
-    background: var(--accent-gold-subtle);
-    color: var(--accent-gold);
+    background: var(--tier-pro-bg);
+    color: var(--accent-primary);
+    border: 1px solid var(--accent-primary);
 }
 
 .plan-badge.plan-ultra {
     background: var(--tier-ultra-bg);
     color: var(--text-primary);
+    border: 1px solid var(--text-primary);
 }
 
 .role-badge {
@@ -178,13 +171,13 @@
 }
 
 .role-badge.role-guard {
-    background: var(--color-danger-subtle);
-    color: var(--color-danger);
+    background: var(--negative-subtle);
+    color: var(--negative);
 }
 
 .role-badge.role-intent {
-    background: var(--accent-gold-subtle);
-    color: var(--accent-gold);
+    background: var(--accent-subtle);
+    color: var(--accent-primary);
 }
 
 .form-help {
@@ -195,6 +188,6 @@
 }
 
 .required {
-    color: var(--color-danger);
+    color: var(--negative);
     margin-left: 2px;
 }
