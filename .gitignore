@@ -18,3 +18,10 @@ planning-with-files
 *.md
 *.skill
 .opencode
+legacy_agent/
+linking_frontend_plan/
+_pipeline_test.py
+.pytest_cache
+MDFiles
+scripts/
+downLMoleds.py

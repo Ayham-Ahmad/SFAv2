@@ -83,8 +83,8 @@ async function loadModels() {
         <td title="${escapeHtml(m.model_id)}"><code>${escapeHtml(shortId)}</code></td>
         <td class="role-cell-col">${roleCell}</td>
         <td title="${escapeHtml(m.display_name)}">${escapeHtml(m.display_name)}</td>
-        <td>$${m.input_price.toFixed(2)}</td>
-        <td>$${m.output_price.toFixed(2)}</td>
+        <td>$${m.input_price.toFixed(6).replace(/\.?0+$/, "")}</td>
+        <td>$${m.output_price.toFixed(6).replace(/\.?0+$/, "")}</td>
         <td>${formatContextWindow(m.context_window)}</td>
         <td>${plans}</td>
         <td><button class="toggle-btn" data-id="${m.model_config_id}" data-active="${m.active}">${status}</button></td>

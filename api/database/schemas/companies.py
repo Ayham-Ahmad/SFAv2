@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, model_validator, EmailStr
+from pydantic import BaseModel, ConfigDict, Field, model_validator, EmailStr
 from datetime import datetime
 from typing import Optional, List, Any, Dict
 
@@ -140,8 +140,7 @@ class CompanySummaryOut(BaseModel):
     databases_count: int
     company_created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr

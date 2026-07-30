@@ -80,10 +80,10 @@ class InteractionCRUD:
                 model_tokens[model_name]["p_tokens"] += tokens.get("p_tokens", 0)
                 model_tokens[model_name]["c_tokens"] += tokens.get("c_tokens", 0)
                 model_tokens[model_name]["total_tokens"] += tokens.get("total_tokens", 0)
+                model_calls[model_name] += tokens.get("calls", 0)
 
             participating_models = list(mu.keys())
             for model_name in participating_models:
-                model_calls[model_name] = model_calls.get(model_name, 0) + (i.api_call_count or 0)
                 if i.response_time is not None:
                     model_response_times[model_name].append(i.response_time)
                 if i.memory_usage is not None:
@@ -110,9 +110,8 @@ class InteractionCRUD:
 
             rates = pricing_cache[model_name]
             total_cost = float(
-                (Decimal(str(tokens["p_tokens"])) / Decimal("1000000") * Decimal(str(rates["input_price"]))
+                Decimal(str(tokens["p_tokens"])) / Decimal("1000000") * Decimal(str(rates["input_price"]))
                 + Decimal(str(tokens["c_tokens"])) / Decimal("1000000") * Decimal(str(rates["output_price"]))
-                ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             )
 
             rt = model_response_times.get(model_name, [])

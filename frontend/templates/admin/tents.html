@@ -14,10 +14,17 @@
 <div class="container">
     <div class="header-actions">
         <h2 class="page-title">Databases</h2>
-        <button type="button" id="add_tent_btn" class="submit-button">Add Database</button>
+        <div class="header-buttons">
+          <button type="button" id="refresh_all_btn" class="action-btn">⟳ Refresh All</button>
+          <button type="button" id="add_tent_btn" class="submit-button">Add Database</button>
+        </div>
     </div>
 
-    <div class="card mt-20">
+    <div class="card mt-20" id="tents_card">
+        <div class="card-overlay" id="tents_overlay" style="display:none">
+            <div class="spinner"></div>
+            <span>Checking connections...</span>
+        </div>
         <table class="simple-table" id="tents_table">
             <thead>
                 <tr>
@@ -146,6 +153,20 @@
                 <button type="button" id="cancel_tent_btn" class="cancel-button">Cancel</button>
                 <button type="button" id="test_tent_btn" class="test-button">Test</button>
                 <button type="submit" class="submit-button">Add</button>
+            </div>
+        </form>
+    </div>
+</div>
+<div id="edit_tent_modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="edit_modal_title">
+    <div class="modal-content card" style="max-width:480px">
+        <h3 class="card-title" id="edit_modal_title">Edit Database Name</h3>
+        <hr>
+        <form id="edit_tent_form">
+            <label for="edit_tent_name">Display Name</label>
+            <input type="text" id="edit_tent_name" name="db_name" maxlength="60" required>
+            <div class="modal-actions">
+                <button type="button" id="cancel_edit_btn" class="cancel-button">Cancel</button>
+                <button type="submit" class="submit-button">Save</button>
             </div>
         </form>
     </div>

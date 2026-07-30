@@ -1,7 +1,16 @@
 import { showToast, escapeHtml } from "./base.js";
 let isProcessing = false;
 let charts = [];
+let graphBuffer = [];
 let hasDatabases = false;
+let lastToolCallId = null;
+let loadingRemoved = false;
+let historyLoaded = false;
+const errorMessages = {
+    "ALL_MODELS_EXHAUSTED": "All AI models are currently unavailable. Please try again later.",
+    "BLOCKED": "This query was blocked for safety reasons.",
+    "SQL_EXECUTION_ERROR": "A database error occurred while processing your query.",
+};
 function formatTime(iso) {
     const d = new Date(iso);
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -39,13 +48,18 @@ function hideEmpty() {
     if (empty)
         empty.style.display = "none";
 }
-function renderStepLine(tag, tagClass, content, contentClass, target) {
+function renderStepLine(tag, tagClass, content, contentClass, target, detail) {
     const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     const div = document.createElement("div");
     div.className = "step-line";
-    div.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content${contentClass ? " " + contentClass : ""}">${escapeHtml(content)}</span>`;
+    let html = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content${contentClass ? " " + contentClass : ""}">${escapeHtml(content)}</span>`;
+    if (detail && Object.keys(detail).length > 0) {
+        const detailStr = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
+        html += `<span class="tool-detail" onclick="this.classList.toggle('expanded')">${escapeHtml(detailStr)}</span>`;
+    }
+    div.innerHTML = html;
     container.appendChild(div);
     scrollToBottom();
 }
@@ -66,13 +80,41 @@ function renderLiveStep(name, description, target) {
     container.appendChild(div);
     scrollToBottom();
 }
+function updateLiveStep(id, tag, tagClass, content) {
+    const el = document.getElementById(`live-step-${id}`);
+    if (!el) {
+        renderStepLine(tag, tagClass, content);
+        return;
+    }
+    el.className = "step-line step-done";
+    el.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content">${escapeHtml(content)}</span>`;
+    scrollToBottom();
+}
 function renderThought(thought, target) {
     const container = target || document.getElementById("chat_messages");
     if (!container || !thought)
         return;
     const div = document.createElement("div");
     div.className = "thought-block";
-    div.innerHTML = `<span class="step-tag step-thought">THOUGHT</span><span class="thought-text">${escapeHtml(thought)}</span>`;
+    const lines = thought.split("\n");
+    const first = escapeHtml(lines[0]);
+    const rest = lines.length > 1 ? escapeHtml(lines.slice(1).join("\n")) : "";
+    const expandIcon = lines.length > 1 ? '<span class="thought-expand">&#9654;</span>' : "";
+    const restHtml = rest ? `<div class="thought-full" style="display:none">${rest}</div>` : "";
+    div.innerHTML = `<span class="step-tag step-thought">THOUGHT</span><span class="thought-text">${first}</span>${expandIcon}${restHtml}`;
+    if (lines.length > 1) {
+        div.style.cursor = "pointer";
+        div.addEventListener("click", () => {
+            const full = div.querySelector(".thought-full");
+            const icon = div.querySelector(".thought-expand");
+            if (full) {
+                const hidden = full.style.display === "none";
+                full.style.display = hidden ? "block" : "none";
+                if (icon)
+                    icon.innerHTML = hidden ? "&#9660;" : "&#9654;";
+            }
+        });
+    }
     container.appendChild(div);
     scrollToBottom();
 }
@@ -103,6 +145,12 @@ function removeLoading() {
     if (el)
         el.remove();
 }
+function removeLoadingOnce() {
+    if (!loadingRemoved) {
+        removeLoading();
+        loadingRemoved = true;
+    }
+}
 function renderAnswer(text, interactionId, target) {
     const container = target || document.getElementById("chat_messages");
     if (!container)
@@ -125,13 +173,18 @@ function renderAnswer(text, interactionId, target) {
         });
     }
 }
-function renderError(text, target) {
+function renderError(text, code, target) {
     const container = target || document.getElementById("chat_messages");
     if (!container)
         return;
     const div = document.createElement("div");
     div.className = "error-block";
-    div.textContent = text;
+    if (code) {
+        div.innerHTML = `<span class="error-code">[${escapeHtml(code)}]</span> ${escapeHtml(text)}`;
+    }
+    else {
+        div.textContent = text;
+    }
     container.appendChild(div);
     scrollToBottom();
 }
@@ -179,6 +232,7 @@ function renderHistoryEntry(entry) {
     timestamp.style.cssText = "font-size:11px;color:var(--text-dim);margin-bottom:8px;";
     timestamp.textContent = time;
     wrapper.appendChild(timestamp);
+    const interactionGraphs = [];
     if (eventLog.length > 0) {
         for (const event of eventLog) {
             if (event.type === "user_message") {
@@ -187,8 +241,40 @@ function renderHistoryEntry(entry) {
                 msgDiv.innerHTML = `<span class="msg-prefix">&gt;</span> user: ${escapeHtml(event.message || "")}`;
                 wrapper.appendChild(msgDiv);
             }
+            else if (event.type === "session") {
+                renderStepLine("SESSION", "system", `Query: ${escapeHtml(event.query_echo || "")}`, undefined, wrapper);
+            }
             else if (event.type === "step") {
-                renderLiveStep(event.name, event.description, wrapper);
+                if (!["tents", "tables"].includes(event.name)) {
+                    renderLiveStep(event.name, event.description, wrapper);
+                }
+            }
+            else if (event.type === "tents") {
+                const count = event.tent_ids?.length || 0;
+                renderStepLine("TENTS", "system", `Selected ${count} database${count !== 1 ? "s" : ""}`, undefined, wrapper);
+            }
+            else if (event.type === "tables") {
+                const tableCount = Object.values(event.tables || {}).flat().length;
+                renderStepLine("TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`, undefined, wrapper);
+            }
+            else if (event.type === "plan") {
+                renderThought(event.steps || "(no plan)", wrapper);
+            }
+            else if (event.type === "tool_call") {
+                const toolName = (event.tool || "").toUpperCase();
+                renderStepLine(toolName || "TOOL", "agent", event.friendly || "", undefined, wrapper, event.detail);
+            }
+            else if (event.type === "tool_result") {
+                const rc = event.row_count;
+                const colInfo = event.columns?.length ? ` (${event.columns.length} cols)` : "";
+                renderStepLine("RESULT", "system", rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned${colInfo}` : "Query complete", undefined, wrapper);
+            }
+            else if (event.type === "graph") {
+                renderStepLine("GRAPH", "agent", event.title || "Chart generated", undefined, wrapper);
+                interactionGraphs.push(event);
+            }
+            else if (event.type === "verifier") {
+                renderStepLine("VERIFIER", "system", event.verified ? "Answer verified" : "Answer corrected", undefined, wrapper);
             }
             else if (event.type === "thought") {
                 renderThought(event.thought, wrapper);
@@ -207,13 +293,24 @@ function renderHistoryEntry(entry) {
                     renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper);
                 }
                 else {
-                    renderError(event.message || "An error occurred.", wrapper);
+                    renderError(event.message || "An error occurred.", undefined, wrapper);
                 }
-                renderMetaFooter(event.meta, wrapper);
                 if (event.graphs?.length) {
                     renderGraphs(event.graphs);
                 }
             }
+            else if (event.type === "metadata") {
+                renderMetaFooter(event, wrapper);
+            }
+            else if (event.type === "error") {
+                const code = event.code || "";
+                const msg = errorMessages[code] || event.message || "An error occurred.";
+                renderError(msg, code, wrapper);
+            }
+        }
+        if (interactionGraphs.length > 0) {
+            clearGraphs();
+            renderGraphs(interactionGraphs);
         }
     }
     else {
@@ -284,6 +381,8 @@ async function handleFeedback(btn, interactionId) {
             method: "POST",
             credentials: "include",
         });
+        if (!window.requireAuth(res))
+            return;
         if (res.ok) {
             bar.querySelectorAll(".feedback-btn").forEach((b) => b.classList.remove("selected"));
             btn.classList.add("selected");
@@ -406,27 +505,19 @@ function renderGraphs(graphs) {
 async function loadHistory() {
     try {
         const res = await fetch("/api/chat/history", { credentials: "include" });
+        if (!window.requireAuth(res))
+            return;
         if (!res.ok)
             return;
         const data = await res.json();
         const history = data?.data?.history || [];
-        if (history.length === 0)
-            return;
         for (const entry of history) {
             renderHistoryEntry(entry);
         }
-        renderHistoryDivider();
-        try {
-            const graphRes = await fetch("/api/graphs/session", { credentials: "include" });
-            if (graphRes.ok) {
-                const graphData = await graphRes.json();
-                const sessionGraphs = graphData?.data?.graphs || [];
-                if (sessionGraphs.length > 0) {
-                    renderGraphs(sessionGraphs);
-                }
-            }
+        if (history.length > 0) {
+            renderHistoryDivider();
         }
-        catch { /* silent */ }
+        historyLoaded = true;
     }
     catch {
         // silent
@@ -436,6 +527,10 @@ async function sendMessage() {
     const input = document.getElementById("chat_input");
     if (!input || isProcessing)
         return;
+    if (!historyLoaded) {
+        showToast("Still loading history — please wait.", "success");
+        return;
+    }
     const text = input.value.trim();
     if (!text)
         return;
@@ -450,6 +545,7 @@ async function sendMessage() {
     renderUserMessage(text);
     setProcessing(true);
     setStatus("Processing...", true);
+    loadingRemoved = false;
     renderLoading();
     try {
         const res = await fetch("/api/chat", {
@@ -458,7 +554,8 @@ async function sendMessage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message: text, model: selectedModel }),
         });
-        removeLoading();
+        if (!window.requireAuth(res))
+            return;
         if (!res.ok) {
             renderError(`HTTP ${res.status}: ${res.statusText}`);
             setProcessing(false);
@@ -487,13 +584,56 @@ async function sendMessage() {
                 const payload = line.slice(6);
                 try {
                     const event = JSON.parse(payload);
-                    if (event.type === "step") {
+                    if (event.type === "session") {
+                        removeLoadingOnce();
+                        renderStepLine("SESSION", "system", `Query: ${escapeHtml(event.query_echo || "")}`);
+                    }
+                    else if (event.type === "step") {
+                        removeLoadingOnce();
                         renderLiveStep(event.name, event.description);
                     }
+                    else if (event.type === "tents") {
+                        removeLoadingOnce();
+                        const count = event.tent_ids?.length || 0;
+                        updateLiveStep("tents", "TENTS", "system", `Selected ${count} database${count !== 1 ? "s" : ""}`);
+                    }
+                    else if (event.type === "tables") {
+                        removeLoadingOnce();
+                        const tableCount = Object.values(event.tables || {}).flat().length;
+                        updateLiveStep("tables", "TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`);
+                    }
+                    else if (event.type === "plan") {
+                        removeLoadingOnce();
+                        renderThought(event.steps || "(no plan)");
+                    }
+                    else if (event.type === "tool_call") {
+                        removeLoadingOnce();
+                        lastToolCallId = event.tool || null;
+                        const toolName = (event.tool || "").toUpperCase();
+                        renderStepLine(toolName || "TOOL", "agent", event.friendly || "", undefined, undefined, event.detail);
+                    }
+                    else if (event.type === "tool_result") {
+                        const rc = event.row_count;
+                        const colInfo = event.columns?.length ? ` (${event.columns.length} cols)` : "";
+                        renderStepLine("RESULT", "system", rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned${colInfo}` : "Query complete");
+                        lastToolCallId = null;
+                    }
+                    else if (event.type === "graph") {
+                        graphBuffer.push(event.chart_config || event);
+                        renderStepLine("GRAPH", "agent", (event.chart_config?.title || event.title) || "Chart generated");
+                    }
+                    else if (event.type === "verifier") {
+                        renderStepLine("VERIFIER", "system", event.verified ? "Answer verified" : "Answer corrected");
+                    }
                     else if (event.type === "thought") {
+                        removeLoadingOnce();
                         renderThought(event.thought);
                     }
                     else if (event.type === "answer") {
+                        if (graphBuffer.length > 0) {
+                            renderGraphs(graphBuffer);
+                            graphBuffer = [];
+                        }
                         const steps = event.meta?.agent_steps || {};
                         if (steps.retrieval)
                             renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
@@ -509,13 +649,14 @@ async function sendMessage() {
                         else {
                             renderError(event.message || "An error occurred.");
                         }
-                        renderMetaFooter(event.meta);
-                        if (event.graphs?.length) {
-                            renderGraphs(event.graphs);
-                        }
                     }
                     else if (event.type === "error") {
-                        renderError(event.message || "An error occurred.");
+                        const code = event.code || "";
+                        const msg = errorMessages[code] || event.message || "An error occurred.";
+                        renderError(msg, code);
+                    }
+                    else if (event.type === "metadata") {
+                        renderMetaFooter(event);
                     }
                 }
                 catch { /* skip malformed lines */ }
@@ -529,11 +670,15 @@ async function sendMessage() {
     setProcessing(false);
     setStatus("Ready", false);
 }
-function stopGeneration() {
-    fetch("/api/chat/stop", {
-        method: "POST",
-        credentials: "include",
-    }).catch(() => { });
+async function stopGeneration() {
+    try {
+        const res = await fetch("/api/chat/stop", {
+            method: "POST",
+            credentials: "include",
+        });
+        window.requireAuth(res);
+    }
+    catch { /* ignore */ }
 }
 async function populateModelSelector() {
     const selector = document.getElementById("model_selector");
@@ -541,6 +686,8 @@ async function populateModelSelector() {
         return;
     try {
         const res = await fetch("/api/models/available", { credentials: "include" });
+        if (!window.requireAuth(res))
+            return;
         if (!res.ok)
             return;
         const models = await res.json();
@@ -581,33 +728,45 @@ function init() {
 }
 async function checkDatabases() {
     try {
-        const res = await fetch("/api/admin/tents", { credentials: "include" });
+        const res = await fetch("/api/chat/status", { credentials: "include" });
+        if (!window.requireAuth(res))
+            return;
         if (!res.ok) {
             hasDatabases = false;
-            showNoDatabasesMessage();
+            showChatLocked("check", "Unable to verify database status.");
             return;
         }
-        const tents = await res.json();
-        hasDatabases = tents.some((t) => t.is_connected);
-        if (!hasDatabases) {
-            showNoDatabasesMessage();
+        const status = await res.json();
+        hasDatabases = !status.locked;
+        if (status.locked) {
+            if (status.total_count === 0) {
+                showChatLocked("none", "Add at least one database in admin settings before using the chat.");
+            }
+            else {
+                showChatLocked("inactive", "Check your database connections in admin settings.");
+            }
         }
     }
     catch {
         hasDatabases = false;
-        showNoDatabasesMessage();
+        showChatLocked("check", "Unable to verify database status.");
     }
 }
-function showNoDatabasesMessage() {
+function showChatLocked(reason, subtitle) {
     const empty = document.getElementById("chat_empty");
     if (empty) {
         const title = empty.querySelector(".chat-empty-title");
-        const subtitle = empty.querySelector(".chat-empty-subtitle");
+        const subEl = empty.querySelector(".chat-empty-subtitle");
         const suggestions = empty.querySelector(".chat-suggestions");
+        const titles = {
+            none: "No databases configured",
+            inactive: "No active databases",
+            check: "Cannot verify databases",
+        };
         if (title)
-            title.textContent = "No databases configured";
-        if (subtitle)
-            subtitle.textContent = "Add at least one database in admin settings before using the chat.";
+            title.textContent = titles[reason] || "Chat unavailable";
+        if (subEl)
+            subEl.textContent = subtitle;
         if (suggestions)
             suggestions.style.display = "none";
     }

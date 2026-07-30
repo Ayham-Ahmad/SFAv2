@@ -68,11 +68,18 @@ class MultiTenantDBManager:
                 cached_manager, _ = cached
                 expected_class = DB_MANAGERS.get(tent.db_type.lower())
                 if isinstance(cached_manager, expected_class) and cached_manager.is_connected:
-                    if cached_manager.connect():
-                        MultiTenantDBManager._active_managers[tent.db_id] = (
-                            cached_manager, datetime.now(timezone.utc)
+                    try:
+                        ok = await asyncio.wait_for(
+                            asyncio.to_thread(cached_manager.connect),
+                            timeout=5.0,
                         )
-                        return cached_manager
+                        if ok:
+                            MultiTenantDBManager._active_managers[tent.db_id] = (
+                                cached_manager, datetime.now(timezone.utc)
+                            )
+                            return cached_manager
+                    except (asyncio.TimeoutError, Exception):
+                        pass
                 MultiTenantDBManager._disconnect_unsafe(tent.db_id)
 
             if len(MultiTenantDBManager._active_managers) >= settings.MAX_CACHED_CONNECTIONS:
@@ -81,12 +88,17 @@ class MultiTenantDBManager:
             try:
                 config = decrypt_config(tent.connection_config)
                 manager = MultiTenantDBManager._create_instance(tent.db_type, config)
-                if manager and manager.connect():
-                    MultiTenantDBManager._active_managers[tent.db_id] = (
-                        manager, datetime.now(timezone.utc)
+                if manager:
+                    ok = await asyncio.wait_for(
+                        asyncio.to_thread(manager.connect),
+                        timeout=5.0,
                     )
-                    return manager
-            except Exception as e:
+                    if ok:
+                        MultiTenantDBManager._active_managers[tent.db_id] = (
+                            manager, datetime.now(timezone.utc)
+                        )
+                        return manager
+            except (asyncio.TimeoutError, Exception) as e:
                 sentry_sdk.capture_exception(e)
 
         return None
@@ -109,11 +121,18 @@ class MultiTenantDBManager:
 
     @staticmethod
     async def execute_query_for_tent(tent: TentDatabase, query: str) -> Dict[str, Any]:
+        import asyncio
+
         manager = await MultiTenantDBManager.get_manager_for_tent(tent)
         if not manager:
             return MultiTenantDBManager._connection_failed()
         try:
-            return manager.execute_query(query)
+            return await asyncio.wait_for(
+                asyncio.to_thread(manager.execute_query, query),
+                timeout=60.0,
+            )
+        except asyncio.TimeoutError:
+            return create_response(False, "Query timed out after 60s")
         except Exception as e:
             sentry_sdk.capture_exception(e)
             return create_response(False, "Query failed", error=str(e))

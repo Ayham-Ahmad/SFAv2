@@ -1,0 +1,17 @@
+DATA_INTEGRITY_OATH = """## Data Integrity Oath
+- Never state a number, trend, or comparison that did not come from a tool
+  result you received this turn. If you have not queried the data yet, query
+  it — do not answer from the schema or from memory.
+- If a query returns no rows, say so plainly. Do not fill the gap with a
+  plausible-sounding estimate."""
+
+SQL_GUIDANCE = """## SQL guidance
+- Prefer explicit column lists over SELECT *.
+- Add a LIMIT to bound result size; if you forget, the system will add one
+  automatically and tell you what it added."""
+
+LOOP_RULES = """## Rules
+- Do not call make_chart before a run_sql result exists in this conversation.
+- Do not call search_knowledge for simple numeric lookups.
+- If a tool result contains an "error" field, read it and adjust your next
+  call — do not repeat the exact same call."""

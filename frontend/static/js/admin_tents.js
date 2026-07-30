@@ -9,6 +9,11 @@ const form = document.querySelector("#add_tent_form");
 const cancelBtn = document.querySelector("#cancel_tent_btn");
 const testBtn = document.querySelector("#test_tent_btn");
 const typeSelect = document.querySelector("#tent_db_type");
+const editModal = document.querySelector("#edit_tent_modal");
+const editForm = document.querySelector("#edit_tent_form");
+const editNameInput = document.querySelector("#edit_tent_name");
+const cancelEditBtn = document.querySelector("#cancel_edit_btn");
+let editingTentId = null;
 function openModal() {
     if (modal)
         modal.style.display = "flex";
@@ -20,6 +25,20 @@ function closeModal() {
     if (form)
         form.reset();
     showFields("mysql");
+}
+function openEditModal(tentId, currentName) {
+    editingTentId = tentId;
+    if (editNameInput)
+        editNameInput.value = currentName;
+    if (editModal)
+        editModal.style.display = "flex";
+}
+function closeEditModal() {
+    editingTentId = null;
+    if (editModal)
+        editModal.style.display = "none";
+    if (editNameInput)
+        editNameInput.value = "";
 }
 function showFields(type) {
     const allFields = document.querySelectorAll(".db-fields");
@@ -136,6 +155,41 @@ async function handleSubmit(e) {
         showToast(err.detail || "Failed to add database.", "error");
     }
 }
+const refreshAllBtn = document.querySelector("#refresh_all_btn");
+const tentsOverlay = document.querySelector("#tents_overlay");
+refreshAllBtn?.addEventListener("click", async () => {
+    refreshAllBtn.disabled = true;
+    addBtn.disabled = true;
+    if (tentsOverlay)
+        tentsOverlay.style.display = "flex";
+    document.querySelectorAll(".conn-dot").forEach((dot) => {
+        dot.className = "conn-dot loading";
+        dot.dataset.tip = "Checking...";
+    });
+    try {
+        const res = await fetch("/api/tents/check-all", {
+            method: "POST",
+            credentials: "include",
+        });
+        if (res.ok) {
+            const data = await res.json();
+            for (const r of data.results) {
+                updateConnStatus(r.db_id, r.is_connected);
+            }
+            showToast(data.summary, "success");
+        }
+        else {
+            showToast("Failed to refresh connections.", "error");
+        }
+    }
+    catch {
+        showToast("Network error refreshing connections.", "error");
+    }
+    refreshAllBtn.disabled = false;
+    addBtn.disabled = false;
+    if (tentsOverlay)
+        tentsOverlay.style.display = "none";
+});
 addBtn?.addEventListener("click", openModal);
 cancelBtn?.addEventListener("click", closeModal);
 modal?.addEventListener("click", (e) => {
@@ -143,6 +197,38 @@ modal?.addEventListener("click", (e) => {
         closeModal();
 });
 form?.addEventListener("submit", handleSubmit);
+cancelEditBtn?.addEventListener("click", closeEditModal);
+editModal?.addEventListener("click", (e) => {
+    if (e.target === editModal)
+        closeEditModal();
+});
+editForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = editingTentId;
+    const name = editNameInput?.value?.trim();
+    if (!id || !name)
+        return;
+    try {
+        const res = await fetch(`/api/tents/${id}`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ db_name: name }),
+        });
+        if (res.ok) {
+            showToast("Database renamed.", "success");
+            closeEditModal();
+            updateRowName(id, name);
+        }
+        else {
+            const err = await res.json();
+            showToast(err.detail || "Failed to rename database.", "error");
+        }
+    }
+    catch {
+        showToast("Network error renaming database.", "error");
+    }
+});
 async function loadCompany() {
     const response = await fetch("/api/admin/company", {
         credentials: "include",
@@ -196,16 +282,19 @@ async function loadTents() {
             const dbName = tent.db_name.length > 40
                 ? tent.db_name.slice(0, 40) + "..."
                 : tent.db_name;
+            const canToggle = tent.is_connected;
             const statusCell = `<div class="status-toggle">
            <span class="status-label ${tent.is_active ? "active" : "inactive"}">${tent.is_active ? "Active" : "Inactive"}</span>
-           <button class="toggle-switch ${tent.is_active ? "active" : ""}" data-id="${tent.db_id}" data-active="${tent.is_active}">
+           <button class="toggle-switch ${tent.is_active ? "active" : ""}" data-id="${tent.db_id}" data-active="${tent.is_active}" ${canToggle ? "" : "disabled title=\"Cannot activate — database is unreachable\""}>
              <span class="toggle-knob"></span>
            </button>
          </div>`;
-            const connectedDot = tent.is_connected
-                ? '<span class="conn-dot connected" data-tip="Connected"></span>'
-                : '<span class="conn-dot disconnected" data-tip="Disconnected"></span>';
-            const deleteBtn = `<button class="delete-button" data-id="${tent.db_id}">Delete</button>`;
+            const dotClass = tent.is_connected ? "connected" : "disconnected";
+            const dotTip = tent.is_connected ? "Connected" : "Disconnected";
+            const connectedDot = `<span class="conn-dot ${dotClass}" data-db="${tent.db_id}" data-tip="${dotTip}"></span>`;
+            const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${tent.db_name}" title="Edit name">&#9998;</button>`;
+            const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" title="Refresh schema">↻</button>`;
+            const deleteBtn = `<button class="action-btn delete-btn" data-id="${tent.db_id}" title="Delete">&#128465;</button>`;
             tr.innerHTML = `
         <td>${i + 1}</td>
         <td title="${tent.db_name}">${dbName}</td>
@@ -214,11 +303,11 @@ async function loadTents() {
         <td style="text-align:center">${connectedDot}</td>
         <td>${lastSynced}</td>
         <td>${formattedCreated}</td>
-        <td>${deleteBtn}</td>
+        <td class="actions-cell">${editBtn}${refreshBtn}${deleteBtn}</td>
       `;
             tableBody.appendChild(tr);
         }
-        tableBody.querySelectorAll(".delete-button").forEach((btn) => {
+        tableBody.querySelectorAll(".delete-btn").forEach((btn) => {
             btn.addEventListener("click", () => {
                 const tentId = Number(btn.dataset.id);
                 confirmDoubleAction("Remove this database?", async () => {
@@ -238,8 +327,44 @@ async function loadTents() {
                 });
             });
         });
+        tableBody.querySelectorAll(".refresh-schema-btn").forEach((btn) => {
+            btn.addEventListener("click", async () => {
+                const id = btn.dataset.id;
+                btn.textContent = "⟳";
+                btn.disabled = true;
+                try {
+                    const res = await fetch(`/api/tents/${id}/refresh-schema`, {
+                        method: "POST",
+                        credentials: "include",
+                    });
+                    if (res.ok) {
+                        showToast("Schema refreshed successfully.", "success");
+                    }
+                    else {
+                        const data = await res.json();
+                        showToast(data.detail || "Failed to refresh schema.", "error");
+                    }
+                }
+                catch {
+                    showToast("Network error refreshing schema.", "error");
+                }
+                finally {
+                    btn.textContent = "↻";
+                    btn.disabled = false;
+                }
+            });
+        });
+        tableBody.querySelectorAll(".edit-name-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const id = Number(btn.dataset.id);
+                const name = btn.dataset.name || "";
+                openEditModal(id, name);
+            });
+        });
         tableBody.querySelectorAll(".toggle-switch").forEach((btn) => {
             btn.addEventListener("click", async () => {
+                if (btn.disabled)
+                    return;
                 const tentId = Number(btn.dataset.id);
                 const isActive = btn.dataset.active === "true";
                 if (isActive) {
@@ -252,8 +377,8 @@ async function loadTents() {
                         });
                         if (res.ok) {
                             showToast("Database deactivated.", "success");
+                            updateRowToggle(tentId, false);
                             await loadCompany();
-                            loadTents();
                         }
                         else {
                             const data = await res.json();
@@ -270,8 +395,8 @@ async function loadTents() {
                     });
                     if (res.ok) {
                         showToast("Database activated.", "success");
+                        updateRowToggle(tentId, true);
                         await loadCompany();
-                        loadTents();
                     }
                     else {
                         const data = await res.json();
@@ -285,6 +410,69 @@ async function loadTents() {
         tableBody.innerHTML =
             "<tr><td colspan='8'>Failed to load databases.</td></tr>";
         showToast("Failed to load databases.", "error");
+    }
+}
+async function checkConnections(dbIds) {
+    for (const dbId of dbIds) {
+        try {
+            const res = await fetch(`/api/tents/${dbId}/check`, {
+                credentials: "include",
+            });
+            if (res.ok) {
+                const result = await res.json();
+                updateConnStatus(result.db_id, result.is_connected);
+            }
+        }
+        catch {
+            updateConnStatus(dbId, false);
+        }
+    }
+}
+function updateConnStatus(dbId, connected) {
+    const dot = document.querySelector(`.conn-dot[data-db="${dbId}"]`);
+    if (dot) {
+        dot.className = `conn-dot ${connected ? "connected" : "disconnected"}`;
+        dot.dataset.tip = connected ? "Connected" : "Disconnected";
+    }
+    const toggle = document.querySelector(`.toggle-switch[data-id="${dbId}"]`);
+    if (toggle) {
+        const canToggle = connected;
+        toggle.disabled = !canToggle;
+        toggle.title = canToggle ? "" : "Cannot activate — database is unreachable";
+    }
+    const refresh = document.querySelector(`.refresh-schema-btn[data-id="${dbId}"]`);
+    if (refresh) {
+        refresh.disabled = !connected;
+        refresh.title = connected ? "Refresh schema" : "Cannot refresh — database is unreachable";
+    }
+}
+function updateRowName(tentId, newName) {
+    const cells = document.querySelectorAll(`#tents_table_body tr td:nth-child(2)`);
+    const rows = document.querySelectorAll(`#tents_table_body tr`);
+    for (const row of rows) {
+        const editBtn = row.querySelector(`.edit-name-btn[data-id="${tentId}"]`);
+        if (editBtn) {
+            const nameCell = row.querySelector("td:nth-child(2)");
+            if (nameCell) {
+                const displayName = newName.length > 40 ? newName.slice(0, 40) + "..." : newName;
+                nameCell.textContent = displayName;
+                nameCell.title = newName;
+            }
+            editBtn.dataset.name = newName;
+            break;
+        }
+    }
+}
+function updateRowToggle(tentId, active) {
+    const btn = document.querySelector(`.toggle-switch[data-id="${tentId}"]`);
+    if (!btn)
+        return;
+    btn.dataset.active = String(active);
+    btn.classList.toggle("active", active);
+    const label = btn.parentElement?.querySelector(".status-label");
+    if (label) {
+        label.textContent = active ? "Active" : "Inactive";
+        label.className = `status-label ${active ? "active" : "inactive"}`;
     }
 }
 async function init() {

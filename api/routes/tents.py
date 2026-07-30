@@ -1,10 +1,12 @@
 import asyncio
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from typing import List
 import sentry_sdk
 
 from backend.services.tenant_manager import MultiTenantDBManager
+from backend.utils.responses import create_response
 from ..deps import get_db, get_current_active_user, check_admin_access, check_super_admin_access
 from ..database.models import User
 from ..database.schemas import TentCreate, TentOut, TentUpdate, DatabaseQueryRequest, CompanySummaryOut
@@ -48,30 +50,6 @@ async def list_tents(
     db: Session = Depends(get_db),
 ):
     tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
-
-    async def check(tent):
-        try:
-            manager = await asyncio.wait_for(
-                MultiTenantDBManager.get_manager_for_tent(tent),
-                timeout=3.0,
-            )
-            return tent.db_id, bool(manager and manager.is_connected)
-        except (asyncio.TimeoutError, Exception):
-            return tent.db_id, False
-
-    results = await asyncio.gather(*[check(t) for t in tents])
-    status_map = dict(results)
-
-    updated = False
-    for tent in tents:
-        is_connected = status_map.get(tent.db_id, False)
-        if tent.is_connected != is_connected:
-            tent.is_connected = is_connected
-            updated = True
-            db.add(tent)
-
-    if updated:
-        db.commit()
     return tents
 
 
@@ -98,6 +76,7 @@ async def get_tent_schema(
     result = await MultiTenantDBManager.get_schema_for_tent(tent)
     if not result["success"]:
         tent.is_connected = False
+        tent.is_active = False
         db.commit()
         raise HTTPException(status_code=400, detail=result["message"])
 
@@ -105,6 +84,94 @@ async def get_tent_schema(
     tent.last_synced = tent.last_synced or tent.last_synced
     db.commit()
     return result
+
+
+@router.post("/{db_id}/refresh-schema")
+async def refresh_tent_schema(
+    db_id: int,
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    tent = TentCRUD.get_by_id(db, db_id)
+    if not tent:
+        raise HTTPException(status_code=404, detail="Tent not found.")
+    if tent.company_id != current_user.company_id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    schema_response = await MultiTenantDBManager.get_schema_for_tent(tent)
+    if not schema_response.get("success"):
+        tent.is_connected = False
+        tent.is_active = False
+        db.commit()
+        raise HTTPException(status_code=400, detail=schema_response.get("message", "Schema refresh failed."))
+
+    tent.cached_schema = schema_response.get("data", {})
+    tent.is_connected = True
+    tent.last_synced = datetime.now(timezone.utc)
+    db.commit()
+
+    return create_response(True, data={"schema": tent.cached_schema})
+
+
+@router.get("/{db_id}/check")
+async def check_tent_connection(
+    db_id: int,
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    tent = TentCRUD.get_by_id(db, db_id)
+    if not tent:
+        raise HTTPException(status_code=404, detail="Database not found.")
+    if tent.company_id != current_user.company_id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+
+    manager = await MultiTenantDBManager.get_manager_for_tent(tent)
+    is_connected = bool(manager and manager.is_connected)
+
+    if tent.is_connected != is_connected:
+        tent.is_connected = is_connected
+        db.commit()
+    if not is_connected and tent.is_active:
+        tent.is_active = False
+        db.commit()
+
+    return {"db_id": db_id, "is_connected": is_connected}
+
+
+@router.post("/check-all")
+async def check_all_connections(
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    if not tents:
+        return {"results": [], "summary": "No databases found."}
+
+    async def check_one(tent):
+        try:
+            manager = await MultiTenantDBManager.get_manager_for_tent(tent)
+            is_connected = bool(manager and manager.is_connected)
+            if tent.is_connected != is_connected:
+                tent.is_connected = is_connected
+            if not is_connected and tent.is_active:
+                tent.is_active = False
+            return {"db_id": tent.db_id, "db_name": tent.db_name, "is_connected": is_connected}
+        except Exception:
+            if tent.is_active:
+                tent.is_active = False
+            tent.is_connected = False
+            return {"db_id": tent.db_id, "db_name": tent.db_name, "is_connected": False}
+
+    results = await asyncio.gather(*[check_one(t) for t in tents], return_exceptions=True)
+    db.commit()
+
+    final = []
+    for r in results:
+        if isinstance(r, dict):
+            final.append(r)
+
+    connected = sum(1 for r in final if r.get("is_connected"))
+    return {"results": final, "summary": f"{connected}/{len(tents)} databases connected"}
 
 
 @router.patch("/{db_id}", response_model=TentOut)
@@ -119,6 +186,12 @@ async def update_tent(
         raise HTTPException(status_code=404, detail="Database not found.")
     if tent.company_id != current_user.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
+    if request.is_active is True and not tent.is_connected:
+        raise HTTPException(status_code=400, detail="Cannot activate a database that is not connected. Fix the connection first.")
+    if request.db_name is not None and request.db_name != tent.db_name:
+        existing = TentCRUD.get_by_name_and_company(db, request.db_name, current_user.company_id)
+        if existing:
+            raise HTTPException(status_code=400, detail=f"A database with the name '{request.db_name}' already exists.")
     if request.connection_config is not None:
         await MultiTenantDBManager.disconnect_tent(db_id)
     return TentCRUD.update(db, db_id, request, actor_id=current_user.user_id)

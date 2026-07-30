@@ -201,6 +201,16 @@ export function confirmDoubleAction(
 (window as any).showToast = showToast;
 (window as any).confirmDoubleAction = confirmDoubleAction;
 
+export function requireAuth(response: Response): boolean {
+  if (response.status === 401) {
+    localStorage.removeItem("user");
+    window.location.href = "/login";
+    return false;
+  }
+  return true;
+}
+(window as any).requireAuth = requireAuth;
+
 export function escapeHtml(s: string): string {
   const d = document.createElement("div");
   d.textContent = s;

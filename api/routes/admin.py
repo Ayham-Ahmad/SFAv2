@@ -34,7 +34,6 @@ async def get_my_company(
 
     company.databases_count = db.query(func.count(TentDatabase.db_id)).filter(
         TentDatabase.company_id == company.company_id,
-        TentDatabase.is_active == True,
     ).scalar()
 
     company.managers_count = db.query(func.count(User.user_id)).filter(
@@ -43,7 +42,6 @@ async def get_my_company(
 
     tents = db.query(TentDatabase).filter(
         TentDatabase.company_id == company.company_id,
-        TentDatabase.is_active == True,
     ).all()
 
     total_tables = 0

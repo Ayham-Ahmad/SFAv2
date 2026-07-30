@@ -1,0 +1,220 @@
+import time
+import asyncio
+import logging
+
+from .exceptions import LocalLLMError
+from .llm_client import LLMClient
+from .agents import run_guard, run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
+from .reasoning_loop import run_loop
+from .schema_context import build_schema_context
+from .contracts import Complexity, Intent, SSEEvent
+from .streaming import EventBus
+
+logger = logging.getLogger("sfa.pipeline")
+
+
+async def run_pipeline(
+    client: LLMClient,
+    user_query: str,
+    company_name: str,
+    connected_tents: list[dict],
+    schema_cache: dict[int, dict],
+    data_mining,
+    vector_db=None,
+    event_bus: EventBus | None = None,
+    session_id: str | None = None,
+    stop_check=None,
+) -> tuple[str, list[dict]]:
+    if event_bus is None:
+        event_bus = EventBus()
+
+    start = time.monotonic()
+
+    await _emit(event_bus, "session", {
+        "session_id": session_id or "",
+        "query_echo": user_query,
+    })
+
+    try:
+        # ── Stage 1: Guard ──────────────────────────────────────────────────
+        guard_result = await run_guard(client, user_query)
+        if not guard_result.is_safe:
+            await _emit(event_bus, "error", {"code": "BLOCKED", "message": "Query rejected by safety guard."})
+            await _emit(event_bus, "done", {})
+            return "I cannot process this request.", []
+
+        # ── Stage 2: Intent ─────────────────────────────────────────────────
+        intent_result = await run_intent(client, user_query)
+
+        if intent_result.intent != Intent.FINANCIAL:
+            answer = intent_result.canned_response or "I can only help with financial questions."
+            await _emit(event_bus, "answer", {"text": answer, "verified": True})
+            await _emit(event_bus, "done", {})
+            return answer, []
+
+        complexity = intent_result.complexity if intent_result.complexity != Complexity.NONE else Complexity.ANALYSIS
+
+        # ── Stage 3: Tents ──────────────────────────────────────────────────
+        await _emit(event_bus, "step", {"stage": "tents", "label": "Selecting relevant databases"})
+        tents_result = await run_tents(client, user_query, connected_tents)
+        await _emit(event_bus, "tents", tents_result.model_dump())
+
+        # ── Stage 4: Tables ─────────────────────────────────────────────────
+        await _emit(event_bus, "step", {"stage": "tables", "label": "Identifying relevant tables"})
+        selected_schema = {
+            tid: schema_cache.get(tid, {})
+            for tid in tents_result.tent_ids
+        }
+        tables_result = await run_tables(client, user_query, selected_schema)
+        await _emit(event_bus, "tables", tables_result.model_dump())
+
+        # Filter schema down to selected tables
+        filtered_schema = {}
+        for tent_id, table_names in tables_result.tables.items():
+            full = schema_cache.get(tent_id, {})
+            filtered_schema[tent_id] = {
+                name: full[name] for name in table_names if name in full
+            }
+
+        schema_context = build_schema_context(filtered_schema, user_query)
+
+        # ── Stage 5a: LOOKUP shortcut ──────────────────────────────────────
+        if complexity == Complexity.LOOKUP:
+            await _emit(event_bus, "step", {"stage": "lookup", "label": "Answering lookup query"})
+            try:
+                final_answer = await run_lookup(
+                    client, user_query, schema_context, data_mining,
+                    tent_ids=tents_result.tent_ids,
+                    tier=client.reasoning_tier,
+                )
+            except LocalLLMError:
+                raise
+            except Exception as e:
+                logger.exception("pipeline.lookup | err=%s", e)
+                await _emit(event_bus, "error", {"code": "LOOKUP_FAILED", "message": str(e)})
+                await _emit(event_bus, "done", {})
+                return f"Lookup query failed: {e}", []
+            final_answer = _clean_text(final_answer)
+            generated_graphs = []
+            await _emit(event_bus, "answer", {"text": final_answer, "verified": True})
+            await _emit(event_bus, "done", {})
+            total_time = time.monotonic() - start
+            logger.info("pipeline.done | duration=%.1fs | complexity=LOOKUP (shortcut)", total_time)
+            return final_answer, generated_graphs
+
+        # ── Stage 5: Planner ────────────────────────────────────────────────
+        plan_steps = ""
+        if complexity in (Complexity.COMPUTATION, Complexity.ANALYSIS):
+            await _emit(event_bus, "step", {"stage": "planner", "label": "Creating analysis plan"})
+            plan_result = await run_planner(client, user_query, complexity, schema_context)
+            if plan_result is not None:
+                plan_steps = "\n".join(
+                    f"Step {s.step_number}: [{s.tool.value}] {s.goal}"
+                    for s in plan_result.steps
+                )
+                await _emit(event_bus, "plan", {"steps": plan_steps})
+
+        # ── Stage 6: Reasoning Loop ─────────────────────────────────────────
+        await _emit(event_bus, "step", {"stage": "loop", "label": "Analyzing data"})
+        loop_start = time.monotonic()
+        graph_queue = event_bus.subscribe()
+        final_answer, prior_tool_results, model_exhausted = await run_loop(
+            client=client,
+            user_query=user_query,
+            complexity=complexity,
+            company_name=company_name,
+            schema_context=schema_context,
+            plan=plan_steps,
+            data_mining=data_mining,
+            vector_db=vector_db,
+            schema_cache=schema_cache,
+            event_bus=event_bus,
+            stop_check=stop_check,
+        )
+        generated_graphs = _drain_graphs(graph_queue)
+        await _emit(event_bus, "thought", {"iteration": 0, "text": f"Loop completed in {time.monotonic() - loop_start:.1f}s"})
+
+        if model_exhausted:
+            total_time = time.monotonic() - start
+            logger.error("pipeline.model_exhausted | duration=%.1fs | complexity=%s", total_time, complexity.value)
+            await _emit(event_bus, "error", {
+                "code": "ALL_MODELS_EXHAUSTED",
+                "message": "All models in the reasoning tier failed. Please try again later.",
+            })
+            await _emit(event_bus, "done", {})
+            return final_answer, generated_graphs
+
+        # ── Stage 7: Verifier ───────────────────────────────────────────────
+        await _emit(event_bus, "step", {"stage": "verifier", "label": "Verifying answer"})
+        verifier_result = await run_verifier(
+            client=client,
+            query=user_query,
+            proposed_answer=final_answer,
+            tool_outputs=prior_tool_results,
+            complexity=complexity,
+        )
+        await _emit(event_bus, "verifier", verifier_result.model_dump())
+
+        if not verifier_result.verified and verifier_result.corrected_answer:
+            final_answer = verifier_result.corrected_answer
+        elif not verifier_result.verified:
+            pass
+
+        final_answer = _clean_text(final_answer)
+
+        citations = [
+            f"Issue: {issue}" for issue in verifier_result.issues
+        ] if verifier_result.issues else []
+
+        total_time = time.monotonic() - start
+        logger.info("pipeline.done | duration=%.1fs | complexity=%s", total_time, complexity.value)
+
+        await _emit(event_bus, "answer", {
+            "text": final_answer,
+            "verified": verifier_result.verified,
+            "citations": citations,
+        })
+        await _emit(event_bus, "done", {})
+
+        return final_answer, generated_graphs
+
+    except LocalLLMError as e:
+        await _emit(event_bus, "error", {"code": "LOCAL_LLM_FAILED", "message": str(e)})
+        await _emit(event_bus, "done", {})
+        return str(e), []
+
+
+async def _emit(event_bus: EventBus, event: str, data: dict) -> None:
+    try:
+        await event_bus.publish(event, data)
+    except Exception:
+        logger.warning("pipeline.emit | event=%s | err=emit failed", event, exc_info=True)
+
+
+def _drain_graphs(queue: asyncio.Queue) -> list[dict]:
+    graphs = []
+    while not queue.empty():
+        try:
+            msg = queue.get_nowait()
+            if msg.get("event") == "graph":
+                data = msg.get("data", {})
+                config = data.get("chart_config") if isinstance(data, dict) else None
+                if config:
+                    graphs.append(config)
+        except asyncio.QueueEmpty:
+            break
+    return graphs
+
+
+_INVISIBLE_CHARS = str.maketrans({
+    0x202f: " ",  # NARROW NO-BREAK SPACE
+    0x200b: "",   # ZERO WIDTH SPACE
+    0x200c: "",   # ZERO WIDTH NON-JOINER
+    0x200d: "",   # ZERO WIDTH JOINER
+    0xfeff: "",   # ZERO WIDTH NO-BREAK SPACE (BOM)
+    0x00a0: " ",  # NO-BREAK SPACE
+})
+
+
+def _clean_text(text: str) -> str:
+    return text.translate(_INVISIBLE_CHARS)

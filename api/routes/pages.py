@@ -2,7 +2,7 @@ from fastapi import APIRouter, Request, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from ..deps import get_current_user, check_super_admin_access, check_admin_access
+from ..deps import get_current_active_user, check_super_admin_access, check_admin_access
 from ..database.models import User
 
 router = APIRouter(tags=["Pages"])
@@ -30,7 +30,7 @@ async def root():
 @router.get("/analytics", response_class=HTMLResponse)
 async def analytics_page(
     request: Request,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     return _page(request, "analytics.html")
 
@@ -38,7 +38,7 @@ async def analytics_page(
 @router.get("/profile", response_class=HTMLResponse)
 async def profile_page(
     request: Request,
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_active_user)
 ):
     return _page(request, "profile.html")
 

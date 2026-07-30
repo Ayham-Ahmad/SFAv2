@@ -161,8 +161,6 @@
     text-align: center;
 }
 
-.step-guard { background: #1a3a5c; color: #5b9bd5; }
-.step-intent { background: #3a1a5c; color: #b47bdd; }
 .step-tent { background: #1a4a4a; color: #4ecdc4; }
 .step-tables { background: #1a3a4a; color: #6ec6e6; }
 .step-plan { background: #3a3a1a; color: var(--accent-gold); }
@@ -186,6 +184,24 @@
     font-style: italic;
     line-height: 1.4;
     padding-top: 1px;
+}
+
+.thought-expand {
+    font-size: 9px;
+    color: var(--text-dim);
+    margin-left: 4px;
+    flex-shrink: 0;
+    padding-top: 2px;
+}
+
+.thought-full {
+    color: var(--text-muted);
+    font-size: 11px;
+    font-style: italic;
+    line-height: 1.4;
+    padding-top: 4px;
+    margin-left: 80px;
+    white-space: pre-wrap;
 }
 
 .step-content {
@@ -255,6 +271,34 @@
     background: rgba(220, 53, 69, 0.08);
     color: var(--color-danger);
     font-size: 13px;
+}
+
+.error-code {
+    font-weight: 700;
+    color: var(--color-danger);
+    margin-right: 6px;
+}
+
+.tool-detail {
+    display: none;
+    font-size: 11px;
+    color: var(--text-dim);
+    background: var(--bg-base);
+    padding: 4px 8px;
+    border-radius: 4px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    cursor: pointer;
+    margin-left: 80px;
+    margin-top: 2px;
+}
+
+.tool-detail.expanded {
+    display: block;
+}
+
+.step-done {
+    opacity: 1;
 }
 
 .loading-dots {
@@ -515,6 +559,14 @@
 .live-step.step-done {
     opacity: 1;
 }
+
+[data-theme="dark"] .step-tent { background: #1a5a5a; color: #6eede4; }
+[data-theme="dark"] .step-tables { background: #1a4a5a; color: #8ed6f6; }
+[data-theme="dark"] .step-plan { background: #4a4a1a; color: var(--accent-gold); }
+[data-theme="dark"] .step-agent { background: #1a4a2a; color: #8eeb8e; }
+[data-theme="dark"] .step-verifier { background: #5a4a1a; color: #f6b56e; }
+[data-theme="dark"] .step-error { background: #5a1a1a; color: #f67e7e; }
+[data-theme="dark"] .step-thought { background: #3a3a4a; color: #babae5; }
 
 @media (max-width: 768px) {
     .analytics-layout {

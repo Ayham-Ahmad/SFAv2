@@ -106,8 +106,7 @@ if __name__ == "__main__":
     if hasattr(settings, 'SENTRY_DSN'):
         sentry_sdk.init(dsn=settings.SENTRY_DSN)
 
-    DATA_PATH = r"C:\Users\Ayham\Desktop\iFYP\Codes\SFA_adv\backend\core\RAG\Data"
-    DB_PATH = r"C:\Users\Ayham\Desktop\iFYP\Codes\SFA_adv\backend\core\RAG\VectorDB"
+    from ...utils.paths import RAG_DATA_DIR, RAG_VECTOR_DB_DIR
 
-    embedder = FinancialRAGEmbedder(DATA_PATH, DB_PATH)
+    embedder = FinancialRAGEmbedder(str(RAG_DATA_DIR), str(RAG_VECTOR_DB_DIR))
     embedder.run()

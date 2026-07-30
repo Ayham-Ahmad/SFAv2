@@ -29,7 +29,7 @@ async def login(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
     if not user.is_active:
-        raise HTTPException(status_code=400, detail="Account is inactive.")
+        raise HTTPException(status_code=400, detail="Your account is deactivated. Plz contact your company admin.")
 
     UserCRUD.update_last_login(db, user)
     session = SessionCRUD.create(db, user.user_id)

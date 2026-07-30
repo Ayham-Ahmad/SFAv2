@@ -5,17 +5,6 @@ function formatDate(iso) {
     const d = new Date(iso);
     return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
-function isSuperAdmin() {
-    const stored = localStorage.getItem("user");
-    if (!stored)
-        return false;
-    try {
-        return JSON.parse(stored).user?.role === "superadmin";
-    }
-    catch {
-        return false;
-    }
-}
 function isManager() {
     const stored = localStorage.getItem("user");
     if (!stored)
@@ -64,8 +53,6 @@ async function loadProfile() {
     document.getElementById("company_card").style.display = "flex";
 }
 async function loadCompany() {
-    if (isSuperAdmin())
-        return;
     const res = await fetch("/api/admin/company", { credentials: "include" });
     if (!res.ok)
         return;

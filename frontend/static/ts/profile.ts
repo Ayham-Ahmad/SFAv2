@@ -29,16 +29,6 @@ function formatDate(iso: string | null): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
-function isSuperAdmin(): boolean {
-  const stored = localStorage.getItem("user");
-  if (!stored) return false;
-  try {
-    return JSON.parse(stored).user?.role === "superadmin";
-  } catch {
-    return false;
-  }
-}
-
 function isManager(): boolean {
   const stored = localStorage.getItem("user");
   if (!stored) return false;
@@ -94,7 +84,6 @@ async function loadProfile(): Promise<void> {
 }
 
 async function loadCompany(): Promise<void> {
-  if (isSuperAdmin()) return;
   const res = await fetch("/api/admin/company", { credentials: "include" });
   if (!res.ok) return;
   const company: CompanyProfile = await res.json();

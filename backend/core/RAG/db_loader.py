@@ -1,8 +1,8 @@
-import os
 import sentry_sdk
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 from ...utils.logger import logging
+from ...utils.paths import RAG_VECTOR_DB_DIR
 
 logger = logging.getLogger("sfa.rag.loader")
 
@@ -11,11 +11,9 @@ def load_vector_db():
         logger.info("Loading HuggingFace Embeddings (all-MiniLM-L6-v2)...")
         embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
 
-        DB_PATH = os.path.join(os.getcwd(), "backend", "core", "RAG", "VectorDB")
-
-        logger.info("Loading ChromaDB from %s", DB_PATH)
+        logger.info("Loading ChromaDB from %s", RAG_VECTOR_DB_DIR)
         vector_db = Chroma(
-            persist_directory=DB_PATH,
+            persist_directory=str(RAG_VECTOR_DB_DIR),
             embedding_function=embeddings
         )
 

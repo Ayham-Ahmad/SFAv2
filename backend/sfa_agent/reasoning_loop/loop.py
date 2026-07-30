@@ -1,0 +1,347 @@
+import json
+import logging
+
+from ..exceptions import LocalLLMError
+from ..llm_client import LLMClient
+from ..llm_client.client import REASONING_EFFORT_MAP
+from ..tools import ToolsManager, get_allowed_tools
+from ..tools.manager import ToolCall, ToolResult
+from ..contracts import Complexity
+from ..prompts.reasoning_loop import build_loop_system_prompt
+from .state import LoopState
+from .budget import should_continue, get_budget
+from .repetition_guard import RepetitionGuard
+
+logger = logging.getLogger("sfa.loop")
+
+
+def _extract_reasoning(choice) -> str | None:
+    try:
+        return getattr(choice, "reasoning", None)
+    except Exception:
+        return None
+
+
+async def run_loop(
+    client: LLMClient,
+    user_query: str,
+    complexity: Complexity,
+    company_name: str,
+    schema_context: str,
+    plan: str,
+    data_mining,
+    vector_db=None,
+    schema_cache: dict[int, dict] | None = None,
+    event_bus=None,
+    stop_check=None,
+) -> tuple[str, list[dict], bool]:
+    logger.info("loop.start | complexity=%s", complexity.value)
+
+    system_prompt = build_loop_system_prompt(
+        company_name=company_name,
+        schema_context=schema_context,
+        plan_steps=plan or "",
+        complexity=complexity.value,
+    )
+
+    tools_manager = ToolsManager(
+        data_mining=data_mining,
+        vector_db=vector_db,
+        schema_cache=schema_cache or {},
+    )
+
+    state = LoopState(
+        messages=[
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_query},
+        ]
+    )
+
+    guard = RepetitionGuard()
+    soft_point, ceiling = get_budget(complexity)
+    reasoning_effort = REASONING_EFFORT_MAP.get(complexity.value.lower(), "low")
+
+    while should_continue(state, complexity):
+        if stop_check is not None:
+            try:
+                if stop_check():
+                    state.stop_requested = True
+            except Exception:
+                pass
+
+        if state.stop_requested:
+            logger.info("loop.stop_requested | iter=%d", state.iteration)
+            answer = await _force_final_answer(client, state, reasoning_effort)
+            return answer, state.prior_tool_results, False
+
+        state.iteration += 1
+        logger.info("loop.iter | %d/%d", state.iteration, ceiling)
+
+        allowed_tools = get_allowed_tools(complexity)
+
+        if state.iteration > soft_point and not state.any_successful_retrieval:
+            response = await _force_tool_call(
+                client, state.messages, reasoning_effort,
+                "You have not queried any data yet. Call run_sql, or state plainly that you could not identify relevant tables.",
+            )
+        elif state.iteration >= ceiling and complexity != Complexity.LOOKUP:
+            response = await _force_tool_call(
+                client, state.messages, reasoning_effort,
+                "You are running out of iterations. Focus on what you know and conclude.",
+            )
+        else:
+            try:
+                response = await client.complete_with_tools(
+                    tier=client.reasoning_tier,
+                    messages=state.messages,
+                    tools=allowed_tools,
+                    reasoning_effort=reasoning_effort,
+                    include_reasoning=True,
+                )
+            except LocalLLMError:
+                raise
+            except Exception as e:
+                logger.error("loop.fatal | iter=%d | err=%s", state.iteration, e)
+                return _fallback_answer(state), state.prior_tool_results, True
+
+        choice = response.choices[0].message if response.choices else None
+        if choice is None:
+            logger.warning("loop.empty_response | iter=%d", state.iteration)
+            continue
+
+        reasoning_text = _extract_reasoning(choice)
+        if reasoning_text and event_bus is not None:
+            await _emit(event_bus, "thought", {"iteration": state.iteration, "text": reasoning_text})
+
+        assistant_msg = {"role": "assistant"}
+        if choice.content:
+            assistant_msg["content"] = choice.content
+        if choice.tool_calls:
+            assistant_msg["tool_calls"] = [
+                _serialize_tool_call(tc) for tc in choice.tool_calls
+            ]
+        state.messages.append(assistant_msg)
+
+        if choice.tool_calls:
+            await _process_tool_calls(
+                choice.tool_calls, tools_manager, state, guard, complexity, event_bus=event_bus,
+            )
+
+            if state.sql_errored and not state.successful_retrieval:
+                logger.info("loop.sql_errored | iter=%d | stopping", state.iteration)
+                state.final_answer = (
+                    "I tried to query the database but the requested column or table "
+                    "does not exist in the available schema. Please check the column "
+                    "names and try again."
+                )
+                return state.final_answer, state.prior_tool_results, False
+        else:
+            if not state.any_successful_retrieval:
+                logger.info("loop.structural_block | iter=%d | model answered without any data", state.iteration)
+                state.messages.append({
+                    "role": "tool",
+                    "tool_call_id": "struct_block",
+                    "content": json.dumps({
+                        "error": "No data was retrieved this conversation. You must call run_sql before providing a final answer."
+                    }),
+                })
+                continue
+
+            if choice.content and len(choice.content.strip()) > 10:
+                if event_bus is not None:
+                    await _emit(event_bus, "thought", {"iteration": state.iteration, "text": choice.content})
+                state.final_answer = choice.content
+                logger.info("loop.answer | iter=%d | len=%d", state.iteration, len(state.final_answer))
+                return state.final_answer, state.prior_tool_results, False
+
+            state.messages.append({
+                "role": "tool",
+                "tool_call_id": "empty_answer",
+                "content": json.dumps({
+                    "error": "You provided an empty or very short answer. You must provide a complete answer or call a tool to get more data."
+                }),
+            })
+            continue
+
+    logger.info("loop.budget_exhausted | iter=%d/%d", state.iteration, ceiling)
+
+    answer = await _force_final_answer(client, state, reasoning_effort)
+    exhausted = answer == _fallback_answer(state) and not state.final_answer
+    return answer, state.prior_tool_results, exhausted
+
+
+async def _process_tool_calls(
+    tool_calls,
+    tools_manager: ToolsManager,
+    state: LoopState,
+    guard: RepetitionGuard,
+    complexity: Complexity,
+    event_bus=None,
+) -> None:
+    for tc in tool_calls:
+        tool_name = tc.function.name
+        try:
+            arguments = json.loads(tc.function.arguments)
+        except json.JSONDecodeError:
+            arguments = {}
+
+        repeat_error = guard.check(tool_name, arguments)
+        if repeat_error:
+            result = ToolResult(
+                tool_call_id=tc.id,
+                name=tool_name,
+                content="",
+                error=repeat_error,
+            )
+        else:
+            call = ToolCall(name=tool_name, arguments=arguments, tool_call_id=tc.id)
+
+            if event_bus is not None:
+                friendly = _tool_friendly_name(tool_name, arguments)
+                await _emit(event_bus, "tool_call", {
+                    "tool": tool_name,
+                    "friendly": friendly,
+                    "detail": arguments,
+                })
+
+            result = await tools_manager.execute(call, state.prior_tool_results, complexity)
+
+            if event_bus is not None:
+                summary = {"tool": tool_name}
+                if result.error:
+                    summary["error"] = result.error
+                if result.row_count is not None:
+                    summary["row_count"] = result.row_count
+                if result.columns:
+                    summary["columns"] = result.columns
+                if result.fixes_applied:
+                    summary["fixes_applied"] = result.fixes_applied
+                await _emit(event_bus, "tool_result", summary)
+
+            guard.record(tool_name, arguments, result.content[:200])
+
+            if result.name == "run_sql":
+                if result.error:
+                    state.sql_errored = True
+                elif result.row_count and result.row_count > 0:
+                    state.successful_retrieval = True
+                    if state.soft_point_passed:
+                        state.retrieval_after_soft_point = True
+
+            if result.name == "make_chart" and result.error is None and event_bus is not None:
+                try:
+                    chart_data = json.loads(result.content)
+                    if isinstance(chart_data, dict) and "chart_config" in chart_data:
+                        await _emit(event_bus, "graph", chart_data)
+                except (json.JSONDecodeError, TypeError):
+                    pass
+
+        state.messages.append({
+            "role": "tool",
+            "tool_call_id": tc.id,
+            "content": _tool_result_content(result),
+        })
+
+        if result.error is None:
+            if result.name == "run_sql":
+                for qr in (result.raw_data or []):
+                    state.prior_tool_results.append({
+                        "data": qr.get("data", []),
+                        "columns": qr.get("columns", []),
+                    })
+            elif result.name == "calculate":
+                state.prior_tool_results.append({
+                    "data": result.raw_data or [],
+                    "columns": result.columns or [],
+                })
+
+
+async def _force_tool_call(
+    client: LLMClient,
+    messages: list[dict],
+    reasoning_effort: str,
+    instruction: str,
+):
+    return await client.complete_with_tools(
+        tier=client.reasoning_tier,
+        messages=messages + [{"role": "user", "content": instruction}],
+        tools=get_allowed_tools(Complexity.ANALYSIS),
+        reasoning_effort=reasoning_effort,
+        include_reasoning=True,
+    )
+
+
+async def _force_final_answer(
+    client: LLMClient,
+    state: LoopState,
+    reasoning_effort: str,
+) -> str:
+    try:
+        nudge = (
+            "Iteration budget reached. State your best answer now, based only "
+            "on data already retrieved, and note any limitation."
+        )
+        messages = list(state.messages) + [{"role": "user", "content": nudge}]
+        response = await client.complete_with_tools(
+            tier=client.reasoning_tier,
+            messages=messages,
+            tools=[],
+            tool_choice="none",
+            reasoning_effort=reasoning_effort,
+            include_reasoning=True,
+        )
+        choice = response.choices[0].message if response.choices else None
+        if choice and choice.content:
+            return choice.content
+    except Exception as e:
+        logger.error("loop.force_answer | err=%s", e)
+
+    return _fallback_answer(state)
+
+
+def _fallback_answer(state: LoopState) -> str:
+    if state.final_answer:
+        return state.final_answer
+    return (
+        "I was unable to complete the analysis within the available iterations. "
+        "Please try rephrasing your query or narrowing the scope."
+    )
+
+
+def _tool_result_content(result: ToolResult) -> str:
+    if result.error:
+        return json.dumps({"error": result.error})
+    content_obj = {
+        "content": result.content[:5000],
+    }
+    if result.fixes_applied:
+        content_obj["fixes_applied"] = result.fixes_applied
+    return json.dumps(content_obj, default=str)
+
+
+async def _emit(event_bus, event: str, data: dict) -> None:
+    try:
+        await event_bus.publish(event, data)
+    except Exception:
+        logger.warning("loop.emit | event=%s | err=emit failed", event, exc_info=True)
+
+
+def _serialize_tool_call(tc) -> dict:
+    return {
+        "id": tc.id,
+        "type": "function",
+        "function": {
+            "name": tc.function.name,
+            "arguments": tc.function.arguments,
+        },
+    }
+
+
+def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
+    friendly = {
+        "run_sql": "Querying database",
+        "calculate": "Computing values",
+        "make_chart": "Generating chart",
+        "search_knowledge": "Searching knowledge base",
+    }
+    return friendly.get(tool_name, f"Running {tool_name}")

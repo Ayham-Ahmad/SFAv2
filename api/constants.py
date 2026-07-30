@@ -16,11 +16,14 @@ class ActionType(str, Enum):
     DELETE = "delete"
 
 class AIModel(str, Enum):
-    LLAMA_33_70B = r"llama-3.3-70b-versatile" 
-    LLAMA_31_8B = r"llama-3.1-8b-instant" 
     OPENAI_GPT_OSS_120B = r"openai/gpt-oss-120b"
+    QWEN_3_27B = r"qwen/qwen3.6-27b"
+    GPT_OSS_20B = r"openai/gpt-oss-20b"
     LOCAL_LLM = "local-llm"
     LLAMA_GUARD_86M = r"meta-llama/llama-prompt-guard-2-86m"
+    # Deprecated — kept for backwards compat with existing DB rows
+    LLAMA_33_70B = r"llama-3.3-70b-versatile"
+    LLAMA_31_8B = r"llama-3.1-8b-instant"
 
 class CompanyPlan(str, Enum):
     FREE = "free"
@@ -29,25 +32,25 @@ class CompanyPlan(str, Enum):
 
 PLAN_LIMITS = {
     CompanyPlan.FREE: {
-        "dbs": 1, 
-        "managers": 2,        
-        "tables": 20, 
+        "dbs": 1,
+        "managers": 2,
+        "tables": 20,
         "storage_mb": 50,
-        "allowed_models": [AIModel.LLAMA_31_8B]
+        "allowed_models": [AIModel.GPT_OSS_20B],
     },
     CompanyPlan.PRO: {
-        "dbs": 5, 
-        "managers": 10, 
-        "tables": 100, 
+        "dbs": 5,
+        "managers": 10,
+        "tables": 100,
         "storage_mb": 500,
-        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B, AIModel.OPENAI_GPT_OSS_120B]
+        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B],
     },
     CompanyPlan.ULTRA: {
-        "dbs": 20, 
-        "managers": 50, 
-        "tables": 1000, 
+        "dbs": 20,
+        "managers": 50,
+        "tables": 1000,
         "storage_mb": 5000,
-        "allowed_models": [AIModel.LLAMA_31_8B, AIModel.LLAMA_33_70B, AIModel.OPENAI_GPT_OSS_120B, AIModel.LOCAL_LLM]
+        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B, AIModel.LOCAL_LLM],
     },
 }
 

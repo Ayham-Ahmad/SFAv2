@@ -36,10 +36,13 @@ async def get_available_models(
     db=Depends(get_db),
 ):
     plan = "free"
+    local_llm_enabled = False
     if current_user.company_id:
         company = CompanyCRUD.get_by_id(db, current_user.company_id)
         if company:
             plan = company.plan or "free"
+            local_llm_config = (company.settings or {}).get("local_llm_config", {})
+            local_llm_enabled = local_llm_config.get("enabled", False) if local_llm_config else False
     models = ModelConfigCRUD.get_active_for_plan(db, plan)
 
     return [
@@ -51,5 +54,5 @@ async def get_available_models(
             "output_price": m.output_price,
             "context_window": m.context_window,
         }
-        for m in models if m.model_id != "local-llm"
+        for m in models if m.model_id != "local-llm" or local_llm_enabled
     ]

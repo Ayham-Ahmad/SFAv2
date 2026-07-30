@@ -10,6 +10,20 @@ from backend.utils.responses import create_response
 router = APIRouter(prefix="/api/graphs", tags=["Graphs"])
 
 
+def _flatten_graph_config(cc: dict) -> dict:
+    ds_list = cc.get("data", {}).get("datasets", [])
+    ds = ds_list[0] if ds_list else {}
+    raw_data = ds.get("data", [])
+    title = cc.get("options", {}).get("plugins", {}).get("title", {}).get("text", "")
+    return {
+        "title": title,
+        "graph_type": cc.get("type", "bar"),
+        "x_column": "x",
+        "y_column": "y",
+        "data": raw_data,
+    }
+
+
 @router.get("/session")
 async def get_session_graphs(
     current_user: User = Depends(get_current_active_user),
@@ -20,7 +34,8 @@ async def get_session_graphs(
         return create_response(True, data={"graphs": []})
 
     graphs = GraphsCRUD.get_graphs_by_session(db, session.session_id)
-    return create_response(True, data={"graphs": [g.graph_config for g in graphs]})
+    flattened = [_flatten_graph_config(g.graph_config) for g in graphs]
+    return create_response(True, data={"graphs": flattened})
 
 
 @router.delete("/{graph_id}")

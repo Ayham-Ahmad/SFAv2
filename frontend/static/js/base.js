@@ -160,6 +160,15 @@ export function confirmDoubleAction(message, onConfirm, label = "Delete") {
 }
 window.showToast = showToast;
 window.confirmDoubleAction = confirmDoubleAction;
+export function requireAuth(response) {
+    if (response.status === 401) {
+        localStorage.removeItem("user");
+        window.location.href = "/login";
+        return false;
+    }
+    return true;
+}
+window.requireAuth = requireAuth;
 export function escapeHtml(s) {
     const d = document.createElement("div");
     d.textContent = s;

@@ -1,0 +1,326 @@
+import asyncio
+import time
+import logging
+from groq import AsyncGroq
+from groq.types.chat import ChatCompletion
+from pydantic import BaseModel
+
+from ..exceptions import AgentError, LocalLLMError
+from .models import ModelTier
+from .retry import backoff, TransientError
+from .tracking import log_call
+
+logger = logging.getLogger("sfa.llm")
+
+REASONING_MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
+
+REASONING_EFFORT_MAP = {
+    "lookup": "low",
+    "computation": "medium",
+    "analysis": "high",
+}
+
+QWN_MODELS = {"qwen/qwen3.6-27b"}
+
+REQUEST_TIMEOUT = 60.0
+LOCAL_MODEL_ID = "local-llm"
+
+
+def _is_reasoning_model(model: str) -> bool:
+    return model in REASONING_MODELS
+
+
+def _is_qwen_fallback(model: str) -> bool:
+    return model in QWN_MODELS
+
+
+def _resolve_reasoning_effort(model: str, effort: str) -> str:
+    if _is_qwen_fallback(model):
+        return "default"
+    return effort
+
+
+def _extract_content(response: ChatCompletion) -> str:
+    try:
+        return response.choices[0].message.content or ""
+    except (AttributeError, IndexError):
+        return ""
+
+
+class LLMClient:
+    def __init__(self, api_key: str, timeout: float = 60.0, local_llm_config: dict | None = None):
+        self.client = AsyncGroq(api_key=api_key, timeout=timeout)
+        self._default_timeout = timeout
+        self._local_config = local_llm_config or {}
+        self._local_enabled = self._local_config.get("enabled", False)
+        self._local_model_name = self._local_config.get("model_name", "")
+        self._local_base_url = self._local_config.get("base_url", "")
+        self._local_api_key = self._local_config.get("api_key")
+        self._local_client: AsyncGroq | None = None
+        self.reasoning_tier: ModelTier | None = None
+        self.classification_tier: ModelTier | None = None
+        self.guard_tier: ModelTier | None = None
+        self.guard_score_threshold: float = 0.5
+        self._usage_log: list[dict] = []
+
+    def _is_local_model(self, model_id: str) -> bool:
+        return self._local_enabled and bool(self._local_base_url) and model_id == LOCAL_MODEL_ID
+
+    def _get_local_client(self) -> AsyncGroq:
+        if self._local_client is None:
+            base_url = self._local_base_url.rstrip("/") + "/v1"
+            api_key = self._local_api_key or "local"
+            self._local_client = AsyncGroq(api_key=api_key, base_url=base_url, timeout=self._default_timeout)
+        return self._local_client
+
+    def get_usage_summary(self) -> tuple[dict[str, dict], int]:
+        per_model: dict[str, dict] = {}
+        for entry in self._usage_log:
+            mid = entry["model_id"]
+            if mid not in per_model:
+                per_model[mid] = {"p_tokens": 0, "c_tokens": 0, "total_tokens": 0, "calls": 0}
+            per_model[mid]["p_tokens"] += entry["prompt_tokens"] or 0
+            per_model[mid]["c_tokens"] += entry["completion_tokens"] or 0
+            per_model[mid]["total_tokens"] += (entry["prompt_tokens"] or 0) + (entry["completion_tokens"] or 0)
+            per_model[mid]["calls"] += 1
+        total_calls = sum(c["calls"] for c in per_model.values())
+        return per_model, total_calls
+
+    async def complete_structured(
+        self,
+        *,
+        tier: ModelTier,
+        system_prompt: str,
+        user_content: str,
+        output_model: type[BaseModel],
+        temperature: float = 0.0,
+        reasoning_effort: str = "low",
+        max_tokens: int = 2048,
+        json_schema_override: dict | None = None,
+    ) -> BaseModel:
+        if json_schema_override is not None:
+            json_schema = json_schema_override
+        else:
+            schema = output_model.model_json_schema()
+            json_schema = {
+                "name": output_model.__name__,
+                "schema": schema,
+                "strict": True,
+            }
+
+        for model in tier.chain:
+            for attempt in (1, 2):
+                start = time.time()
+                try:
+                    effort = _resolve_reasoning_effort(model, reasoning_effort)
+                    params: dict = {
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_content},
+                        ],
+                        "temperature": temperature,
+                        "response_format": {
+                            "type": "json_schema",
+                            "json_schema": json_schema,
+                        },
+                    }
+                    if _is_reasoning_model(model):
+                        params["max_completion_tokens"] = max_tokens
+                        params["reasoning_effort"] = effort
+                    else:
+                        params["max_tokens"] = max_tokens
+
+                    if self._is_local_model(model):
+                        active_client = self._get_local_client()
+                        params.pop("response_format", None)
+                        params.pop("reasoning_effort", None)
+                        params.pop("include_reasoning", None)
+                        params["model"] = self._local_model_name
+                        if "max_completion_tokens" in params:
+                            params["max_tokens"] = params.pop("max_completion_tokens")
+                    else:
+                        active_client = self.client
+
+                    response = await asyncio.wait_for(
+                        active_client.chat.completions.create(**params),
+                        timeout=REQUEST_TIMEOUT,
+                    )
+                    content = _extract_content(response)
+                    duration = time.time() - start
+
+                    prompt_t = response.usage.prompt_tokens if response.usage else 0
+                    completion_t = response.usage.completion_tokens if response.usage else 0
+
+                    log_call(
+                        requested=tier.primary,
+                        actual=model,
+                        fallback=model != tier.primary,
+                        fallback_reason=f"attempt {attempt}" if attempt > 1 else None,
+                        tokens=prompt_t + completion_t,
+                        duration=duration,
+                    )
+
+                    self._usage_log.append({
+                        "model_id": tier.primary,
+                        "prompt_tokens": prompt_t,
+                        "completion_tokens": completion_t,
+                        "latency_ms": round(duration * 1000, 2),
+                    })
+
+                    try:
+                        return output_model.model_validate_json(content)
+                    except Exception:
+                        if self._is_local_model(model):
+                            import re, json
+                            m = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+                            if m:
+                                return output_model.model_validate_json(m.group(1))
+                        raise
+
+                except Exception as e:
+                    duration = time.time() - start
+                    if self._is_local_model(model) and model == tier.primary:
+                        raise LocalLLMError(
+                            "Your local LLM connection failed. Check the connection configuration "
+                            "or switch to another model in admin settings."
+                        )
+                    if _is_transient(e):
+                        if attempt == 1:
+                            logger.warning(
+                                "llm.transient | model=%s | attempt=%d | err=%s",
+                                model, attempt, e,
+                            )
+                            await asyncio.sleep(backoff(attempt))
+                            continue
+                    else:
+                        logger.warning(
+                            "llm.fatal | model=%s | attempt=%d | err=%s",
+                            model, attempt, e,
+                        )
+                    break
+
+        raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
+
+    async def complete_with_tools(
+        self,
+        *,
+        tier: ModelTier,
+        messages: list[dict],
+        tools: list[dict] | None = None,
+        tool_choice: str | None = None,
+        temperature: float = 0.3,
+        reasoning_effort: str = "low",
+        max_tokens: int = 4096,
+        include_reasoning: bool = True,
+    ) -> ChatCompletion:
+        for model in tier.chain:
+            for attempt in (1, 2):
+                start = time.time()
+                try:
+                    effort = _resolve_reasoning_effort(model, reasoning_effort)
+                    params: dict = {
+                        "model": model,
+                        "messages": messages,
+                        "temperature": temperature,
+                    }
+                    if _is_reasoning_model(model):
+                        params["max_completion_tokens"] = max_tokens
+                        params["reasoning_effort"] = effort
+                        if include_reasoning:
+                            params["include_reasoning"] = True
+                    else:
+                        params["max_tokens"] = max_tokens
+
+                    if tools is not None:
+                        params["tools"] = tools
+                    if tool_choice is not None:
+                        params["tool_choice"] = tool_choice
+
+                    if self._is_local_model(model):
+                        active_client = self._get_local_client()
+                        params.pop("reasoning_effort", None)
+                        params.pop("include_reasoning", None)
+                        params["model"] = self._local_model_name
+                        if "max_completion_tokens" in params:
+                            params["max_tokens"] = params.pop("max_completion_tokens")
+                    else:
+                        active_client = self.client
+
+                    response = await asyncio.wait_for(
+                        active_client.chat.completions.create(**params),
+                        timeout=REQUEST_TIMEOUT,
+                    )
+                    duration = time.time() - start
+
+                    prompt_t = response.usage.prompt_tokens if response.usage else 0
+                    completion_t = response.usage.completion_tokens if response.usage else 0
+
+                    log_call(
+                        requested=tier.primary,
+                        actual=model,
+                        fallback=model != tier.primary,
+                        fallback_reason=f"attempt {attempt}" if attempt > 1 else None,
+                        tokens=prompt_t + completion_t,
+                        duration=duration,
+                    )
+
+                    self._usage_log.append({
+                        "model_id": tier.primary,
+                        "prompt_tokens": prompt_t,
+                        "completion_tokens": completion_t,
+                        "latency_ms": round(duration * 1000, 2),
+                    })
+
+                    return response
+
+                except Exception as e:
+                    duration = time.time() - start
+                    if self._is_local_model(model) and model == tier.primary:
+                        raise LocalLLMError(
+                            "Your local LLM connection failed. Check the connection configuration "
+                            "or switch to another model in admin settings."
+                        )
+                    if _is_transient(e):
+                        if attempt == 1:
+                            logger.warning(
+                                "llm.transient | model=%s | attempt=%d | err=%s",
+                                model, attempt, e,
+                            )
+                            await asyncio.sleep(backoff(attempt))
+                            continue
+                    else:
+                        logger.warning(
+                            "llm.fatal | model=%s | attempt=%d | err=%s",
+                            model, attempt, e,
+                        )
+                    break
+
+        raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
+
+    async def classify_injection(
+        self,
+        query: str,
+        max_tokens: int = 10,
+    ) -> float:
+        response = await asyncio.wait_for(
+            self.client.chat.completions.create(
+                model=self.guard_tier.primary,
+                messages=[{"role": "user", "content": query}],
+                max_tokens=max_tokens,
+            ),
+            timeout=REQUEST_TIMEOUT,
+        )
+        content = _extract_content(response).strip()
+        return min(max(float(content), 0.0), 1.0)
+
+
+def _is_transient(e: Exception) -> bool:
+    msg = str(e).lower()
+    if "rate limit" in msg or "rate_limit" in msg:
+        return True
+    if "timeout" in msg:
+        return True
+    if "503" in msg or "502" in msg or "500" in msg:
+        return True
+    return False

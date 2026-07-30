@@ -73,6 +73,10 @@ async function login(): Promise<void> {
     const errorElement = document.getElementById("error_message");
     if (errorElement) errorElement.className = "hidden-message";
 
+    if (data.user.role === "superadmin" || data.user.role === "admin") {
+      fetch("/api/tents/check-all", { method: "POST", credentials: "include" }).catch(() => {});
+    }
+
     if (data.user.role === "superadmin") {
       window.location.href = "/super-admin/dashboard";
     } else if (data.user.role === "admin") {

@@ -53,10 +53,10 @@ class MongoDBConfig(BaseModel):
     SERVER_SELECTION_TIMEOUT_MS: int = 5000
 
     @model_validator(mode="after")
-    def validate_connection(cls, values):
-        if not values.URI and not values.HOST:
+    def validate_connection(self):
+        if not self.URI and not self.HOST:
             raise ValueError("Either URI or HOST must be provided")
-        return values
+        return self
 
 
 DBConfigType = Union[

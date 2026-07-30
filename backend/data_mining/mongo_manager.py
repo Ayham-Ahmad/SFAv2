@@ -40,10 +40,13 @@ class MongoManager(BaseDataManager):
                 return False
 
         try:
+            common_opts = {
+                "serverSelectionTimeoutMS": self.timeout,
+                "connectTimeoutMS": 5000,
+                "connect": False,
+            }
             if self.uri:
-                self.client = MongoClient(
-                    self.uri, serverSelectionTimeoutMS=self.timeout
-                )
+                self.client = MongoClient(self.uri, **common_opts)
             else:
                 auth_part = ""
                 if self.user and self.password:
@@ -51,9 +54,7 @@ class MongoManager(BaseDataManager):
 
                 host_str = self.host or "localhost"
                 connection_str = f"mongodb://{auth_part}{host_str}:{self.port}/"
-                self.client = MongoClient(
-                    connection_str, serverSelectionTimeoutMS=self.timeout
-                )
+                self.client = MongoClient(connection_str, **common_opts)
 
             self.client.admin.command("ping")
             self.db = self.client[self.database_name]
@@ -61,10 +62,10 @@ class MongoManager(BaseDataManager):
             return True
 
         except ConnectionFailure:
-            self.is_connected = False
+            self.disconnect()
             return False
         except Exception:
-            self.is_connected = False
+            self.disconnect()
             return False
 
     def test_connection(self) -> Any:
