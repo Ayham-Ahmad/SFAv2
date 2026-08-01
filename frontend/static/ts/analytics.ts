@@ -1,14 +1,20 @@
-import { showToast, escapeHtml } from "./base.js";
+import { showToast, escapeHtml, confirmDoubleAction } from "./base.js";
 
 declare const Chart: any;
+declare const marked: { parse(text: string, options?: { breaks?: boolean; gfm?: boolean }): string; };
 
 let isProcessing = false;
 let charts: any[] = [];
 let graphBuffer: any[] = [];
 let hasDatabases = false;
-let lastToolCallId: string | null = null;
 let loadingRemoved = false;
 let historyLoaded = false;
+let savedGraphCount = 0;
+let trackingHistory: any[] = [];
+
+function cssVar(name: string): string {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
 
 const errorMessages: Record<string, string> = {
     "ALL_MODELS_EXHAUSTED": "All AI models are currently unavailable. Please try again later.",
@@ -85,28 +91,94 @@ function renderLiveStep(name: string, description: string, target?: HTMLElement)
     scrollToBottom();
 }
 
-function updateLiveStep(id: string, tag: string, tagClass: string, content: string) {
-    const el = document.getElementById(`live-step-${id}`);
-    if (!el) {
-        renderStepLine(tag, tagClass, content);
-        return;
+function updateTrackingTag(tag: { name: string; label: string }) {
+    const container = document.getElementById("chat_messages");
+    if (!container || !tag) return;
+    trackingHistory.push(tag);
+
+    const statusEl = document.getElementById("chat_status");
+    if (statusEl) {
+        statusEl.textContent = tag.name;
+        statusEl.classList.add("processing");
     }
-    el.className = "step-line step-done";
-    el.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content">${escapeHtml(content)}</span>`;
+
+    let widget = document.getElementById("tracking_widget");
+    if (!widget) {
+        widget = document.createElement("div");
+        widget.id = "tracking_widget";
+        widget.className = "tracking-widget";
+        widget.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
+        widget.addEventListener("click", toggleTrackingHistory);
+        container.appendChild(widget);
+    }
+
+    const tagEl = widget.querySelector<HTMLElement>(".tracking-tag-label");
+    const contentEl = widget.querySelector<HTMLElement>(".tracking-tag-content");
+    const toggle = widget.querySelector<HTMLElement>(".tracking-toggle");
+    if (tagEl) tagEl.textContent = tag.name;
+    if (contentEl) contentEl.textContent = tag.label || "";
+    if (toggle) toggle.textContent = "\u25B6";
+    widget.classList.remove("done");
+    widget.classList.remove("expanded");
+    const history = widget.querySelector<HTMLElement>(".tracking-history");
+    if (history) history.remove();
+    container.appendChild(widget);
     scrollToBottom();
 }
 
-function renderThought(thought: string, target?: HTMLElement) {
+function toggleTrackingHistory() {
+    const widget = document.getElementById("tracking_widget");
+    if (!widget) return;
+    const history = widget.querySelector<HTMLElement>(".tracking-history");
+    const toggle = widget.querySelector<HTMLElement>(".tracking-toggle");
+
+    if (widget.classList.contains("expanded")) {
+        widget.classList.remove("expanded");
+        if (history) history.remove();
+        if (toggle) toggle.textContent = "\u25B6";
+        return;
+    }
+
+    widget.classList.add("expanded");
+    let panel = history;
+    if (!panel) {
+        panel = document.createElement("div");
+        panel.className = "tracking-history";
+        widget.appendChild(panel);
+    }
+    panel.innerHTML = trackingHistory.map(t =>
+        `<div class="step-line"><span class="step-tag step-system">${escapeHtml(t.name)}</span><span class="step-content">${escapeHtml(t.label || "")}</span></div>`
+    ).join("");
+    if (toggle) toggle.textContent = "\u25BC";
+}
+
+function finalizeTrackingTag() {
+    const widget = document.getElementById("tracking_widget");
+    if (widget) widget.classList.add("done");
+    removeLoadingOnce();
+    const statusEl = document.getElementById("chat_status");
+    if (statusEl) {
+        statusEl.textContent = "Ready";
+        statusEl.classList.remove("processing");
+    }
+}
+
+function renderThought(thought: string, target?: HTMLElement, tag?: string, tagClass?: string) {
     const container = target || document.getElementById("chat_messages");
     if (!container || !thought) return;
     const div = document.createElement("div");
     div.className = "thought-block";
     const lines = thought.split("\n");
-    const first = escapeHtml(lines[0]);
+    const firstLine = lines[0];
+    const words = firstLine.split(/\s+/);
+    const preview = words.length > 8 ? words.slice(0, 8).join(" ") + "..." : firstLine;
+    const first = escapeHtml(preview);
     const rest = lines.length > 1 ? escapeHtml(lines.slice(1).join("\n")) : "";
     const expandIcon = lines.length > 1 ? '<span class="thought-expand">&#9654;</span>' : "";
     const restHtml = rest ? `<div class="thought-full" style="display:none">${rest}</div>` : "";
-    div.innerHTML = `<span class="step-tag step-thought">THOUGHT</span><span class="thought-text">${first}</span>${expandIcon}${restHtml}`;
+    const tagLabel = tag || "THOUGHT";
+    const cls = tagClass || "thought";
+    div.innerHTML = `<span class="step-tag step-${cls}">${escapeHtml(tagLabel)}</span><div class="thought-content"><span class="thought-text">${first}</span>${expandIcon}${restHtml}</div>`;
     if (lines.length > 1) {
         div.style.cursor = "pointer";
         div.addEventListener("click", () => {
@@ -157,26 +229,40 @@ function removeLoadingOnce() {
     }
 }
 
-function renderAnswer(text: string, interactionId?: number, target?: HTMLElement) {
+function buildFeedbackHtml(interactionId: number, userFeedback?: boolean): string {
+    const likeSel = userFeedback === true ? " selected" : "";
+    const disSel = userFeedback === false ? " selected" : "";
+    return `<div class="feedback-bar" data-id="${interactionId}">
+        <span class="feedback-label">Was this helpful?</span>
+        <button class="feedback-btn feedback-like${likeSel}" data-id="${interactionId}" data-val="true" title="Like">&#x1F44D;</button>
+        <button class="feedback-btn feedback-dislike${disSel}" data-id="${interactionId}" data-val="false" title="Dislike">&#x1F44E;</button>
+    </div>`;
+}
+
+function wireFeedbackButtons(container: HTMLElement, interactionId: number) {
+    container.querySelectorAll(".feedback-btn").forEach((btn) => {
+        btn.addEventListener("click", () => handleFeedback(btn as HTMLButtonElement, interactionId));
+    });
+}
+
+function renderAnswer(text: string, interactionId?: number, target?: HTMLElement, citations?: string[], userFeedback?: boolean) {
     const container = target || document.getElementById("chat_messages");
     if (!container) return;
     const div = document.createElement("div");
     div.className = "answer-block";
-    const feedbackHtml = interactionId
-        ? `<div class="feedback-bar" data-id="${interactionId}">
-               <span class="feedback-label">Was this helpful?</span>
-               <button class="feedback-btn feedback-like" data-id="${interactionId}" data-val="true" title="Like">&#x1F44D;</button>
-               <button class="feedback-btn feedback-dislike" data-id="${interactionId}" data-val="false" title="Dislike">&#x1F44E;</button>
-           </div>`
+    const rendered = (typeof marked !== "undefined" && marked.parse)
+        ? marked.parse(text, { breaks: true, gfm: true })
+        : escapeHtml(text);
+    const citationHtml = citations && citations.length > 0
+        ? `<div class="answer-citations">${citations.map(c => `<div class="citation-item">${escapeHtml(c)}</div>`).join("")}</div>`
         : "";
-    div.innerHTML = `<div class="answer-label">Final Answer</div>${escapeHtml(text)}${feedbackHtml}`;
+    const feedbackHtml = interactionId ? buildFeedbackHtml(interactionId, userFeedback) : "";
+    div.innerHTML = `<div class="answer-label">Final Answer</div>${rendered}${citationHtml}${feedbackHtml}`;
     container.appendChild(div);
     scrollToBottom();
 
     if (interactionId) {
-        div.querySelectorAll(".feedback-btn").forEach((btn) => {
-            btn.addEventListener("click", () => handleFeedback(btn as HTMLButtonElement, interactionId));
-        });
+        wireFeedbackButtons(div, interactionId);
     }
 }
 
@@ -213,15 +299,6 @@ function renderMetaFooter(meta: any, target?: HTMLElement) {
     scrollToBottom();
 }
 
-function renderHistoryDivider() {
-    const container = document.getElementById("chat_messages");
-    if (!container) return;
-    const div = document.createElement("div");
-    div.className = "history-divider";
-    div.textContent = "Current Session";
-    container.appendChild(div);
-}
-
 function renderHistoryEntry(entry: any) {
     const container = document.getElementById("chat_messages");
     if (!container) return;
@@ -232,12 +309,9 @@ function renderHistoryEntry(entry: any) {
 
     const wrapper = document.createElement("div");
     wrapper.className = "history-entry";
-    wrapper.style.marginBottom = "24px";
-    wrapper.style.paddingBottom = "24px";
-    wrapper.style.borderBottom = "1px solid var(--border-default)";
 
     const timestamp = document.createElement("div");
-    timestamp.style.cssText = "font-size:11px;color:var(--text-dim);margin-bottom:8px;";
+    timestamp.className = "history-entry-time";
     timestamp.textContent = time;
     wrapper.appendChild(timestamp);
 
@@ -263,7 +337,7 @@ function renderHistoryEntry(entry: any) {
                 const tableCount = Object.values(event.tables || {}).flat().length;
                 renderStepLine("TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`, undefined, wrapper);
             } else if (event.type === "plan") {
-                renderThought(event.steps || "(no plan)", wrapper);
+                renderThought(event.steps || "(no plan)", wrapper, "PLAN", "plan");
             } else if (event.type === "tool_call") {
                 const toolName = (event.tool || "").toUpperCase();
                 renderStepLine(toolName || "TOOL", "agent", event.friendly || "", undefined, wrapper, event.detail);
@@ -285,11 +359,7 @@ function renderHistoryEntry(entry: any) {
                 if (steps.math) renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`, undefined, wrapper);
                 if (steps.graph) renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`, undefined, wrapper);
 
-                if (event.success) {
-                    renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper);
-                } else {
-                    renderError(event.message || "An error occurred.", undefined, wrapper);
-                }
+                renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper, event.citations, entry.user_feedback);
 
                 if (event.graphs?.length) {
                     renderGraphs(event.graphs);
@@ -338,27 +408,17 @@ function renderHistoryEntry(entry: any) {
         }
 
         const fallbackDiv = document.createElement("div");
+        const feedbackHtml = entry.interaction_id ? buildFeedbackHtml(entry.interaction_id, entry.user_feedback) : "";
         fallbackDiv.innerHTML =
-            `<div style="font-size:11px;color:var(--text-dim);margin-bottom:4px;">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · " + escapeHtml(modelStr) : ""}</div>` +
+            `<div class="history-entry-time">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · " + escapeHtml(modelStr) : ""}</div>` +
             stepLines +
-            `<div class="answer-block" style="margin:0;border-left-color:var(--border-default);">` +
-            `<div class="answer-label" style="color:var(--text-muted);">Answer</div>` +
-            `${escapeHtml(answer)}</div>`;
+            `<div class="answer-block"><div class="answer-label">Final Answer</div>` +
+            `${escapeHtml(answer)}${feedbackHtml}</div>`;
         wrapper.appendChild(fallbackDiv);
+        if (entry.interaction_id) {
+            wireFeedbackButtons(fallbackDiv, entry.interaction_id);
+        }
     }
-
-    const feedbackBar = document.createElement("div");
-    feedbackBar.className = "feedback-bar";
-    feedbackBar.style.marginTop = "8px";
-    if (entry.interaction_id) {
-        feedbackBar.innerHTML = `
-            <button class="feedback-btn feedback-like${entry.user_feedback === true ? " selected" : ""}" data-id="${entry.interaction_id}" data-val="true" title="Like">&#x1F44D;</button>
-            <button class="feedback-btn feedback-dislike${entry.user_feedback === false ? " selected" : ""}" data-id="${entry.interaction_id}" data-val="false" title="Dislike">&#x1F44E;</button>`;
-        feedbackBar.querySelectorAll(".feedback-btn").forEach((btn) => {
-            btn.addEventListener("click", () => handleFeedback(btn as HTMLButtonElement, entry.interaction_id));
-        });
-    }
-    wrapper.appendChild(feedbackBar);
 
     container.appendChild(wrapper);
 }
@@ -416,6 +476,38 @@ function clearGraphs() {
     if (count) count.textContent = "";
 }
 
+function buildGraphSourceCaption(g: any): HTMLElement | null {
+    const prov = g.provenance || {};
+    if (!prov.tent_id && !prov.source_query && !prov.source_expression) return null;
+
+    const cap = document.createElement("div");
+    cap.className = "graph-card-source";
+
+    const parts: string[] = [];
+    if (prov.tent_id != null) parts.push(`Tent ${prov.tent_id}`);
+    if (prov.tables?.length) parts.push(prov.tables.join(", "));
+    if (prov.columns?.length) parts.push(prov.columns.join(", "));
+
+    if (parts.length) {
+        const line1 = document.createElement("div");
+        line1.textContent = "Source: " + parts.join(" · ");
+        cap.appendChild(line1);
+    }
+
+    const snippet = prov.source_expression
+        ? prov.source_expression
+        : prov.source_query;
+    if (snippet) {
+        const line2 = document.createElement("div");
+        line2.className = "graph-card-source-snippet";
+        line2.title = snippet;
+        line2.textContent = (prov.source_type ? prov.source_type.toUpperCase() + ": " : "") + snippet;
+        cap.appendChild(line2);
+    }
+
+    return cap;
+}
+
 function renderGraphs(graphs: any[]) {
     if (!graphs || graphs.length === 0) return;
     const container = document.getElementById("graphs_container");
@@ -425,74 +517,198 @@ function renderGraphs(graphs: any[]) {
     if (empty) empty.style.display = "none";
     if (count) count.textContent = `${graphs.length} chart${graphs.length > 1 ? "s" : ""}`;
 
+    const accentRgb = cssVar("--accent-primary-rgb");
+    const gridColor = `rgba(${accentRgb}, 0.12)`;
+    const textColor = cssVar("--text-secondary");
+    const accentColor = cssVar("--accent-primary");
+    const baseColor = cssVar("--bg-base");
+
     for (const g of graphs) {
         const card = document.createElement("div");
         card.className = "graph-card";
-        const title = document.createElement("div");
-        title.className = "graph-card-title";
-        title.textContent = g.title || g.graph_type + " chart";
-        card.appendChild(title);
+        const titleEl = document.createElement("div");
+        titleEl.className = "graph-card-title";
+        titleEl.textContent = g.title || g.chart_type + " chart";
+        card.appendChild(titleEl);
 
         const canvas = document.createElement("canvas");
         card.appendChild(canvas);
+        const caption = buildGraphSourceCaption(g);
+        if (caption) card.appendChild(caption);
         container.appendChild(card);
 
-        const labels = (g.data || []).map((row: any) => row[g.x_column] ?? "");
-        const values = (g.data || []).map((row: any) => row[g.y_column] ?? 0);
+        const labels = g.labels || [];
+        const datasets = g.datasets || [];
+        const axis = g.axis_labels || {};
+        const opts = g.options || {};
 
-        const gridColor = "rgba(56,97,108,0.12)";
-        const textColor = "#92cad1";
-        const accentGold = "#3ea1b3";
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-
-        let chartType = g.graph_type;
+        let chartType = g.chart_type;
         if (chartType === "area") chartType = "line";
 
-        const dataset: any = {
-            label: g.y_column || "Value",
-            data: values,
-            backgroundColor: chartType === "line" ? "rgba(62,161,179,0.15)" : accentGold,
-            borderColor: accentGold,
-            borderWidth: chartType === "line" ? 2 : 1,
-            tension: 0.3,
-            fill: g.graph_type === "area",
-            pointRadius: chartType === "line" ? 3 : 0,
-            pointBackgroundColor: accentGold,
-        };
+        const colors = ["#ffc107", "#198754", "#0d6efd", "#dc3545", "#6f42c1", "#fd7e14", "#20c997", "#d63384"];
+        const isSingle = datasets.length <= 1;
 
-        if (chartType === "pie") {
-            const pieColors = ["#ffc107", "#198754", "#0d6efd", "#dc3545", "#6f42c1", "#fd7e14", "#20c997", "#d63384"];
-            dataset.backgroundColor = values.map((_: any, i: number) => pieColors[i % pieColors.length]);
-            dataset.borderColor = isDark ? "#212529" : "#ffffff";
-            dataset.borderWidth = 2;
-        }
+        const chartDatasets = datasets.map((ds: any, i: number) => {
+            const ci = colors[i % colors.length];
+            const d: any = { label: ds.label || "Value", data: ds.values || [] };
 
-        const chart = new Chart(canvas, {
+            if (chartType === "line") {
+                d.borderColor = accentColor;
+                d.borderWidth = 2;
+                d.tension = opts.smooth ? 0.3 : 0;
+                d.fill = opts.fill_area ? true : false;
+                d.pointRadius = opts.show_points ? 3 : 0;
+                d.pointBackgroundColor = accentColor;
+                d.backgroundColor = opts.fill_area ? `rgba(${accentRgb}, 0.15)` : "transparent";
+            } else if (chartType === "bar") {
+                d.backgroundColor = isSingle ? accentColor : ci;
+                d.borderColor = isSingle ? accentColor : ci;
+                d.borderWidth = 1;
+            } else if (chartType === "pie") {
+                d.backgroundColor = labels.map((_: any, j: number) => colors[j % colors.length]);
+                d.borderColor = baseColor;
+                d.borderWidth = 2;
+            } else if (chartType === "radar") {
+                d.backgroundColor = `rgba(${accentRgb}, 0.15)`;
+                d.borderColor = ci;
+                d.pointBackgroundColor = ci;
+                d.borderWidth = 2;
+            } else if (chartType === "scatter") {
+                d.backgroundColor = accentColor;
+                d.pointRadius = 4;
+                d.borderColor = accentColor;
+            }
+
+            return d;
+        });
+
+        const config: any = {
             type: chartType,
-            data: {
-                labels: labels,
-                datasets: [dataset],
-            },
+            data: { labels: chartType === "scatter" ? [] : labels, datasets: chartDatasets },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
                 plugins: {
-                    legend: { display: chartType === "pie", labels: { color: textColor, font: { family: "monospace", size: 11 } } },
-                },
-                scales: chartType === "pie" ? {} : {
-                    x: {
-                        ticks: { color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45 },
-                        grid: { color: gridColor },
-                    },
-                    y: {
-                        ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                        grid: { color: gridColor },
+                    legend: {
+                        display: chartType === "pie" || chartType === "radar" || datasets.length > 1,
+                        labels: { color: textColor, font: { family: "monospace", size: 11 } },
                     },
                 },
             },
-        });
+        };
+
+        if (chartType !== "pie" && chartType !== "radar" && chartType !== "scatter") {
+            config.options.scales = {
+                x: {
+                    title: { display: !!axis.x, text: axis.x || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45 },
+                    grid: { color: gridColor },
+                },
+                y: {
+                    title: { display: !!axis.y, text: axis.y || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
+                    grid: { color: gridColor },
+                },
+            };
+        } else if (chartType === "scatter") {
+            config.options.scales = {
+                x: {
+                    type: "linear", position: "bottom",
+                    title: { display: !!axis.x, text: axis.x || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
+                    grid: { color: gridColor },
+                },
+                y: {
+                    title: { display: !!axis.y, text: axis.y || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
+                    grid: { color: gridColor },
+                },
+            };
+        } else if (chartType === "radar") {
+            config.options.scales = {
+                r: {
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, backdropColor: "transparent" },
+                    grid: { color: gridColor },
+                    pointLabels: { color: textColor, font: { family: "monospace", size: 11 } },
+                },
+            };
+        }
+
+        if (g.chart_type === "bar" && opts.horizontal) {
+            config.options.indexAxis = "y";
+        }
+
+        if (g.chart_type === "pie" && opts.show_donut) {
+            config.type = "doughnut";
+        }
+
+        if (g.chart_type === "area" && opts.stacked && config.options.scales) {
+            const s = config.options.scales;
+            if (s.x) s.x.stacked = true;
+            if (s.y) s.y.stacked = true;
+        }
+
+        const chart = new Chart(canvas, config);
         charts.push(chart);
     }
+}
+
+function updateGraphsDeleteBtn() {
+    const btn = document.getElementById("graphs_delete_all");
+    if (btn) btn.classList.toggle("show", charts.length > 0 || savedGraphCount > 0);
+}
+
+async function loadSavedGraphs() {
+    try {
+        const res = await fetch("/api/graphs/session", { credentials: "include" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const graphs = data?.data?.graphs || [];
+        savedGraphCount = graphs.length;
+        if (graphs.length > 0) {
+            clearGraphs();
+            renderGraphs(graphs);
+        }
+        updateGraphsDeleteBtn();
+    } catch { /* ignore */ }
+}
+
+function deleteAllGraphs() {
+    confirmDoubleAction("Delete all saved graphs? This cannot be undone.", async () => {
+        try {
+            const res = await fetch("/api/graphs/session/all", { method: "DELETE", credentials: "include" });
+            if (!res.ok) return;
+            clearGraphs();
+            savedGraphCount = 0;
+            updateGraphsDeleteBtn();
+            const empty = document.getElementById("graphs_empty");
+            if (empty) empty.style.display = "flex";
+        } catch { /* ignore */ }
+    }, "Delete", false);
+}
+
+function clearChat() {
+    if (isProcessing) {
+        showToast("Wait for the current request to finish before clearing.", "success");
+        return;
+    }
+    confirmDoubleAction("Clear the chat history? This hides past conversations for this account.", async () => {
+        try {
+            const res = await fetch("/api/chat/clear", { method: "POST", credentials: "include" });
+            if (!(window as any).requireAuth(res)) return;
+            if (!res.ok) return;
+
+            const container = document.getElementById("chat_messages");
+            const empty = document.getElementById("chat_empty");
+            if (container) {
+                for (const child of Array.from(container.children)) {
+                    if (child !== empty) child.remove();
+                }
+            }
+            if (empty) empty.style.display = "flex";
+            scrollToBottom();
+        } catch { /* ignore */ }
+    }, "Delete", false);
 }
 
 async function loadHistory() {
@@ -505,9 +721,7 @@ async function loadHistory() {
         for (const entry of history) {
             renderHistoryEntry(entry);
         }
-        if (history.length > 0) {
-            renderHistoryDivider();
-        }
+        scrollToBottom();
         historyLoaded = true;
     } catch {
         // silent
@@ -537,6 +751,7 @@ async function sendMessage() {
     setProcessing(true);
     setStatus("Processing...", true);
     loadingRemoved = false;
+    trackingHistory = [];
     renderLoading();
 
     try {
@@ -549,6 +764,7 @@ async function sendMessage() {
 
         if (!(window as any).requireAuth(res)) return;
         if (!res.ok) {
+            removeLoading();
             renderError(`HTTP ${res.status}: ${res.statusText}`);
             setProcessing(false);
             setStatus("Ready", false);
@@ -580,58 +796,29 @@ async function sendMessage() {
                 try {
                     const event = JSON.parse(payload);
 
-                    if (event.type === "session") {
+                    if (event.type === "tracking") {
                         removeLoadingOnce();
-                        renderStepLine("SESSION", "system", `Query: ${escapeHtml(event.query_echo || "")}`);
-                    } else if (event.type === "step") {
-                        removeLoadingOnce();
-                        renderLiveStep(event.name, event.description);
-                    } else if (event.type === "tents") {
-                        removeLoadingOnce();
-                        const count = event.tent_ids?.length || 0;
-                        updateLiveStep("tents", "TENTS", "system", `Selected ${count} database${count !== 1 ? "s" : ""}`);
-                    } else if (event.type === "tables") {
-                        removeLoadingOnce();
-                        const tableCount = Object.values(event.tables || {}).flat().length;
-                        updateLiveStep("tables", "TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`);
-                    } else if (event.type === "plan") {
-                        removeLoadingOnce();
-                        renderThought(event.steps || "(no plan)");
-                    } else if (event.type === "tool_call") {
-                        removeLoadingOnce();
-                        lastToolCallId = event.tool || null;
-                        const toolName = (event.tool || "").toUpperCase();
-                        renderStepLine(toolName || "TOOL", "agent", event.friendly || "", undefined, undefined, event.detail);
-                    } else if (event.type === "tool_result") {
-                        const rc = event.row_count;
-                        const colInfo = event.columns?.length ? ` (${event.columns.length} cols)` : "";
-                        renderStepLine("RESULT", "system", rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned${colInfo}` : "Query complete");
-                        lastToolCallId = null;
+                        updateTrackingTag(event.tag);
                     } else if (event.type === "graph") {
                         graphBuffer.push(event.chart_config || event);
-                        renderStepLine("GRAPH", "agent", (event.chart_config?.title || event.title) || "Chart generated");
-                    } else if (event.type === "verifier") {
-                        renderStepLine("VERIFIER", "system", event.verified ? "Answer verified" : "Answer corrected");
-                    } else if (event.type === "thought") {
-                        removeLoadingOnce();
-                        renderThought(event.thought);
                     } else if (event.type === "answer") {
                         if (graphBuffer.length > 0) {
                             renderGraphs(graphBuffer);
                             graphBuffer = [];
                         }
+                        finalizeTrackingTag();
                         const steps = event.meta?.agent_steps || {};
                         if (steps.retrieval) renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
                         if (steps.advisory) renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
                         if (steps.math) renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
                         if (steps.graph) renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
 
-                        if (event.success) {
-                            renderAnswer(event.message || "(empty response)", event.meta?.interaction_id);
-                        } else {
-                            renderError(event.message || "An error occurred.");
-                        }
+                        renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
+                        loadSavedGraphs();
+                    } else if (event.type === "done") {
+                        finalizeTrackingTag();
                     } else if (event.type === "error") {
+                        finalizeTrackingTag();
                         const code = event.code || "";
                         const msg = errorMessages[code] || event.message || "An error occurred.";
                         renderError(msg, code);
@@ -643,6 +830,7 @@ async function sendMessage() {
         }
     } catch {
         removeLoading();
+        finalizeTrackingTag();
         renderError("Network error. Please try again.");
     }
 
@@ -702,10 +890,17 @@ function init() {
     if (sendBtn) sendBtn.addEventListener("click", sendMessage);
     if (stopBtn) stopBtn.addEventListener("click", stopGeneration);
 
+    const clearChatBtn = document.getElementById("chat_clear_btn");
+    if (clearChatBtn) clearChatBtn.addEventListener("click", clearChat);
+
+    const deleteAllBtn = document.getElementById("graphs_delete_all");
+    if (deleteAllBtn) deleteAllBtn.addEventListener("click", deleteAllGraphs);
+
     checkDatabases();
     populateModelSelector();
     buildSuggestions();
     loadHistory();
+    loadSavedGraphs();
 }
 
 async function checkDatabases(): Promise<void> {

@@ -5,7 +5,7 @@ from groq import AsyncGroq
 from groq.types.chat import ChatCompletion
 from pydantic import BaseModel
 
-from ..exceptions import AgentError, LocalLLMError
+from ..exceptions import AgentError, LocalLLMError, AgentCorrectableError, HardLLMError
 from .models import ModelTier
 from .retry import backoff, TransientError
 from .tracking import log_call
@@ -21,6 +21,8 @@ REASONING_EFFORT_MAP = {
 }
 
 QWN_MODELS = {"qwen/qwen3.6-27b"}
+
+HARMONY_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
 
 REQUEST_TIMEOUT = 60.0
 LOCAL_MODEL_ID = "local-llm"
@@ -45,6 +47,19 @@ def _extract_content(response: ChatCompletion) -> str:
         return response.choices[0].message.content or ""
     except (AttributeError, IndexError):
         return ""
+
+
+def _flatten_tools(tools: list[dict]) -> list[dict]:
+    return [{"type": "function", **t.get("function", {})} for t in tools]
+
+
+def _ensure_required(schema: dict) -> None:
+    if "properties" in schema and "required" in schema:
+        for prop in schema["properties"]:
+            if prop not in schema["required"]:
+                schema["required"].append(prop)
+    for v in schema.get("$defs", {}).values():
+        _ensure_required(v)
 
 
 class LLMClient:
@@ -102,6 +117,7 @@ class LLMClient:
             json_schema = json_schema_override
         else:
             schema = output_model.model_json_schema()
+            _ensure_required(schema)
             json_schema = {
                 "name": output_model.__name__,
                 "schema": schema,
@@ -185,7 +201,8 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         )
-                    if _is_transient(e):
+                    category = _classify_error(e)
+                    if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(
                                 "llm.transient | model=%s | attempt=%d | err=%s",
@@ -193,11 +210,18 @@ class LLMClient:
                             )
                             await asyncio.sleep(backoff(attempt))
                             continue
-                    else:
+                    elif category == "AGENT_CORRECTABLE":
                         logger.warning(
-                            "llm.fatal | model=%s | attempt=%d | err=%s",
+                            "llm.agent_error | model=%s | attempt=%d | err=%s",
                             model, attempt, e,
                         )
+                        raise AgentCorrectableError(str(e))
+                    else:
+                        logger.warning(
+                            "llm.hard_error | model=%s | attempt=%d | err=%s",
+                            model, attempt, e,
+                        )
+                        raise HardLLMError(str(e))
                     break
 
         raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
@@ -281,7 +305,8 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         )
-                    if _is_transient(e):
+                    category = _classify_error(e)
+                    if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(
                                 "llm.transient | model=%s | attempt=%d | err=%s",
@@ -289,11 +314,18 @@ class LLMClient:
                             )
                             await asyncio.sleep(backoff(attempt))
                             continue
-                    else:
+                    elif category == "AGENT_CORRECTABLE":
                         logger.warning(
-                            "llm.fatal | model=%s | attempt=%d | err=%s",
+                            "llm.agent_error | model=%s | attempt=%d | err=%s",
                             model, attempt, e,
                         )
+                        raise AgentCorrectableError(str(e))
+                    else:
+                        logger.warning(
+                            "llm.hard_error | model=%s | attempt=%d | err=%s",
+                            model, attempt, e,
+                        )
+                        raise HardLLMError(str(e))
                     break
 
         raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
@@ -315,12 +347,22 @@ class LLMClient:
         return min(max(float(content), 0.0), 1.0)
 
 
-def _is_transient(e: Exception) -> bool:
+TRANSIENT_PATTERNS = ["rate limit", "rate_limit", "token limit", "timeout", "503", "502", "500"]
+AGENT_PATTERNS = [
+    "required", "invalid json", "schema validation", "json decode",
+    "parse error", "response_format", "validation error",
+    "field required", "extra fields", "model_validate",
+    "did not match schema", "tool call validation", "tool_use_failed",
+    "expected boolean", "expected array", "expected integer",
+    "expected string", "expected number", "expected object",
+    "does not match", "not valid under",
+]
+
+
+def _classify_error(e: Exception) -> str:
     msg = str(e).lower()
-    if "rate limit" in msg or "rate_limit" in msg:
-        return True
-    if "timeout" in msg:
-        return True
-    if "503" in msg or "502" in msg or "500" in msg:
-        return True
-    return False
+    if any(p in msg for p in TRANSIENT_PATTERNS):
+        return "TRANSIENT"
+    if any(p in msg for p in AGENT_PATTERNS):
+        return "AGENT_CORRECTABLE"
+    return "HARD"

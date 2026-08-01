@@ -1,7 +1,7 @@
 import json
 import logging
 
-from ..exceptions import LocalLLMError
+from ..exceptions import LocalLLMError, AgentCorrectableError, HardLLMError
 from ..llm_client import LLMClient
 from ..llm_client.client import REASONING_EFFORT_MAP
 from ..tools import ToolsManager, get_allowed_tools
@@ -13,6 +13,45 @@ from .budget import should_continue, get_budget
 from .repetition_guard import RepetitionGuard
 
 logger = logging.getLogger("sfa.loop")
+
+
+def _deepest_sql(prov: dict | None) -> dict | None:
+    """Walk a provenance chain to the underlying run_sql provenance entry."""
+    seen = 0
+    while prov and seen < 10:
+        if prov.get("sql") is not None:
+            return prov
+        prov = prov.get("source_provenance")
+        seen += 1
+    return None
+
+
+def _graph_provenance(source: dict | None) -> dict | None:
+    """Resolve the provenance dict for a chart's source prior result."""
+    if not source:
+        return None
+    prov = source.get("provenance") or {}
+
+    base = _deepest_sql(prov)
+    expression = prov.get("expression")
+
+    if expression is not None and base is not None:
+        source_type = "sql+math"
+    elif expression is not None:
+        source_type = "math"
+    elif base is not None:
+        source_type = "sql"
+    else:
+        source_type = None
+
+    return {
+        "tent_id": (prov.get("tent_id") or (base or {}).get("tent_id")),
+        "tables": (prov.get("tables") or (base or {}).get("tables") or []),
+        "columns": prov.get("columns") or [],
+        "source_type": source_type,
+        "source_query": (base or {}).get("sql"),
+        "source_expression": expression,
+    }
 
 
 def _extract_reasoning(choice) -> str | None:
@@ -79,18 +118,18 @@ async def run_loop(
 
         allowed_tools = get_allowed_tools(complexity)
 
-        if state.iteration > soft_point and not state.any_successful_retrieval:
-            response = await _force_tool_call(
-                client, state.messages, reasoning_effort,
-                "You have not queried any data yet. Call run_sql, or state plainly that you could not identify relevant tables.",
-            )
-        elif state.iteration >= ceiling and complexity != Complexity.LOOKUP:
-            response = await _force_tool_call(
-                client, state.messages, reasoning_effort,
-                "You are running out of iterations. Focus on what you know and conclude.",
-            )
-        else:
-            try:
+        try:
+            if state.iteration > soft_point and not state.any_successful_retrieval:
+                response = await _force_tool_call(
+                    client, state.messages, reasoning_effort,
+                    "You have not queried any data yet. Call run_sql, or state plainly that you could not identify relevant tables.",
+                )
+            elif state.iteration >= ceiling and complexity != Complexity.LOOKUP:
+                response = await _force_tool_call(
+                    client, state.messages, reasoning_effort,
+                    "You are running out of iterations. Focus on what you know and conclude.",
+                )
+            else:
                 response = await client.complete_with_tools(
                     tier=client.reasoning_tier,
                     messages=state.messages,
@@ -98,11 +137,23 @@ async def run_loop(
                     reasoning_effort=reasoning_effort,
                     include_reasoning=True,
                 )
-            except LocalLLMError:
-                raise
-            except Exception as e:
-                logger.error("loop.fatal | iter=%d | err=%s", state.iteration, e)
+        except LocalLLMError:
+            raise
+        except AgentCorrectableError as e:
+            logger.warning("loop.llm_error | iter=%d | err=%s", state.iteration, e)
+            state.messages.append({
+                "role": "tool",
+                "tool_call_id": "__llm_error__",
+                "content": json.dumps({"error": str(e)}),
+            })
+            if state.llm_error_count >= 3:
+                logger.error("loop.too_many_llm_errors | iter=%d | count=%d", state.iteration, state.llm_error_count)
                 return _fallback_answer(state), state.prior_tool_results, True
+            state.llm_error_count += 1
+            continue
+        except (HardLLMError, Exception) as e:
+            logger.error("loop.fatal | iter=%d | err=%s", state.iteration, e)
+            return _fallback_answer(state), state.prior_tool_results, True
 
         choice = response.choices[0].message if response.choices else None
         if choice is None:
@@ -148,8 +199,6 @@ async def run_loop(
                 continue
 
             if choice.content and len(choice.content.strip()) > 10:
-                if event_bus is not None:
-                    await _emit(event_bus, "thought", {"iteration": state.iteration, "text": choice.content})
                 state.final_answer = choice.content
                 logger.info("loop.answer | iter=%d | len=%d", state.iteration, len(state.final_answer))
                 return state.final_answer, state.prior_tool_results, False
@@ -230,9 +279,12 @@ async def _process_tool_calls(
 
             if result.name == "make_chart" and result.error is None and event_bus is not None:
                 try:
-                    chart_data = json.loads(result.content)
-                    if isinstance(chart_data, dict) and "chart_config" in chart_data:
-                        await _emit(event_bus, "graph", chart_data)
+                    payload = json.loads(result.content)
+                    if isinstance(payload, dict) and "error" not in payload:
+                        source_index = arguments.get("source_query_index", 0)
+                        source = state.prior_tool_results[source_index] if 0 <= source_index < len(state.prior_tool_results) else None
+                        payload["provenance"] = _graph_provenance(source)
+                        await _emit(event_bus, "graph", payload)
                 except (json.JSONDecodeError, TypeError):
                     pass
 
@@ -244,15 +296,17 @@ async def _process_tool_calls(
 
         if result.error is None:
             if result.name == "run_sql":
-                for qr in (result.raw_data or []):
+                for qr, prov in zip(result.raw_data or [], result.provenance or []):
                     state.prior_tool_results.append({
                         "data": qr.get("data", []),
                         "columns": qr.get("columns", []),
+                        "provenance": prov,
                     })
             elif result.name == "calculate":
                 state.prior_tool_results.append({
                     "data": result.raw_data or [],
                     "columns": result.columns or [],
+                    "provenance": (result.provenance or [{}])[0],
                 })
 
 

@@ -21,6 +21,76 @@ from api.routes.views       import router as views_router
 
 from .database.database import engine, Base
 
+# Lightweight idempotent migrations for SQLite (no alembic in this project).
+# Each entry: table -> list of (column_name, column_sql). Columns already present
+# are skipped, so this is safe to run on every startup.
+_GRAPH_MIGRATIONS = {
+    "generated_graphs": [
+        ("tent_id", "tent_id INTEGER"),
+        ("tables", "tables JSON"),
+        ("columns", "columns JSON"),
+        ("source_type", "source_type VARCHAR(20)"),
+        ("source_query", "source_query TEXT"),
+        ("source_expression", "source_expression TEXT"),
+    ],
+    "users": [
+        ("chat_cleared_at", "chat_cleared_at DATETIME"),
+    ],
+}
+
+
+def _run_lightweight_migrations():
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    for table_name, cols in _GRAPH_MIGRATIONS.items():
+        if table_name not in inspector.get_table_names():
+            continue
+        existing = {c["name"] for c in inspector.get_columns(table_name)}
+        with engine.begin() as conn:
+            for col_name, col_sql in cols:
+                if col_name in existing:
+                    continue
+                try:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_sql}"))
+                    logger.info("migration | added column %s.%s", table_name, col_name)
+                except Exception as e:
+                    logger.warning("migration | column %s.%s failed: %s", table_name, col_name, e)
+
+
+def _fix_legacy_interaction_content():
+    # One-time data fix: older rows stored interaction_content as a plain answer
+    # string (e.g. "Hello!..."). Rewrite them to the modern dict shape
+    # {"answer": ..., "event_log": [...]} so consumers can always call .get().
+    from sqlalchemy import inspect
+    from api.database.database import SessionLocal
+    from api.database.models import Interaction
+
+    inspector = inspect(engine)
+    if "interactions" not in inspector.get_table_names():
+        return
+    db = SessionLocal()
+    try:
+        rows = db.query(Interaction).filter(Interaction.interaction_content.isnot(None)).all()
+        converted = 0
+        for row in rows:
+            content = row.interaction_content
+            if isinstance(content, str):
+                row.interaction_content = {"answer": content, "event_log": []}
+                converted += 1
+            elif isinstance(content, dict) and "answer" not in content and "message" in content:
+                row.interaction_content = {"answer": content["message"], "event_log": []}
+                converted += 1
+        if converted:
+            db.commit()
+            logger.info("migration | converted %d legacy interactions to dict format", converted)
+    except Exception as e:
+        db.rollback()
+        logger.warning("migration | legacy interaction fix failed: %s", e)
+    finally:
+        db.close()
+
+
 # Warmup
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -30,6 +100,8 @@ async def lifespan(app: FastAPI):
     
     logger.info("Connecting to Database...")
     Base.metadata.create_all(bind=engine)
+    _run_lightweight_migrations()
+    _fix_legacy_interaction_content()
 
     from api.database.database import SessionLocal
     from api.database.events.model_events import ModelConfigCRUD

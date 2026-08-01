@@ -14,4 +14,7 @@ LOOP_RULES = """## Rules
 - Do not call make_chart before a run_sql result exists in this conversation.
 - Do not call search_knowledge for simple numeric lookups.
 - If a tool result contains an "error" field, read it and adjust your next
-  call — do not repeat the exact same call."""
+  call — do not repeat the exact same call.
+- When calling tools, emit boolean parameters as JSON literals `true` or
+  `false` (never `True` / `False`, never quotes around them). Omit optional
+  boolean parameters you do not need instead of passing `false`."""

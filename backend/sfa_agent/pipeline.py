@@ -2,7 +2,7 @@ import time
 import asyncio
 import logging
 
-from .exceptions import LocalLLMError
+from .exceptions import LocalLLMError, HardLLMError, AgentCorrectableError, AgentError
 from .llm_client import LLMClient
 from .agents import run_guard, run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
 from .reasoning_loop import run_loop
@@ -155,16 +155,13 @@ async def run_pipeline(
         )
         await _emit(event_bus, "verifier", verifier_result.model_dump())
 
-        if not verifier_result.verified and verifier_result.corrected_answer:
+        if not verifier_result.verified and verifier_result.corrected_answer and not any(i in verifier_result.corrected_answer for i in ("Issue:", "issue:", "Issues:")):
             final_answer = verifier_result.corrected_answer
-        elif not verifier_result.verified:
-            pass
 
+        final_answer = _strip_json_blocks(final_answer)
         final_answer = _clean_text(final_answer)
 
-        citations = [
-            f"Issue: {issue}" for issue in verifier_result.issues
-        ] if verifier_result.issues else []
+        citations = []
 
         total_time = time.monotonic() - start
         logger.info("pipeline.done | duration=%.1fs | complexity=%s", total_time, complexity.value)
@@ -182,6 +179,14 @@ async def run_pipeline(
         await _emit(event_bus, "error", {"code": "LOCAL_LLM_FAILED", "message": str(e)})
         await _emit(event_bus, "done", {})
         return str(e), []
+    except (HardLLMError, AgentCorrectableError, AgentError) as e:
+        logger.error("pipeline.llm_failed | err=%s", e)
+        await _emit(event_bus, "error", {
+            "code": "LLM_FAILED",
+            "message": "The system encountered an error processing your request. Please try again.",
+        })
+        await _emit(event_bus, "done", {})
+        return "The system encountered an error processing your request. Please try again.", []
 
 
 async def _emit(event_bus: EventBus, event: str, data: dict) -> None:
@@ -198,9 +203,8 @@ def _drain_graphs(queue: asyncio.Queue) -> list[dict]:
             msg = queue.get_nowait()
             if msg.get("event") == "graph":
                 data = msg.get("data", {})
-                config = data.get("chart_config") if isinstance(data, dict) else None
-                if config:
-                    graphs.append(config)
+                if isinstance(data, dict) and "chart_type" in data:
+                    graphs.append(data)
         except asyncio.QueueEmpty:
             break
     return graphs
@@ -218,3 +222,34 @@ _INVISIBLE_CHARS = str.maketrans({
 
 def _clean_text(text: str) -> str:
     return text.translate(_INVISIBLE_CHARS)
+
+
+def _strip_json_blocks(text: str) -> str:
+    lines = text.split("\n")
+    result = []
+    depth = 0
+    in_block = False
+    for line in lines:
+        stripped = line.strip()
+        if not in_block and stripped.startswith("{"):
+            depth = 0
+            for ch in stripped:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            if depth == 0:
+                continue
+            in_block = True
+            continue
+        if in_block:
+            for ch in stripped:
+                if ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+            if depth <= 0:
+                in_block = False
+            continue
+        result.append(line)
+    return "\n".join(result)

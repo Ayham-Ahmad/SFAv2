@@ -47,6 +47,27 @@ class InteractionCRUD:
             .all()
 
     @staticmethod
+    def get_entire_user_history(db: Session, user_id: int, cleared_at=None) -> List[Interaction]:
+        from ..models import Session as SessionModel
+        query = db.query(Interaction)\
+            .join(SessionModel, Interaction.session_id == SessionModel.session_id)\
+            .filter(SessionModel.user_id == user_id)
+        if cleared_at:
+            query = query.filter(Interaction.created_at >= cleared_at)
+        return query.order_by(Interaction.created_at.asc()).all()
+
+    @staticmethod
+    def mark_chat_cleared(db: Session, user_id: int) -> Optional[object]:
+        from datetime import datetime, timezone
+        from ..models import User
+        user = db.query(User).filter(User.user_id == user_id).first()
+        if user:
+            user.chat_cleared_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(user)
+        return user
+
+    @staticmethod
     def get_llm_usage(db: Session):
         interactions = db.query(Interaction).all()
 

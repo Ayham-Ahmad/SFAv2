@@ -70,23 +70,41 @@ GRAPH_TOOL = {
     "function": {
         "name": "make_chart",
         "description": (
-            "Generate a Chart.js configuration from a previous run_sql result. "
-            "Only call after data exists."
+            "Generate a chart from a previous run_sql result. "
+            "Parameter guide per chart_type:\n"
+            "  bar, line, area, scatter → requires x_column + y_column\n"
+            "  pie → requires label_column + value_column\n"
+            "  radar → requires label_column + value_columns[]\n"
+            "All types accept optional: title, x_label, y_label.\n"
+            "Line extras: show_points, smooth, fill_area.\n"
+            "Area extras: stacked.\n"
+            "Bar extras: horizontal.\n"
+            "Pie extras: show_donut."
         ),
-        "strict": True,
         "parameters": {
             "type": "object",
             "properties": {
                 "source_query_index": {"type": "integer"},
                 "chart_type": {
                     "type": "string",
-                    "enum": ["bar", "line", "pie", "area"],
+                    "enum": ["bar", "line", "pie", "area", "scatter", "radar"],
                 },
                 "title": {"type": "string"},
                 "x_column": {"type": "string"},
                 "y_column": {"type": "string"},
+                "x_label": {"type": "string"},
+                "y_label": {"type": "string"},
+                "label_column": {"type": "string"},
+                "value_column": {"type": "string"},
+                "value_columns": {"type": "array", "items": {"type": "string"}},
+                "show_points": {"type": "boolean"},
+                "smooth": {"type": "boolean"},
+                "fill_area": {"type": "boolean"},
+                "stacked": {"type": "boolean"},
+                "horizontal": {"type": "boolean"},
+                "show_donut": {"type": "boolean"},
             },
-            "required": ["source_query_index", "chart_type", "title", "x_column", "y_column"],
+            "required": ["source_query_index", "chart_type"],
             "additionalProperties": False,
         },
     },

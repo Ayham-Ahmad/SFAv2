@@ -35,6 +35,12 @@ async def update_profile(
 ):
     allowed_fields = {"username", "ui_prefs"}
     filtered = {k: v for k, v in updates.model_dump(exclude_unset=True).items() if k in allowed_fields}
+
+    if "ui_prefs" in filtered and current_user.ui_prefs:
+        existing = dict(current_user.ui_prefs)
+        existing.update(filtered["ui_prefs"])
+        filtered["ui_prefs"] = existing
+
     updated = UserCRUD.update(db, current_user.user_id, filtered, actor_id=current_user.user_id)
     return updated
 

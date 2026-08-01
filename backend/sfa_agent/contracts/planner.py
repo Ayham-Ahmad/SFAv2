@@ -15,7 +15,7 @@ class PlanStep(BaseModel):
     step_number: int
     tool: ToolName
     goal: str
-    sql_hint: str
+    sql_hint: str = ""
 
 
 class Plan(BaseModel):

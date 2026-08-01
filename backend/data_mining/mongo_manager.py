@@ -44,6 +44,7 @@ class MongoManager(BaseDataManager):
                 "serverSelectionTimeoutMS": self.timeout,
                 "connectTimeoutMS": 5000,
                 "connect": False,
+                "heartbeatFrequencyMS": 999999999,
             }
             if self.uri:
                 self.client = MongoClient(self.uri, **common_opts)

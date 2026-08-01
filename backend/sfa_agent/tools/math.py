@@ -13,7 +13,7 @@ def execute_math(
     if not prior_results:
         return {"error": "No prior results to compute from."}
 
-    prior = _resolve_prior(prior_results, source_query_index, columns)
+    prior, prior_index = _resolve_prior(prior_results, source_query_index, columns)
 
     if prior is None:
         available = ", ".join(
@@ -44,19 +44,26 @@ def execute_math(
     else:
         output = [{"result": float(result)}]
 
-    return {"data": output, "columns": ["result"], "row_count": len(output)}
+    return {
+        "data": output,
+        "columns": ["result"],
+        "row_count": len(output),
+        "resolved_source_index": prior_index,
+    }
 
 
 def _resolve_prior(
     prior_results: list[dict],
     preferred_index: int,
     required_columns: list[str],
-) -> dict | None:
+) -> tuple[dict | None, int | None]:
     """Find the best prior result, preferring the preferred_index but falling back to scanning all."""
+    prior_index = None
     if not required_columns:
         if 0 <= preferred_index < len(prior_results):
-            return prior_results[preferred_index]
-        return prior_results[-1] if prior_results else None
+            return prior_results[preferred_index], preferred_index
+        prior_index = len(prior_results) - 1 if prior_results else None
+        return (prior_results[-1] if prior_results else None), prior_index
 
     req_set = set(required_columns)
 
@@ -65,16 +72,16 @@ def _resolve_prior(
         if "error" not in p:
             cols = set(p.get("columns") or [])
             if cols and req_set.issubset(cols):
-                return p
+                return p, preferred_index
 
     for i, p in enumerate(prior_results):
         if i == preferred_index or "error" in p:
             continue
         cols = set(p.get("columns") or [])
         if cols and req_set.issubset(cols):
-            return p
+            return p, i
 
-    return None
+    return None, None
 
 
 def _prepare_expression(expression: str, columns: list[str], df: pd.DataFrame) -> str:

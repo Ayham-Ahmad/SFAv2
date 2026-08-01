@@ -4,7 +4,7 @@ export function resolveTheme() {
         return "dark";
     if (saved === "light")
         return "light";
-    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 export function applyTheme() {
     document.documentElement.setAttribute("data-theme", resolveTheme());
@@ -90,7 +90,7 @@ export function showToast(message, type) {
         }, 3000);
     }
 }
-export function confirmDoubleAction(message, onConfirm, label = "Delete") {
+export function confirmDoubleAction(message, onConfirm, label = "Delete", doubleConfirm = true) {
     const modal = document.getElementById("global_confirm_modal");
     const msgEl = document.getElementById("confirm_message");
     const cancelBtn = document.getElementById("confirm_cancel_btn");
@@ -102,6 +102,11 @@ export function confirmDoubleAction(message, onConfirm, label = "Delete") {
     modal.style.display = "flex";
     let clickCount = 0;
     const handleAction = () => {
+        if (!doubleConfirm) {
+            cleanup();
+            onConfirm();
+            return;
+        }
         clickCount++;
         if (clickCount === 1) {
             actionBtn.textContent = "Click again to confirm";

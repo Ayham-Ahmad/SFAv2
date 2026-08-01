@@ -18,10 +18,21 @@ class MathArgs(BaseModel):
 
 class GraphArgs(BaseModel):
     source_query_index: int
-    chart_type: str  # enum validated at tool definition level
-    title: str
-    x_column: str
-    y_column: str
+    chart_type: str
+    title: str = ""
+    x_column: str = ""
+    y_column: str = ""
+    x_label: str = ""
+    y_label: str = ""
+    label_column: str = ""
+    value_column: str = ""
+    value_columns: list[str] = []
+    show_points: bool = False
+    smooth: bool = False
+    fill_area: bool = False
+    stacked: bool = False
+    horizontal: bool = False
+    show_donut: bool = False
 
 
 class AdvisoryArgs(BaseModel):
@@ -44,3 +55,4 @@ class ToolResult(BaseModel):
     columns: list[str] | None = None
     fixes_applied: list[str] | None = None
     raw_data: list[dict] | None = None
+    provenance: list[dict] | None = None

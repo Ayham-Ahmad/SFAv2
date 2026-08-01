@@ -4,23 +4,28 @@ from sqlalchemy.orm import Session
 from ..deps import get_db, get_current_active_user
 from ..database.models import User
 from ..database.events.graphs_events import GraphsCRUD
-from ..database.events.sessions_events import SessionCRUD
 from backend.utils.responses import create_response
 
 router = APIRouter(prefix="/api/graphs", tags=["Graphs"])
 
 
-def _flatten_graph_config(cc: dict) -> dict:
-    ds_list = cc.get("data", {}).get("datasets", [])
-    ds = ds_list[0] if ds_list else {}
-    raw_data = ds.get("data", [])
-    title = cc.get("options", {}).get("plugins", {}).get("title", {}).get("text", "")
+def _build_graph_payload(g) -> dict:
     return {
-        "title": title,
-        "graph_type": cc.get("type", "bar"),
-        "x_column": "x",
-        "y_column": "y",
-        "data": raw_data,
+        "graph_id": g.graph_id,
+        "chart_type": (g.graph_config or {}).get("chart_type", "bar"),
+        "title": (g.graph_config or {}).get("title", ""),
+        "labels": (g.graph_config or {}).get("labels", []),
+        "datasets": (g.graph_config or {}).get("datasets", []),
+        "axis_labels": (g.graph_config or {}).get("axis_labels", {}),
+        "options": (g.graph_config or {}).get("options", {}),
+        "provenance": {
+            "tent_id": g.tent_id,
+            "tables": g.tables or [],
+            "columns": g.columns or [],
+            "source_type": g.source_type,
+            "source_query": g.source_query,
+            "source_expression": g.source_expression,
+        },
     }
 
 
@@ -29,12 +34,8 @@ async def get_session_graphs(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    session = SessionCRUD.get_active_by_user(db, current_user.user_id)
-    if not session:
-        return create_response(True, data={"graphs": []})
-
-    graphs = GraphsCRUD.get_graphs_by_session(db, session.session_id)
-    flattened = [_flatten_graph_config(g.graph_config) for g in graphs]
+    graphs = GraphsCRUD.get_graphs_by_user(db, current_user.user_id)
+    flattened = [_build_graph_payload(g) for g in graphs]
     return create_response(True, data={"graphs": flattened})
 
 
@@ -55,8 +56,5 @@ async def delete_all_session_graphs(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    session = SessionCRUD.get_active_by_user(db, current_user.user_id)
-    if not session:
-        return create_response(True, "No active session.")
-    GraphsCRUD.delete_all_by_session(db, session.session_id)
-    return create_response(True, "All session graphs deleted.")
+    GraphsCRUD.delete_all_by_user(db, current_user.user_id)
+    return create_response(True, "All graphs deleted.")

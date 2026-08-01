@@ -7,10 +7,6 @@
 <link rel="stylesheet" href="/static/css/profile.css">
 {% endblock %}
 
-{% block nav_list %}
-{{ super() }}
-{% endblock %}
-
 {% block main %}
 <h2 class="page-title">Profile</h2>
 <hr>
@@ -67,7 +63,7 @@
             <input type="text" id="profile_username" required>
           </div>
           <div class="form-group">
-            <label for="profile_email">Email <span class="field-hint">(contact admin to change)</span></label>
+            <label for="profile_email">Email <span class="field-hint field-hint-inline">(contact admin to change)</span></label>
             <input type="email" id="profile_email" readonly>
           </div>
         </div>

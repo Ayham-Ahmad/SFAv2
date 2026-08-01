@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, getInitials, loadCompanyProfile } from "./base.js";
+import { showToast, confirmDoubleAction, getInitials } from "./base.js";
 import type { UserOut, CompanyOut } from "./types.js";
 import { MANAGER_LIMITS } from "./types.js";
 

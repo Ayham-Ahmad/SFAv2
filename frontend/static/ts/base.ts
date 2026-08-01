@@ -1,10 +1,11 @@
 export type Theme = "dark" | "light";
+export type StoredTheme = Theme | "auto";
 
 export function resolveTheme(): Theme {
   const saved = localStorage.getItem("sfa-theme");
   if (saved === "dark") return "dark";
   if (saved === "light") return "light";
-  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 export function applyTheme(): void {
@@ -126,6 +127,7 @@ export function confirmDoubleAction(
   message: string,
   onConfirm: () => void,
   label: string = "Delete",
+  doubleConfirm: boolean = true,
 ): void {
   const modal = document.getElementById("global_confirm_modal");
   const msgEl = document.getElementById("confirm_message");
@@ -141,6 +143,11 @@ export function confirmDoubleAction(
   let clickCount = 0;
 
   const handleAction = () => {
+    if (!doubleConfirm) {
+      cleanup();
+      onConfirm();
+      return;
+    }
     clickCount++;
     if (clickCount === 1) {
       actionBtn.textContent = "Click again to confirm";

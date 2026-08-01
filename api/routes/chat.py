@@ -2,7 +2,7 @@ import json
 import time
 import asyncio
 import tracemalloc
-from collections import Counter
+from collections import Counter, deque
 from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -52,17 +52,15 @@ def _build_tiers_from_db(db: Session, plan: str) -> tuple[ModelTier, ModelTier, 
     return reasoning_tier, class_tier, guard_tier
 
 
-def _flatten_graph_config(cc: dict) -> dict:
-    ds_list = cc.get("data", {}).get("datasets", [])
-    ds = ds_list[0] if ds_list else {}
-    raw_data = ds.get("data", [])
-    title = cc.get("options", {}).get("plugins", {}).get("title", {}).get("text", "")
+def _build_graph_payload(chart_data: dict) -> dict:
     return {
-        "title": title,
-        "graph_type": cc.get("type", "bar"),
-        "x_column": "x",
-        "y_column": "y",
-        "data": raw_data,
+        "chart_type": chart_data.get("chart_type", "bar"),
+        "title": chart_data.get("title", ""),
+        "labels": chart_data.get("labels", []),
+        "datasets": chart_data.get("datasets", []),
+        "axis_labels": chart_data.get("axis_labels", {}),
+        "options": chart_data.get("options", {}),
+        "provenance": chart_data.get("provenance") or {},
     }
 
 
@@ -76,15 +74,46 @@ def _flatten_event(event_name: str, data: dict) -> dict:
         "thought": {"type": "thought", "thought": data.get("text", "")},
         "tool_call": {"type": "tool_call", "tool": data.get("tool", ""), "friendly": data.get("friendly", ""), "detail": data.get("detail", {})},
         "tool_result": {"type": "tool_result", "tool": data.get("tool", ""), "row_count": data.get("row_count"), "columns": data.get("columns", []), "fixes_applied": data.get("fixes_applied", []), "error": data.get("error")},
-        "graph": {"type": "graph", **_flatten_graph_config(data.get("chart_config", {}))},
+        "graph": {"type": "graph", **_build_graph_payload(data)},
         "verifier": {"type": "verifier", **data},
-        "answer": {"type": "answer", "success": data.get("verified", True), "message": data.get("text", "")},
+        "answer": {"type": "answer", "success": True, "message": data.get("text", ""), "citations": data.get("citations", [])},
         "error": {"type": "error", "code": data.get("code", ""), "message": data.get("message", "")},
         "done": {"type": "done"},
     }
     if event_name in handler_map:
         return handler_map[event_name]
     return {"type": event_name, **data}
+
+
+def _build_tracking_tag(event_name: str, data: dict, flat: dict) -> dict | None:
+    # Maps progress events to a single tracking tag shown live in the chat.
+    # Returns None for events that are not progress (answer, done, error, ...).
+    if event_name == "session":
+        return {"name": "SESSION", "label": "Session started"}
+    if event_name == "step":
+        return {"name": str(data.get("stage", "")).upper(), "label": data.get("label", "")}
+    if event_name == "tents":
+        count = len(data.get("tent_ids", []))
+        return {"name": "TENTS", "label": f"Selected {count} database{'s' if count != 1 else ''}"}
+    if event_name == "tables":
+        count = len([t for tables in data.get("tables", {}).values() for t in tables])
+        return {"name": "TABLES", "label": f"Identified {count} table{'s' if count != 1 else ''}"}
+    if event_name == "plan":
+        return {"name": "PLAN", "label": "Creating analysis plan"}
+    if event_name == "thought":
+        return {"name": "THOUGHT", "label": "Thinking"}
+    if event_name == "tool_call":
+        name = str(data.get("tool", "")).upper()
+        return {"name": name, "label": data.get("friendly", "") or name}
+    if event_name == "tool_result":
+        rc = data.get("row_count")
+        label = f"{rc} row{'s' if rc != 1 else ''} returned" if rc is not None else "Query complete"
+        return {"name": "RESULT", "label": label}
+    if event_name == "graph":
+        return {"name": "GRAPH", "label": data.get("title", "") or "Chart generated"}
+    if event_name == "verifier":
+        return {"name": "VERIFIER", "label": "Answer verified" if data.get("verified") else "Answer corrected"}
+    return None
 
 
 @router.get("/status")
@@ -207,6 +236,7 @@ async def chat_endpoint(
 
             PING_INTERVAL = 15
             live_step_counts: dict[str, int] = {}
+            tag_queue: deque[dict] = deque()
 
             while True:
                 try:
@@ -219,6 +249,11 @@ async def chat_endpoint(
                 data = msg.get("data", {})
                 flat = _flatten_event(ev, data)
                 event_log.append(flat)
+
+                tag = _build_tracking_tag(ev, data, flat)
+                if tag:
+                    tag_queue.append(tag)
+                    yield f"data: {json.dumps({'type': 'tracking', 'tag': tag})}\n\n"
 
                 if ev == "tool_call":
                     tool = data.get("tool", "")
@@ -339,11 +374,7 @@ async def get_chat_history(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    session = SessionCRUD.get_active_by_user(db, current_user.user_id)
-    if not session:
-        return create_response(True, data={"history": []})
-
-    interactions = InteractionCRUD.get_entire_session_history(db, session.session_id)
+    interactions = InteractionCRUD.get_entire_user_history(db, current_user.user_id, current_user.chat_cleared_at)
     history = [
         {
             "interaction_id": i.interaction_id,
@@ -361,6 +392,16 @@ async def get_chat_history(
         if i.interaction_content
     ]
     return create_response(True, data={"history": history})
+
+
+@router.post("/clear")
+async def clear_chat(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    user = InteractionCRUD.mark_chat_cleared(db, current_user.user_id)
+    cleared_at = user.chat_cleared_at.isoformat() if user and user.chat_cleared_at else None
+    return create_response(True, data={"cleared_at": cleared_at})
 
 
 @router.post("/feedback/{interaction_id}")

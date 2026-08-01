@@ -12,6 +12,7 @@ class LoopState:
     final_answer: str | None = None
     soft_point_passed: bool = False
     retrieval_after_soft_point: bool = False
+    llm_error_count: int = 0
 
     @property
     def any_successful_retrieval(self) -> bool:

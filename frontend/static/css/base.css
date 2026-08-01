@@ -1,43 +1,87 @@
-:root {
-  /* Palette — Uranus-derived */
-  --bg-void: #010d10;
-  --bg-void-rgb: 1, 13, 16;
-  --bg-base: #05141a;
-  --bg-base-rgb: 5, 20, 26;
-  --bg-surface: #12242e;
-  --bg-surface-rgb: 18, 36, 46;
-  --bg-surface-raised: #233c48;
-  --bg-surface-raised-rgb: 35, 60, 72;
-  --border-subtle: #38616c;
-  --border-subtle-rgb: 56, 97, 108;
-  --text-primary: #eaf6f5;
-  --text-primary-rgb: 234, 246, 245;
-  --text-secondary: #92cad1;
-  --text-secondary-rgb: 146, 202, 209;
-  --text-muted: #71888b;
-  --text-muted-rgb: 113, 136, 139;
-  --accent-primary: #3ea1b3;
-  --accent-primary-rgb: 62, 161, 179;
-  --accent-hover: #61b4c0;
-  --accent-bright: #a1e3e7;
-  --highlight: #bff1f0;
-  --warm-neutral: #6d6864;
-  --warm-neutral-rgb: 109, 104, 100;
-  --warm-neutral-soft: #857f7b;
-  --warm-neutral-soft-rgb: 133, 127, 123;
-  --positive: #5fbf8f;
-  --positive-rgb: 95, 191, 143;
-  --negative: #d97a5a;
-  --negative-rgb: 217, 122, 90;
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
 
-  /* Derived semantic */
+/* ── Light theme (default) ── */
+:root,
+[data-theme="light"] {
+  --bg-void: #F1F1F0;
+  --bg-void-rgb: 241, 241, 240;
+  --bg-base: #D7D7D6;
+  --bg-base-rgb: 215, 215, 214;
+  --bg-surface: #FBFBFA;
+  --bg-surface-rgb: 251, 251, 250;
+  --bg-surface-raised: #C9CACB;
+  --bg-surface-raised-rgb: 201, 202, 203;
+  --border-subtle: #B7B8BB;
+  --border-subtle-rgb: 183, 184, 187;
+  --border-strong: #595D66;
+  --border-strong-rgb: 89, 93, 102;
+  --text-primary: #272B36;
+  --text-primary-rgb: 39, 43, 54;
+  --text-secondary: #595D66;
+  --text-secondary-rgb: 89, 93, 102;
+  --text-muted: #8C8E93;
+  --text-muted-rgb: 140, 142, 147;
+  --accent-primary: #272B36;
+  --accent-primary-rgb: 39, 43, 54;
+  --accent-hover: #A08A81;
+  --accent-bright: #D9C9C2;
+  --highlight: #D9C9C2;
+  --warm-neutral: #A08A81;
+  --warm-neutral-rgb: 160, 138, 129;
+  --warm-neutral-soft: #D9C9C2;
+  --warm-neutral-soft-rgb: 217, 201, 194;
+  --positive: #6B8F71;
+  --positive-rgb: 107, 143, 113;
+  --negative: #B06456;
+  --negative-rgb: 176, 100, 86;
+  --shadow-default: rgba(39, 43, 54, 0.06);
+  --overlay-bg: rgba(0, 0, 0, 0.5);
+}
+
+/* ── Dark theme ── */
+[data-theme="dark"] {
+  --bg-void: #14161B;
+  --bg-void-rgb: 20, 22, 27;
+  --bg-base: #272B36;
+  --bg-base-rgb: 39, 43, 54;
+  --bg-surface: #333846;
+  --bg-surface-rgb: 51, 56, 70;
+  --bg-surface-raised: #3F4550;
+  --bg-surface-raised-rgb: 63, 69, 80;
+  --border-subtle: #595D66;
+  --border-subtle-rgb: 89, 93, 102;
+  --border-strong: #B7B8BB;
+  --border-strong-rgb: 183, 184, 187;
+  --text-primary: #D7D7D6;
+  --text-primary-rgb: 215, 215, 214;
+  --text-secondary: #B7B8BB;
+  --text-secondary-rgb: 183, 184, 187;
+  --text-muted: #8F929A;
+  --text-muted-rgb: 143, 146, 154;
+  --accent-primary: #A08A81;
+  --accent-primary-rgb: 160, 138, 129;
+  --accent-hover: #A08A81;
+  --accent-bright: #3A322E;
+  --highlight: #3A322E;
+  --warm-neutral: #A08A81;
+  --warm-neutral-rgb: 160, 138, 129;
+  --warm-neutral-soft: #3A322E;
+  --warm-neutral-soft-rgb: 58, 50, 46;
+  --positive: #86AC8C;
+  --positive-rgb: 134, 172, 140;
+  --negative: #C98072;
+  --negative-rgb: 201, 128, 114;
+  --shadow-default: rgba(0, 0, 0, 0.35);
+  --overlay-bg: rgba(0, 0, 0, 0.7);
+}
+
+/* ── Derived semantic (shared) ── */
+:root {
   --bg-hover: var(--bg-surface-raised);
   --bg-input: var(--bg-surface);
   --border-default: var(--border-subtle);
   --border-hover: var(--accent-primary);
   --text-dim: var(--text-muted);
-  --shadow-default: rgba(var(--bg-void-rgb), 0.5);
-  --overlay-bg: rgba(var(--bg-void-rgb), 0.7);
   --accent-subtle: rgba(var(--accent-primary-rgb), 0.15);
   --accent-glow: rgba(var(--accent-primary-rgb), 0.35);
   --positive-subtle: rgba(var(--positive-rgb), 0.15);
@@ -51,14 +95,11 @@
   /* Fonts */
   --font-body: -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, monospace;
-
 }
 
 * {
   box-sizing: border-box;
 }
-
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
 
 html,
 body {
@@ -105,6 +146,12 @@ body {
   background-color: var(--bg-surface-raised);
   border-bottom: 1px solid var(--border-default);
   color: var(--text-primary);
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1.5rem;
 }
 
 a {
@@ -178,13 +225,12 @@ h1, h2, h3, h4, h5, h6 {
   width: 20%;
   height: 100vh;
   border: solid var(--border-default) 2px;
-  border-radius: 0px;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
   padding: 10px;
   background-color: var(--bg-surface);
-  /* border-bottom-right-radius: 0px */
 }
 
 .nav-header {
@@ -462,11 +508,16 @@ h1, h2, h3, h4, h5, h6 {
   border-radius: 5px;
   cursor: pointer;
   font-weight: bold;
+  font-size: 16px;
 }
 
 .delete-button:hover {
   background-color: var(--negative);
   color: var(--delete-btn-bg);
+}
+
+.modal-actions .delete-button {
+  padding: 10px 20px;
 }
 
 .status-toggle {

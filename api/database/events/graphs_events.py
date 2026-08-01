@@ -20,13 +20,18 @@ class GraphsCRUD:
 
     @staticmethod
     def create(db: Session, graph_data: Union[dict, any], user_id: int, session_id: int) -> Optional[GeneratedGraphs]:
-        if GraphsCRUD.is_graph_limit_reached(db, session_id):
-            return None 
-
         data = to_dict(graph_data) if not isinstance(graph_data, dict) else graph_data
+
+        prov = data.get("provenance") or {}
 
         new_graph = GeneratedGraphs(
             graph_config=data,
+            tent_id=prov.get("tent_id"),
+            tables=prov.get("tables"),
+            columns=prov.get("columns"),
+            source_type=prov.get("source_type"),
+            source_query=prov.get("source_query"),
+            source_expression=prov.get("source_expression"),
             user_id=user_id,
             session_id=session_id,
         )
@@ -69,4 +74,9 @@ class GraphsCRUD:
     @staticmethod
     def delete_all_by_session(db: Session, session_id: int):
         db.query(GeneratedGraphs).filter(GeneratedGraphs.session_id == session_id).delete()
+        db.commit()
+
+    @staticmethod
+    def delete_all_by_user(db: Session, user_id: int):
+        db.query(GeneratedGraphs).filter(GeneratedGraphs.user_id == user_id).delete()
         db.commit()

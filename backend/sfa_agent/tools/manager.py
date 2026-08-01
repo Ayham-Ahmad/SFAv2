@@ -6,6 +6,7 @@ from .retrieval import execute_retrieval
 from .math import execute_math
 from .graph import execute_graph
 from .advisory import execute_advisory
+from ..sql_safety.tables import extract_tables
 from ..contracts.intent import Complexity
 from ..contracts.tools import ToolCall, ToolResult
 
@@ -74,6 +75,23 @@ class ToolsManager:
         for r in results:
             fixes.extend(r.get("fixes_applied", []))
 
+        provenance = []
+        for i, r in enumerate(results):
+            if "error" in r:
+                continue
+            q = queries[i] if i < len(queries) else {}
+            tent_id = q.get("tent_id") or r.get("tent_id")
+            sql = q.get("sql", "")
+            tent_schema = self.schema_cache.get(tent_id, {})
+            dialect = tent_schema.get("dialect", "sqlite") if isinstance(tent_schema, dict) else "sqlite"
+            provenance.append({
+                "query_index": r.get("query_index", i),
+                "tent_id": tent_id,
+                "sql": sql,
+                "tables": extract_tables(sql, dialect=dialect),
+                "columns": r.get("columns", []),
+            })
+
         return ToolResult(
             tool_call_id=call.tool_call_id or "",
             name="run_sql",
@@ -83,6 +101,7 @@ class ToolsManager:
             columns=results[0].get("columns", []) if results else [],
             fixes_applied=fixes or None,
             raw_data=results,
+            provenance=provenance or None,
         )
 
     def _calculate(self, call: ToolCall, prior_results: list[dict]) -> ToolResult:
@@ -93,6 +112,15 @@ class ToolsManager:
             expression=args.get("expression", ""),
             prior_results=prior_results,
         )
+        provenance = None
+        if result.get("error") is None:
+            resolved = result.get("resolved_source_index")
+            provenance = [{
+                "resolved_source_index": resolved,
+                "expression": args.get("expression", ""),
+                "columns": args.get("columns", []),
+                "source_provenance": prior_results[resolved].get("provenance") if resolved is not None and 0 <= resolved < len(prior_results) else None,
+            }]
         return ToolResult(
             tool_call_id=call.tool_call_id or "",
             name="calculate",
@@ -101,18 +129,13 @@ class ToolsManager:
             row_count=result.get("row_count"),
             columns=result.get("columns"),
             raw_data=result.get("data"),
+            provenance=provenance,
         )
 
     def _make_chart(self, call: ToolCall, prior_results: list[dict]) -> ToolResult:
-        args = call.arguments
-        result = execute_graph(
-            source_query_index=args.get("source_query_index", 0),
-            chart_type=args.get("chart_type", "bar"),
-            title=args.get("title", ""),
-            x_column=args.get("x_column", ""),
-            y_column=args.get("y_column", ""),
-            prior_results=prior_results,
-        )
+        args = dict(call.arguments)
+        args.pop("source_query_index", None)
+        result = execute_graph(prior_results=prior_results, source_query_index=call.arguments.get("source_query_index", 0), **args)
         return ToolResult(
             tool_call_id=call.tool_call_id or "",
             name="make_chart",

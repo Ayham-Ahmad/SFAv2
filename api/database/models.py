@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON, Float
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON, Float, Text
 from sqlalchemy.orm import relationship
 
 from .database import Base
@@ -22,6 +22,7 @@ class User(Base):
     reset_token = Column(String, nullable=True)
     reset_token_expires = Column(DateTime, nullable=True)
     user_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    chat_cleared_at = Column(DateTime, nullable=True)
 
     company_id = Column(Integer, ForeignKey("companies.company_id"))
 
@@ -120,6 +121,14 @@ class GeneratedGraphs(Base):
     
     graph_id = Column(Integer, primary_key=True, index=True)
     graph_config = Column(JSON, nullable=False)
+
+    tent_id         = Column(Integer,              nullable=True)
+    tables          = Column(JSON,                 nullable=True)
+    columns         = Column(JSON,                 nullable=True)
+    source_type     = Column(String(20),           nullable=True)
+    source_query    = Column(Text,                 nullable=True)
+    source_expression = Column(Text,               nullable=True)
+
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     
     user_id    = Column(Integer, ForeignKey("users.user_id"),        index=True)

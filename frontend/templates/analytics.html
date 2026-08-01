@@ -12,6 +12,7 @@
         <div class="chat-header">
             <span class="chat-title">SFA Agent</span>
             <div class="chat-header-right">
+                <button id="chat_clear_btn" class="chat-clear-btn" title="Clear chat">Clear</button>
                 <select id="model_selector" class="model-selector">
                     <option value="llama-3.1-8b-instant">8B (Llama 3.1)</option>
                 </select>
@@ -48,7 +49,10 @@
     <div class="graphs-panel" id="graphs_panel">
         <div class="graphs-header">
             <span class="graphs-title">Visualizations</span>
-            <span class="graphs-count" id="graphs_count"></span>
+            <div class="graphs-header-right">
+                <span class="graphs-count" id="graphs_count"></span>
+                <button class="graphs-delete-all" id="graphs_delete_all" title="Delete all graphs">Delete all</button>
+            </div>
         </div>
         <div class="graphs-container" id="graphs_container">
             <div class="graphs-empty" id="graphs_empty">
@@ -64,5 +68,6 @@
 
 {% block script %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked@15.0.7/marked.min.js"></script>
 <script type="module" src="/static/js/analytics.js"></script>
 {% endblock %}
