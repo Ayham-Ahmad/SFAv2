@@ -1,4 +1,5 @@
 import time
+import os
 import asyncio
 import logging
 
@@ -6,11 +7,20 @@ from .exceptions import LocalLLMError, HardLLMError, AgentCorrectableError, Agen
 from .llm_client import LLMClient
 from .agents import run_guard, run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
 from .reasoning_loop import run_loop
+from .reasoning_loop.agent_loop import run_reasoning_agent
 from .schema_context import build_schema_context
 from .contracts import Complexity, Intent, SSEEvent
 from .streaming import EventBus
 
 logger = logging.getLogger("sfa.pipeline")
+
+# Cutover switch for Phase 2. "classic" is the default and the only behavior
+# until someone explicitly opts into the create_agent loop.
+LOOP_IMPLEMENTATION = os.getenv("SFA_AGENT_LOOP_IMPLEMENTATION", "classic").strip().lower()
+if LOOP_IMPLEMENTATION not in {"classic", "create_agent"}:
+    logger.warning("pipeline.loop_impl | unknown=%s | falling back to classic", LOOP_IMPLEMENTATION)
+    LOOP_IMPLEMENTATION = "classic"
+logger.info("pipeline.loop_impl | using=%s", LOOP_IMPLEMENTATION)
 
 
 async def run_pipeline(
@@ -125,20 +135,36 @@ async def run_pipeline(
         await _emit(event_bus, "step", {"stage": "loop", "label": "Analyzing data"})
         loop_start = time.monotonic()
         graph_queue = event_bus.subscribe()
-        final_answer, prior_tool_results, model_exhausted = await run_loop(
-            client=client,
-            user_query=user_query,
-            complexity=complexity,
-            company_name=company_name,
-            schema_context=schema_context,
-            plan=plan_steps,
-            data_mining=data_mining,
-            vector_db=vector_db,
-            schema_cache=schema_cache,
-            allowed_tables=allowed_tables,
-            event_bus=event_bus,
-            stop_check=stop_check,
-        )
+        if LOOP_IMPLEMENTATION == "create_agent":
+            final_answer, prior_tool_results, model_exhausted = await run_reasoning_agent(
+                client=client,
+                user_query=user_query,
+                complexity=complexity,
+                company_name=company_name,
+                schema_context=schema_context,
+                plan=plan_steps,
+                data_mining=data_mining,
+                vector_db=vector_db,
+                schema_cache=schema_cache,
+                allowed_tables=allowed_tables,
+                event_bus=event_bus,
+                stop_check=stop_check,
+            )
+        else:
+            final_answer, prior_tool_results, model_exhausted = await run_loop(
+                client=client,
+                user_query=user_query,
+                complexity=complexity,
+                company_name=company_name,
+                schema_context=schema_context,
+                plan=plan_steps,
+                data_mining=data_mining,
+                vector_db=vector_db,
+                schema_cache=schema_cache,
+                allowed_tables=allowed_tables,
+                event_bus=event_bus,
+                stop_check=stop_check,
+            )
         generated_graphs = _drain_graphs(graph_queue)
         await _emit(event_bus, "thought", {"iteration": 0, "text": f"Loop completed in {time.monotonic() - loop_start:.1f}s"})
 
