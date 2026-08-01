@@ -5,7 +5,14 @@ from groq import AsyncGroq
 from groq.types.chat import ChatCompletion
 from pydantic import BaseModel
 
-from ..exceptions import AgentError, LocalLLMError, AgentCorrectableError, HardLLMError
+from ..exceptions import (
+    AgentError,
+    LocalLLMError,
+    AgentCorrectableError,
+    HardLLMError,
+    HardAccountError,
+    HardModelError,
+)
 from .models import ModelTier
 from .retry import backoff, TransientError
 from .tracking import log_call
@@ -186,13 +193,17 @@ class LLMClient:
 
                     try:
                         return output_model.model_validate_json(content)
-                    except Exception:
+                    except Exception as ve:
                         if self._is_local_model(model):
                             import re, json
                             m = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
                             if m:
-                                return output_model.model_validate_json(m.group(1))
-                        raise
+                                try:
+                                    return output_model.model_validate_json(m.group(1))
+                                except Exception:
+                                    pass
+                        category = _classify_error(ve, origin="response")
+                        _raise_typed(category, ve, origin="response")
 
                 except Exception as e:
                     duration = time.time() - start
@@ -201,7 +212,15 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         )
-                    category = _classify_error(e)
+                    if isinstance(e, (AgentCorrectableError, HardAccountError)):
+                        raise
+                    if isinstance(e, HardModelError):
+                        logger.warning(
+                            "llm.hard_model | model=%s | advancing to next model | err=%s",
+                            model, e,
+                        )
+                        break
+                    category = _classify_error(e, origin="request")
                     if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(
@@ -210,18 +229,23 @@ class LLMClient:
                             )
                             await asyncio.sleep(backoff(attempt))
                             continue
-                    elif category == "AGENT_CORRECTABLE":
                         logger.warning(
-                            "llm.agent_error | model=%s | attempt=%d | err=%s",
-                            model, attempt, e,
+                            "llm.transient_exhausted | model=%s | advancing to next model | err=%s",
+                            model, e,
                         )
+                        break
+                    if category == "HARD_ACCOUNT":
+                        logger.warning(
+                            "llm.hard_account | model=%s | aborting tier chain | err=%s",
+                            model, e,
+                        )
+                        raise HardAccountError(str(e))
+                    if category == "AGENT_CORRECTABLE":
                         raise AgentCorrectableError(str(e))
-                    else:
-                        logger.warning(
-                            "llm.hard_error | model=%s | attempt=%d | err=%s",
-                            model, attempt, e,
-                        )
-                        raise HardLLMError(str(e))
+                    logger.warning(
+                        "llm.hard_model | model=%s | advancing to next model | err=%s",
+                        model, e,
+                    )
                     break
 
         raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
@@ -305,7 +329,15 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         )
-                    category = _classify_error(e)
+                    if isinstance(e, (AgentCorrectableError, HardAccountError)):
+                        raise
+                    if isinstance(e, HardModelError):
+                        logger.warning(
+                            "llm.hard_model | model=%s | advancing to next model | err=%s",
+                            model, e,
+                        )
+                        break
+                    category = _classify_error(e, origin="request")
                     if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(
@@ -314,18 +346,23 @@ class LLMClient:
                             )
                             await asyncio.sleep(backoff(attempt))
                             continue
-                    elif category == "AGENT_CORRECTABLE":
                         logger.warning(
-                            "llm.agent_error | model=%s | attempt=%d | err=%s",
-                            model, attempt, e,
+                            "llm.transient_exhausted | model=%s | advancing to next model | err=%s",
+                            model, e,
                         )
+                        break
+                    if category == "HARD_ACCOUNT":
+                        logger.warning(
+                            "llm.hard_account | model=%s | aborting tier chain | err=%s",
+                            model, e,
+                        )
+                        raise HardAccountError(str(e))
+                    if category == "AGENT_CORRECTABLE":
                         raise AgentCorrectableError(str(e))
-                    else:
-                        logger.warning(
-                            "llm.hard_error | model=%s | attempt=%d | err=%s",
-                            model, attempt, e,
-                        )
-                        raise HardLLMError(str(e))
+                    logger.warning(
+                        "llm.hard_model | model=%s | advancing to next model | err=%s",
+                        model, e,
+                    )
                     break
 
         raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
@@ -348,6 +385,13 @@ class LLMClient:
 
 
 TRANSIENT_PATTERNS = ["rate limit", "rate_limit", "token limit", "timeout", "503", "502", "500"]
+ACCOUNT_FATAL_PATTERNS = [
+    "invalid api key", "incorrect api key", "api key", "authentication",
+    "unauthorized", "403", "401",
+    "insufficient_quota", "insufficient quota", "quota", "billing",
+    "model_not_found", "model not found", "does not exist",
+    "no active account",
+]
 AGENT_PATTERNS = [
     "required", "invalid json", "schema validation", "json decode",
     "parse error", "response_format", "validation error",
@@ -359,10 +403,27 @@ AGENT_PATTERNS = [
 ]
 
 
-def _classify_error(e: Exception) -> str:
+def _classify_error(e: Exception, *, origin: str = "request") -> str:
+    """Classify a caught LLM error into one of:
+
+    TRANSIENT         -> retry the same model (rate limits, timeouts)
+    HARD_ACCOUNT      -> auth/billing/quota/model-not-found: abort the chain
+    AGENT_CORRECTABLE -> bad model OUTPUT (response-origin only): feed it back
+    HARD_MODEL        -> request/parser/template bug on this model: advance chain
+    """
     msg = str(e).lower()
     if any(p in msg for p in TRANSIENT_PATTERNS):
         return "TRANSIENT"
-    if any(p in msg for p in AGENT_PATTERNS):
+    if any(p in msg for p in ACCOUNT_FATAL_PATTERNS):
+        return "HARD_ACCOUNT"
+    if origin == "response" and any(p in msg for p in AGENT_PATTERNS):
         return "AGENT_CORRECTABLE"
-    return "HARD"
+    return "HARD_MODEL"
+
+
+def _raise_typed(category: str, exc: Exception, *, origin: str) -> None:
+    if category == "HARD_ACCOUNT":
+        raise HardAccountError(str(exc)) from exc
+    if category == "AGENT_CORRECTABLE" and origin == "response":
+        raise AgentCorrectableError(str(exc)) from exc
+    raise HardModelError(str(exc)) from exc

@@ -16,12 +16,24 @@ class AgentCorrectableError(Exception):
 
 
 class HardLLMError(Exception):
-    """Non-recoverable LLM error (auth, model not found, network down).
-    Shown to the user as a friendly error message."""
+    """Base for non-recoverable LLM errors. Shown to the user as a friendly
+    error message."""
 
     def __init__(self, message: str):
         self.message = message
         super().__init__(message)
+
+
+class HardAccountError(HardLLMError):
+    """Account/provider-level fatal: auth, billing, quota, unknown model id.
+    Every model on this account fails identically, so aborting the tier chain
+    here is correct (Error #11)."""
+
+
+class HardModelError(HardLLMError):
+    """Model/request-specific fatal: a template/parser crash or schema shape
+    that one model family cannot serve. The NEXT model in the tier chain may
+    well succeed — must advance the chain instead of aborting it (Error #11)."""
 
 
 class SQLRejectedError(Exception):

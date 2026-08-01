@@ -3,7 +3,7 @@ import logging
 from pydantic import BaseModel
 
 from ..llm_client import LLMClient
-from ..exceptions import LocalLLMError
+from ..exceptions import LocalLLMError, HardAccountError
 
 logger = logging.getLogger("sfa.agents")
 
@@ -52,7 +52,7 @@ async def run_structured[T: BaseModel](
             reasoning_effort=reasoning_effort,
             max_tokens=max_tokens,
         )
-    except LocalLLMError:
+    except (LocalLLMError, HardAccountError):
         raise
     except Exception as e:
         logger.warning("run_structured | model=%s | err=%s", effective.primary, e)

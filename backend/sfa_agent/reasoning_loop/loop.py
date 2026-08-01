@@ -1,7 +1,7 @@
 import json
 import logging
 
-from ..exceptions import LocalLLMError, AgentCorrectableError, HardLLMError
+from ..exceptions import LocalLLMError, AgentCorrectableError, HardLLMError, HardAccountError
 from ..llm_client import LLMClient
 from ..llm_client.client import REASONING_EFFORT_MAP
 from ..tools import ToolsManager, get_allowed_tools
@@ -139,12 +139,16 @@ async def run_loop(
                 )
         except LocalLLMError:
             raise
+        except HardAccountError:
+            raise
         except AgentCorrectableError as e:
             logger.warning("loop.llm_error | iter=%d | err=%s", state.iteration, e)
             state.messages.append({
-                "role": "tool",
-                "tool_call_id": "__llm_error__",
-                "content": json.dumps({"error": str(e)}),
+                "role": "user",
+                "content": (
+                    "Your last tool call could not be processed: "
+                    f"{e}. Correct the error and try again."
+                ),
             })
             if state.llm_error_count >= 3:
                 logger.error("loop.too_many_llm_errors | iter=%d | count=%d", state.iteration, state.llm_error_count)
@@ -190,11 +194,11 @@ async def run_loop(
             if not state.any_successful_retrieval:
                 logger.info("loop.structural_block | iter=%d | model answered without any data", state.iteration)
                 state.messages.append({
-                    "role": "tool",
-                    "tool_call_id": "struct_block",
-                    "content": json.dumps({
-                        "error": "No data was retrieved this conversation. You must call run_sql before providing a final answer."
-                    }),
+                    "role": "user",
+                    "content": (
+                        "No data was retrieved this conversation. You must call run_sql "
+                        "before providing a final answer."
+                    ),
                 })
                 continue
 
@@ -204,11 +208,11 @@ async def run_loop(
                 return state.final_answer, state.prior_tool_results, False
 
             state.messages.append({
-                "role": "tool",
-                "tool_call_id": "empty_answer",
-                "content": json.dumps({
-                    "error": "You provided an empty or very short answer. You must provide a complete answer or call a tool to get more data."
-                }),
+                "role": "user",
+                "content": (
+                    "You provided an empty or very short answer. You must provide a "
+                    "complete answer or call a tool to get more data."
+                ),
             })
             continue
 
