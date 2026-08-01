@@ -76,6 +76,13 @@ async def run_pipeline(
                 name: full[name] for name in table_names if name in full
             }
 
+        # Per-tent table allowlist threaded into the loop's run_sql boundary so
+        # the model can only query tables the Tables stage selected.
+        allowed_tables = {
+            tent_id: list(tables.keys())
+            for tent_id, tables in filtered_schema.items()
+        }
+
         schema_context = build_schema_context(filtered_schema, user_query)
 
         # ── Stage 5a: LOOKUP shortcut ──────────────────────────────────────
@@ -128,6 +135,7 @@ async def run_pipeline(
             data_mining=data_mining,
             vector_db=vector_db,
             schema_cache=schema_cache,
+            allowed_tables=allowed_tables,
             event_bus=event_bus,
             stop_check=stop_check,
         )
@@ -153,10 +161,10 @@ async def run_pipeline(
             tool_outputs=prior_tool_results,
             complexity=complexity,
         )
+        # Verifier is advisory: it never rewrites the answer text. Hallucinated
+        # numbers are caught inline by the loop's deterministic exit gate
+        # (Phase 1c); the LLM pass only reports issues for the verified flag.
         await _emit(event_bus, "verifier", verifier_result.model_dump())
-
-        if not verifier_result.verified and verifier_result.corrected_answer and not any(i in verifier_result.corrected_answer for i in ("Issue:", "issue:", "Issues:")):
-            final_answer = verifier_result.corrected_answer
 
         final_answer = _strip_json_blocks(final_answer)
         final_answer = _clean_text(final_answer)

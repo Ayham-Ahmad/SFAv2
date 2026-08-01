@@ -4,6 +4,7 @@ from sqlglot import exp
 
 from ..exceptions import SQLRejectedError as SQLRejected
 from .schema_expand import is_select_star, resolve_table, expand_star
+from .tables import extract_tables
 
 DEFAULT_LIMIT = 500
 
@@ -33,14 +34,28 @@ def _is_count_only(select_node: exp.Select) -> bool:
     return False
 
 
-def validate_and_fix(sql: str, dialect: str = "sqlite", schema: dict | None = None) -> SQLValidationResult:
+def validate_and_fix(
+    sql: str,
+    dialect: str = "sqlite",
+    schema: dict | None = None,
+    allowed_tables: list[str] | None = None,
+) -> SQLValidationResult:
     if schema is None:
         schema = {}
 
     try:
-        tree = sqlglot.parse_one(sql, read=dialect)
+        statements = sqlglot.parse(sql, read=dialect)
     except sqlglot.errors.ParseError as e:
         raise SQLRejected(f"Could not parse SQL: {e}")
+
+    if not statements:
+        raise SQLRejected("No SQL statement found.")
+    if len(statements) > 1:
+        raise SQLRejected(
+            f"Multiple SQL statements are not allowed (got {len(statements)})."
+        )
+
+    tree = statements[0]
 
     if not isinstance(tree, (exp.Select, exp.With)):
         raise SQLRejected(f"Only SELECT/WITH statements are allowed, got {type(tree).__name__}.")
@@ -48,6 +63,17 @@ def validate_and_fix(sql: str, dialect: str = "sqlite", schema: dict | None = No
     forbidden = (exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Alter, exp.Create)
     if any(tree.find(node_type) for node_type in forbidden):
         raise SQLRejected("Query contains a write/DDL operation. Only reads are allowed.")
+
+    if allowed_tables is not None:
+        allowed = set(allowed_tables)
+        referenced = extract_tables(sql, dialect=dialect)
+        if not referenced:
+            raise SQLRejected("Could not identify any table in the query.")
+        disallowed = [t for t in referenced if t not in allowed]
+        if disallowed:
+            raise SQLRejected(
+                f"Query references table(s) outside the allowed schema: {', '.join(disallowed)}."
+            )
 
     fixes = []
 

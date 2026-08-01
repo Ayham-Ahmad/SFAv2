@@ -8,11 +8,14 @@ from ..tools import ToolsManager, get_allowed_tools
 from ..tools.manager import ToolCall, ToolResult
 from ..contracts import Complexity
 from ..prompts.reasoning_loop import build_loop_system_prompt
+from ..agents.verifier import _deterministic_numeric_check
 from .state import LoopState
 from .budget import should_continue, get_budget
 from .repetition_guard import RepetitionGuard
 
 logger = logging.getLogger("sfa.loop")
+
+MAX_VERIFICATION_RETRIES = 2
 
 
 def _deepest_sql(prov: dict | None) -> dict | None:
@@ -71,6 +74,7 @@ async def run_loop(
     data_mining,
     vector_db=None,
     schema_cache: dict[int, dict] | None = None,
+    allowed_tables: dict[int, list[str]] | None = None,
     event_bus=None,
     stop_check=None,
 ) -> tuple[str, list[dict], bool]:
@@ -87,6 +91,7 @@ async def run_loop(
         data_mining=data_mining,
         vector_db=vector_db,
         schema_cache=schema_cache or {},
+        allowed_tables=allowed_tables,
     )
 
     state = LoopState(
@@ -203,6 +208,28 @@ async def run_loop(
                 continue
 
             if choice.content and len(choice.content.strip()) > 10:
+                # Deterministic numeric check as an inline loop-exit gate
+                # (Phase 1c): catch hallucinated numbers before the answer
+                # leaves the loop, bounded so a stubborn model can't burn the
+                # whole budget on feedback rounds.
+                if isinstance(choice.content, str) and state.verification_feedback_count < MAX_VERIFICATION_RETRIES:
+                    issues = _deterministic_numeric_check(choice.content, state.prior_tool_results)
+                    if issues:
+                        state.verification_feedback_count += 1
+                        logger.info(
+                            "loop.verification_feedback | iter=%d | round=%d | issues=%s",
+                            state.iteration, state.verification_feedback_count, issues,
+                        )
+                        state.messages.append({
+                            "role": "user",
+                            "content": (
+                                "Your answer could not be verified against the retrieved data: "
+                                + "; ".join(issues)
+                                + " Re-check the retrieved data and correct your answer."
+                            ),
+                        })
+                        continue
+
                 state.final_answer = choice.content
                 logger.info("loop.answer | iter=%d | len=%d", state.iteration, len(state.final_answer))
                 return state.final_answer, state.prior_tool_results, False

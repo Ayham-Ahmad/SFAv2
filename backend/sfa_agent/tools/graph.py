@@ -1,3 +1,21 @@
+_TRUE_STRINGS = {"true", "yes", "1", "y", "on"}
+_FALSE_STRINGS = {"false", "no", "0", "n", "off"}
+
+
+def _coerce_bool(value, default: bool = False) -> bool:
+    """Qwen emits boolean fields as strings; coerce at the tool boundary so the
+    rest of the code always sees a real bool (Error #3)."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in _TRUE_STRINGS:
+            return True
+        if lowered in _FALSE_STRINGS:
+            return False
+    return default
+
+
 def execute_graph(
     prior_results: list[dict],
     source_query_index: int = 0,
@@ -17,6 +35,13 @@ def execute_graph(
     horizontal: bool = False,
     show_donut: bool = False,
 ) -> dict:
+    show_points = _coerce_bool(show_points, False)
+    smooth = _coerce_bool(smooth, False)
+    fill_area = _coerce_bool(fill_area, False)
+    stacked = _coerce_bool(stacked, False)
+    horizontal = _coerce_bool(horizontal, False)
+    show_donut = _coerce_bool(show_donut, False)
+
     if not prior_results or source_query_index >= len(prior_results):
         return {"error": f"source_query_index {source_query_index} has no prior result."}
 

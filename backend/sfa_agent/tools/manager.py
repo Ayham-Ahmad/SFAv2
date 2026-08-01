@@ -25,10 +25,12 @@ class ToolsManager:
         data_mining=None,
         vector_db=None,
         schema_cache: dict[int, dict] | None = None,
+        allowed_tables: dict[int, list[str]] | None = None,
     ):
         self.data_mining = data_mining
         self.vector_db = vector_db
         self.schema_cache = schema_cache or {}
+        self.allowed_tables = allowed_tables or {}
 
     async def execute(
         self,
@@ -67,6 +69,7 @@ class ToolsManager:
                 self.data_mining,
                 queries,
                 self.schema_cache,
+                self.allowed_tables,
             )
 
         content_str = _format_results(results)
@@ -181,11 +184,13 @@ async def execute_tool_call(
     schema_cache: dict[int, dict] | None = None,
     prior_results: list[dict] | None = None,
     complexity: Complexity = Complexity.ANALYSIS,
+    allowed_tables: dict[int, list[str]] | None = None,
 ) -> ToolResult:
     manager = ToolsManager(
         data_mining=data_mining,
         vector_db=vector_db,
         schema_cache=schema_cache,
+        allowed_tables=allowed_tables,
     )
     return await manager.execute(
         call=call,

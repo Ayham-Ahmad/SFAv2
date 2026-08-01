@@ -4,22 +4,33 @@ from ..data_mining_seam import DataMiningClient
 from ..sql_safety.validator import validate_and_fix, SQLRejected
 
 ROW_LIMIT = 20
+QUERY_TIMEOUT = 60
 
 async def execute_retrieval(
     data_mining: DataMiningClient,
     queries: list[dict],
     schema_cache: dict[int, dict] | None = None,
+    allowed_tables: dict[int, list[str]] | None = None,
+    query_timeout: float = QUERY_TIMEOUT,
 ) -> list[dict]:
     if schema_cache is None:
         schema_cache = {}
+    if allowed_tables is None:
+        allowed_tables = {}
 
     async def run_one(i: int, q: dict) -> dict:
         tent_id = q["tent_id"]
         raw_sql = q["sql"]
         dialect = _resolve_dialect(tent_id, schema_cache)
+        table_allowlist = allowed_tables.get(tent_id)
 
         try:
-            validated = validate_and_fix(raw_sql, dialect=dialect, schema=schema_cache.get(tent_id, {}))
+            validated = validate_and_fix(
+                raw_sql,
+                dialect=dialect,
+                schema=schema_cache.get(tent_id, {}),
+                allowed_tables=table_allowlist,
+            )
             executed = validated.executed_sql
         except SQLRejected as e:
             return {
@@ -29,7 +40,16 @@ async def execute_retrieval(
             }
 
         try:
-            df: pd.DataFrame = await data_mining.execute_sql(tent_id, executed)
+            df: pd.DataFrame = await asyncio.wait_for(
+                data_mining.execute_sql(tent_id, executed),
+                timeout=query_timeout,
+            )
+        except asyncio.TimeoutError:
+            return {
+                "query_index": i,
+                "error": f"Database error: query timed out after {query_timeout}s",
+                "fixes_applied": validated.fixes_applied,
+            }
         except Exception as e:
             return {
                 "query_index": i,
