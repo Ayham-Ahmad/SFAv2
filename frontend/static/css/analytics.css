@@ -693,7 +693,6 @@
     border-radius: 8px;
     cursor: pointer;
     user-select: none;
-    animation: tracking-heartbeat 1.4s ease-in-out infinite;
     transition: border-color 0.2s;
 }
 
@@ -704,6 +703,10 @@
 .tracking-widget.done {
     animation: none;
     opacity: 1;
+}
+
+.tracking-widget:not(.done) .tracking-tag-label {
+    animation: tracking-heartbeat 1.4s ease-in-out infinite;
 }
 
 .tracking-widget-row {

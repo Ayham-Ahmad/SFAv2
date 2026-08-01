@@ -1,14 +1,26 @@
 import json
 import logging
 
+from pydantic import ValidationError
+
 from ..exceptions import LocalLLMError, AgentCorrectableError, HardLLMError, HardAccountError
 from ..llm_client import LLMClient
 from ..llm_client.client import REASONING_EFFORT_MAP
 from ..tools import ToolsManager, get_allowed_tools
 from ..tools.manager import ToolCall, ToolResult
-from ..contracts import Complexity
+from ..contracts import (
+    Complexity,
+    RetrievalArgs,
+    MathArgs,
+    GraphArgs,
+    AdvisoryArgs,
+    MongoArgs,
+    SelectTentsArgs,
+    SelectTablesArgs,
+)
 from ..prompts.reasoning_loop import build_loop_system_prompt, build_dialect_notes
 from ..agents.verifier import _deterministic_numeric_check
+from ..metrics import metrics
 from .state import LoopState
 from .budget import should_continue, get_budget
 from .repetition_guard import RepetitionGuard
@@ -16,6 +28,16 @@ from .repetition_guard import RepetitionGuard
 logger = logging.getLogger("sfa.loop")
 
 MAX_VERIFICATION_RETRIES = 2
+
+VALIDATION_MODELS = {
+    "run_sql": RetrievalArgs,
+    "calculate": MathArgs,
+    "make_chart": GraphArgs,
+    "search_knowledge": AdvisoryArgs,
+    "run_mongo": MongoArgs,
+    "select_tents": SelectTentsArgs,
+    "select_tables": SelectTablesArgs,
+}
 
 QUERY_NUDGE = (
     "You have not queried any data yet. Call run_sql to retrieve data, or if "
@@ -137,6 +159,7 @@ async def run_loop(
 
         state.iteration += 1
         logger.info("loop.iter | %d/%d", state.iteration, ceiling)
+        metrics.inc("pipeline_loop_iteration")
 
         allowed_tools = get_allowed_tools(complexity)
 
@@ -275,6 +298,23 @@ async def run_loop(
     return answer, state.prior_tool_results, exhausted
 
 
+def _validate_tool_arguments(tool_name: str, arguments: dict) -> str | None:
+    """Validate tool arguments against the contract before execution.
+
+    Mirrors the create_agent @tool wrapper behavior: malformed JSON from the
+    model becomes a clean tool error the model can correct, instead of a crash
+    or a confusing downstream exception inside ToolsManager.
+    """
+    model = VALIDATION_MODELS.get(tool_name)
+    if model is None:
+        return None
+    try:
+        model.model_validate(arguments)
+    except ValidationError as e:
+        return f"Invalid arguments for {tool_name}: {e}"
+    return None
+
+
 async def _process_tool_calls(
     tool_calls,
     tools_manager: ToolsManager,
@@ -309,7 +349,17 @@ async def _process_tool_calls(
                     "detail": arguments,
                 })
 
-            result = await tools_manager.execute(call, state.prior_tool_results, complexity)
+            validation_error = _validate_tool_arguments(tool_name, arguments)
+            if validation_error is not None:
+                logger.warning("loop.invalid_args | tool=%s | err=%s", tool_name, validation_error)
+                result = ToolResult(
+                    tool_call_id=tc.id,
+                    name=tool_name,
+                    content="",
+                    error=validation_error,
+                )
+            else:
+                result = await tools_manager.execute(call, state.prior_tool_results, complexity)
 
             if event_bus is not None:
                 summary = {"tool": tool_name}
@@ -357,12 +407,14 @@ async def _process_tool_calls(
                         "data": qr.get("data", []),
                         "columns": qr.get("columns", []),
                         "provenance": prov,
+                        "truncated": bool(qr.get("truncated", False)),
                     })
             elif result.name == "calculate":
                 state.prior_tool_results.append({
                     "data": result.raw_data or [],
                     "columns": result.columns or [],
                     "provenance": (result.provenance or [{}])[0],
+                    "truncated": False,
                 })
 
 

@@ -57,7 +57,7 @@ def validate_and_fix(
 
     tree = statements[0]
 
-    if not isinstance(tree, (exp.Select, exp.With)):
+    if not isinstance(tree, (exp.Select, exp.With, exp.Union)):
         raise SQLRejected(f"Only SELECT/WITH statements are allowed, got {type(tree).__name__}.")
 
     forbidden = (exp.Insert, exp.Update, exp.Delete, exp.Drop, exp.Alter, exp.Create)

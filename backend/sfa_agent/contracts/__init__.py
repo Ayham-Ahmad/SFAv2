@@ -1,6 +1,6 @@
 from .intent import Intent, Complexity, IntentResult
 from .tents import TentsResult
-from .tables import TablesResult
+from .tables import TableSelection, TablesResult
 from .planner import ToolName, PlanStep, Plan
 from .verifier import VerifierResult
 from .tools import (

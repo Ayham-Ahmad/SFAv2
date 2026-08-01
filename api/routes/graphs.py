@@ -19,7 +19,6 @@ def _build_graph_payload(g) -> dict:
         "axis_labels": (g.graph_config or {}).get("axis_labels", {}),
         "options": (g.graph_config or {}).get("options", {}),
         "provenance": {
-            "tent_id": g.tent_id,
             "tables": g.tables or [],
             "columns": g.columns or [],
             "source_type": g.source_type,

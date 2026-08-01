@@ -5,6 +5,7 @@ import math
 from ..llm_client import LLMClient
 from ..contracts import VerifierResult, Complexity
 from .base import run_structured
+from ..metrics import metrics
 
 logger = logging.getLogger("sfa.agents.verifier")
 
@@ -63,11 +64,22 @@ def _deterministic_numeric_check(
     """Cross-check every number in the answer against tool results.
 
     Returns a list of issue strings (empty = clean).
+
+    When any tool result was truncated (rows > ROW_LIMIT), a missing number is
+    NOT proof of hallucination — the covering rows may simply not have been
+    retrieved — so "unsupported" issues are suppressed for that run. Issues are
+    capped to avoid flooding the model with every unmatched number.
     """
     claimed = _extract_numbers(answer_text)
     available = _collect_tool_numbers(tool_outputs)
+    any_truncated = any(
+        isinstance(entry, dict) and entry.get("truncated")
+        for entry in tool_outputs
+    )
 
     if not available and claimed:
+        if any_truncated:
+            return []
         return [
             "Answer contains numbers but no tool results with numeric data exist."
         ]
@@ -75,6 +87,8 @@ def _deterministic_numeric_check(
     issues = []
     for value, context in claimed:
         if not any(math.isclose(value, a, rel_tol=0.01) for a in available):
+            if any_truncated:
+                continue
             issues.append(
                 f"Answer states '{context}' (={value}) but no tool result supports this value."
             )
@@ -82,7 +96,7 @@ def _deterministic_numeric_check(
     if not tool_outputs:
         issues.append("Answer was produced with zero successful data retrievals.")
 
-    return issues
+    return issues[:5]
 
 
 async def run_verifier(
@@ -96,6 +110,8 @@ async def run_verifier(
 
     if complexity == Complexity.LOOKUP:
         verified = len(deterministic_issues) == 0
+        if not verified:
+            metrics.inc("pipeline_verifier_failed")
         return VerifierResult(
             verified=verified,
             issues=deterministic_issues,
@@ -122,14 +138,19 @@ async def run_verifier(
     if llm_result is not None:
         all_issues = deterministic_issues + llm_result.issues
         corrected = llm_result.corrected_answer or proposed_answer
+        verified = llm_result.verified and len(deterministic_issues) == 0
+        if not verified:
+            metrics.inc("pipeline_verifier_failed")
         return VerifierResult(
-            verified=llm_result.verified and len(deterministic_issues) == 0,
+            verified=verified,
             issues=all_issues,
             corrected_answer=corrected,
         )
 
     logger.warning("verifier.llm_failed | using deterministic check only — verified=%s", len(deterministic_issues) == 0)
     verified = len(deterministic_issues) == 0
+    if not verified:
+        metrics.inc("pipeline_verifier_failed")
     return VerifierResult(
         verified=verified,
         issues=deterministic_issues,

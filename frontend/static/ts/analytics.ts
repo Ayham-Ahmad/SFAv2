@@ -334,7 +334,7 @@ function renderHistoryEntry(entry: any) {
                 const count = event.tent_ids?.length || 0;
                 renderStepLine("TENTS", "system", `Selected ${count} database${count !== 1 ? "s" : ""}`, undefined, wrapper);
             } else if (event.type === "tables") {
-                const tableCount = Object.values(event.tables || {}).flat().length;
+                const tableCount = (event.tables || []).reduce((n: number, sel: { tables?: string[] }) => n + (sel.tables || []).length, 0);
                 renderStepLine("TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`, undefined, wrapper);
             } else if (event.type === "plan") {
                 renderThought(event.steps || "(no plan)", wrapper, "PLAN", "plan");
@@ -478,13 +478,12 @@ function clearGraphs() {
 
 function buildGraphSourceCaption(g: any): HTMLElement | null {
     const prov = g.provenance || {};
-    if (!prov.tent_id && !prov.source_query && !prov.source_expression) return null;
+    if (!prov.source_query && !prov.source_expression) return null;
 
     const cap = document.createElement("div");
     cap.className = "graph-card-source";
 
     const parts: string[] = [];
-    if (prov.tent_id != null) parts.push(`Tent ${prov.tent_id}`);
     if (prov.tables?.length) parts.push(prov.tables.join(", "));
     if (prov.columns?.length) parts.push(prov.columns.join(", "));
 

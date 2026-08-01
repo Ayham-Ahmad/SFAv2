@@ -16,6 +16,7 @@ from ..exceptions import (
 from .models import ModelTier
 from .retry import backoff, TransientError
 from .tracking import log_call
+from ..metrics import metrics
 
 logger = logging.getLogger("sfa.llm")
 
@@ -54,10 +55,6 @@ def _extract_content(response: ChatCompletion) -> str:
         return response.choices[0].message.content or ""
     except (AttributeError, IndexError):
         return ""
-
-
-def _flatten_tools(tools: list[dict]) -> list[dict]:
-    return [{"type": "function", **t.get("function", {})} for t in tools]
 
 
 def _ensure_required(schema: dict) -> None:
@@ -132,6 +129,7 @@ class LLMClient:
             }
 
         for model in tier.chain:
+            metrics.inc("pipeline_llm_model_used", {"model": model})
             for attempt in (1, 2):
                 start = time.time()
                 try:
@@ -139,8 +137,7 @@ class LLMClient:
                     params: dict = {
                         "model": model,
                         "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {"role": "user", "content": user_content},
+                            {"role": "system", "content": system_prompt},                            {"role": "user", "content": user_content},
                         ],
                         "temperature": temperature,
                         "response_format": {
@@ -213,6 +210,9 @@ class LLMClient:
                             "or switch to another model in admin settings."
                         )
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
+                        metrics.inc("pipeline_llm_error_category", {
+                            "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
+                        })
                         raise
                     if isinstance(e, HardModelError):
                         logger.warning(
@@ -221,6 +221,7 @@ class LLMClient:
                         )
                         break
                     category = _classify_error(e, origin="request")
+                    metrics.inc("pipeline_llm_error_category", {"category": category})
                     if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(
@@ -263,6 +264,7 @@ class LLMClient:
         include_reasoning: bool = True,
     ) -> ChatCompletion:
         for model in tier.chain:
+            metrics.inc("pipeline_llm_model_used", {"model": model})
             for attempt in (1, 2):
                 start = time.time()
                 try:
@@ -330,6 +332,9 @@ class LLMClient:
                             "or switch to another model in admin settings."
                         )
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
+                        metrics.inc("pipeline_llm_error_category", {
+                            "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
+                        })
                         raise
                     if isinstance(e, HardModelError):
                         logger.warning(
@@ -338,6 +343,7 @@ class LLMClient:
                         )
                         break
                     category = _classify_error(e, origin="request")
+                    metrics.inc("pipeline_llm_error_category", {"category": category})
                     if category == "TRANSIENT":
                         if attempt == 1:
                             logger.warning(

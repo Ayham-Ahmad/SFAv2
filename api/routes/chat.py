@@ -18,6 +18,7 @@ from backend.utils.responses import create_response
 from backend.utils.logger import logging
 from backend.agent_adapter import AgentDataMining, build_schema_cache
 from backend.sfa_agent.llm_client import LLMClient
+from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 from backend.sfa_agent.llm_client.models import ModelTier
 from backend.sfa_agent.pipeline import run_pipeline
 from backend.sfa_agent.streaming import EventBus
@@ -29,12 +30,18 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 templates = Jinja2Templates(directory="frontend/templates")
 
 
-def _build_tiers_from_db(db: Session, plan: str) -> tuple[ModelTier, ModelTier, ModelTier]:
+def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False) -> tuple[ModelTier, ModelTier, ModelTier]:
     active = ModelConfigCRUD.get_active_for_plan(db, plan)
     sorted_models = sorted(active, key=lambda m: m.context_window, reverse=True)
 
     if not sorted_models:
         raise RuntimeError(f"No active models found for plan '{plan}'. Seed model_configs first.")
+
+    if not local_llm_enabled:
+        sorted_models = [m for m in sorted_models if m.model_id != LOCAL_MODEL_ID]
+
+    if not sorted_models:
+        raise RuntimeError(f"No usable models found for plan '{plan}' with local LLM disabled. Seed model_configs first.")
 
     reasoning_ids = [m.model_id for m in sorted_models]
     reasoning_tier = ModelTier(primary=reasoning_ids[0], fallbacks=reasoning_ids[1:])
@@ -53,6 +60,8 @@ def _build_tiers_from_db(db: Session, plan: str) -> tuple[ModelTier, ModelTier, 
 
 
 def _build_graph_payload(chart_data: dict) -> dict:
+    provenance = dict(chart_data.get("provenance") or {})
+    provenance.pop("tent_id", None)
     return {
         "chart_type": chart_data.get("chart_type", "bar"),
         "title": chart_data.get("title", ""),
@@ -60,7 +69,7 @@ def _build_graph_payload(chart_data: dict) -> dict:
         "datasets": chart_data.get("datasets", []),
         "axis_labels": chart_data.get("axis_labels", {}),
         "options": chart_data.get("options", {}),
-        "provenance": chart_data.get("provenance") or {},
+        "provenance": provenance,
     }
 
 
@@ -96,7 +105,7 @@ def _build_tracking_tag(event_name: str, data: dict, flat: dict) -> dict | None:
         count = len(data.get("tent_ids", []))
         return {"name": "TENTS", "label": f"Selected {count} database{'s' if count != 1 else ''}"}
     if event_name == "tables":
-        count = len([t for tables in data.get("tables", {}).values() for t in tables])
+        count = sum(len(s.get("tables", [])) for s in data.get("tables", []))
         return {"name": "TABLES", "label": f"Identified {count} table{'s' if count != 1 else ''}"}
     if event_name == "plan":
         return {"name": "PLAN", "label": "Creating analysis plan"}
@@ -153,7 +162,12 @@ async def chat_endpoint(
         raise HTTPException(status_code=400, detail="No active databases found. Check your database connections in admin settings.")
 
     plan = company.plan or "free"
+    local_llm_config = (company.settings or {}).get("local_llm_config") if company.settings else None
+    local_llm_enabled = bool((local_llm_config or {}).get("enabled", False))
+
     active_models = ModelConfigCRUD.get_active_for_plan(db, plan)
+    if not local_llm_enabled:
+        active_models = [m for m in active_models if m.model_id != LOCAL_MODEL_ID]
     allowed_ids = [m.model_id for m in active_models]
 
     sorted_models = sorted(active_models, key=lambda m: m.context_window, reverse=True)
@@ -168,8 +182,6 @@ async def chat_endpoint(
             message=f"Model '{payload.model}' not found in plan '{plan}'. Auto-selected '{selected_model}' instead.",
             level="warning",
         )
-
-    local_llm_config = (company.settings or {}).get("local_llm_config") if company.settings else None
 
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if not session:
@@ -186,7 +198,7 @@ async def chat_endpoint(
     event_log = []
 
     client = LLMClient(api_key=settings.GROQ_API_KEY, local_llm_config=local_llm_config)
-    reasoning_tier, class_tier, guard_tier = _build_tiers_from_db(db, plan)
+    reasoning_tier, class_tier, guard_tier = _build_tiers_from_db(db, plan, local_llm_enabled=local_llm_enabled)
 
     if selected_model:
         all_ids = [m.model_id for m in sorted_models]

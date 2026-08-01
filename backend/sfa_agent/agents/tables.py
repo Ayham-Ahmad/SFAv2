@@ -1,5 +1,5 @@
 from ..llm_client import LLMClient
-from ..contracts import TablesResult
+from ..contracts import TableSelection, TablesResult
 from .base import run_structured
 
 TABLES_PROMPT = (
@@ -19,7 +19,7 @@ async def run_tables(
         tent_id = next(iter(schema_by_tent))
         tables = list(schema_by_tent[tent_id].keys())
         if len(tables) == 1:
-            return TablesResult(tables={tent_id: tables})
+            return TablesResult(tables=[TableSelection(tent_id=tent_id, tables=tables)])
 
     schema_blocks = []
     for tent_id, schema in schema_by_tent.items():
@@ -43,7 +43,8 @@ async def run_tables(
     if result is not None and result.tables:
         return result
 
-    fallback = {}
-    for tent_id, schema in schema_by_tent.items():
-        fallback[tent_id] = list(schema.keys())
+    fallback = [
+        TableSelection(tent_id=tent_id, tables=list(schema.keys()))
+        for tent_id, schema in schema_by_tent.items()
+    ]
     return TablesResult(tables=fallback)

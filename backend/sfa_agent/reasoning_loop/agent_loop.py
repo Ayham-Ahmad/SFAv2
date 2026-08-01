@@ -33,6 +33,7 @@ from ..llm_client.client import (
     REASONING_MODELS,
     _classify_error,
 )
+from ..metrics import metrics
 from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
 from ..tools import ToolsManager
 from ..tools.graph import _coerce_bool
@@ -110,6 +111,7 @@ class BudgetMiddleware(AgentMiddleware):
     async def abefore_model(self, state, runtime):
         ctx = self.ctx
         iteration = _count_ai_messages(state)
+        metrics.inc("pipeline_loop_iteration")
 
         if ctx.stop_check is not None:
             try:
@@ -514,12 +516,14 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
                     "data": qr.get("data", []),
                     "columns": qr.get("columns", []),
                     "provenance": prov,
+                    "truncated": bool(qr.get("truncated", False)),
                 })
         elif result.name == "calculate":
             ctx.prior_tool_results.append({
                 "data": result.raw_data or [],
                 "columns": result.columns or [],
                 "provenance": (result.provenance or [{}])[0],
+                "truncated": False,
             })
 
 
@@ -574,6 +578,10 @@ def _primary_model(tier, api_key: str, reasoning_effort: str, model_factory=None
 def _build_chat_model(
     model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int
 ) -> BaseChatModel:
+    if model_id == LOCAL_MODEL_ID:
+        raise LocalLLMError(
+            "local-llm is not a Groq model; enable it via company settings to route to the local endpoint."
+        )
     kwargs: dict = {
         "api_key": api_key,
         "model": model_id,

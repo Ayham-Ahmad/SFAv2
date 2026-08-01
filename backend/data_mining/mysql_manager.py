@@ -121,8 +121,8 @@ class MySQLManager(BaseDataManager):
         if not self.connect():
             return create_response(success=False, message="Database disconnected")
 
-        clean_query = query.strip().upper()
-        if not clean_query.startswith("SELECT") and not clean_query.startswith("SHOW"):
+        from .readonly import is_read_only_sql
+        if not is_read_only_sql(query, dialect="mysql"):
             return create_response(
                 success=False, message="Security: Only READ operations allowed."
             )

@@ -11,15 +11,16 @@ from .reasoning_loop.agent_loop import run_reasoning_agent
 from .schema_context import build_schema_context, tent_tables
 from .contracts import Complexity, Intent, SSEEvent
 from .streaming import EventBus
+from .metrics import metrics
 
 logger = logging.getLogger("sfa.pipeline")
 
-# Cutover switch for Phase 2. "classic" is the default and the only behavior
-# until someone explicitly opts into the create_agent loop.
-LOOP_IMPLEMENTATION = os.getenv("SFA_AGENT_LOOP_IMPLEMENTATION", "classic").strip().lower()
+# Cutover switch for Phase 2. create_agent is the default loop implementation;
+# the classic hand-rolled loop stays available via the env var for A/B runs.
+LOOP_IMPLEMENTATION = os.getenv("SFA_AGENT_LOOP_IMPLEMENTATION", "create_agent").strip().lower()
 if LOOP_IMPLEMENTATION not in {"classic", "create_agent"}:
-    logger.warning("pipeline.loop_impl | unknown=%s | falling back to classic", LOOP_IMPLEMENTATION)
-    LOOP_IMPLEMENTATION = "classic"
+    logger.warning("pipeline.loop_impl | unknown=%s | falling back to create_agent", LOOP_IMPLEMENTATION)
+    LOOP_IMPLEMENTATION = "create_agent"
 logger.info("pipeline.loop_impl | using=%s", LOOP_IMPLEMENTATION)
 
 
@@ -39,6 +40,7 @@ async def run_pipeline(
         event_bus = EventBus()
 
     start = time.monotonic()
+    metrics.inc("pipeline_request_total")
 
     await _emit(event_bus, "session", {
         "session_id": session_id or "",
@@ -48,6 +50,7 @@ async def run_pipeline(
     try:
         # ── Stage 1: Guard ──────────────────────────────────────────────────
         guard_result = await run_guard(client, user_query)
+        metrics.inc("pipeline_stage_guard", {"result": "passed" if guard_result.is_safe else "blocked"})
         if not guard_result.is_safe:
             await _emit(event_bus, "error", {"code": "BLOCKED", "message": "Query rejected by safety guard."})
             await _emit(event_bus, "done", {})
@@ -55,6 +58,7 @@ async def run_pipeline(
 
         # ── Stage 2: Intent ─────────────────────────────────────────────────
         intent_result = await run_intent(client, user_query)
+        metrics.inc("pipeline_stage_intent", {"intent": intent_result.intent.value})
 
         if intent_result.intent != Intent.FINANCIAL:
             answer = intent_result.canned_response or "I can only help with financial questions."
@@ -62,11 +66,17 @@ async def run_pipeline(
             await _emit(event_bus, "done", {})
             return answer, []
 
-        complexity = intent_result.complexity if intent_result.complexity != Complexity.NONE else Complexity.ANALYSIS
+        # NONE never reaches the pipeline (intent agent always returns a real
+        # complexity); LOOKUP is the safe fallback for anything unexpected.
+        complexity = intent_result.complexity if intent_result.complexity != Complexity.NONE else Complexity.LOOKUP
+        if complexity == Complexity.LOOKUP:
+            logger.info("pipeline.complexity_fallback | NONE->LOOKUP")
+        metrics.inc("pipeline_complexity", {"complexity": complexity.value})
 
         # ── Stage 3: Tents ──────────────────────────────────────────────────
         await _emit(event_bus, "step", {"stage": "tents", "label": "Selecting relevant databases"})
         tents_result = await run_tents(client, user_query, connected_tents)
+        metrics.inc("pipeline_stage_tents_selected", amount=len(tents_result.tent_ids))
         await _emit(event_bus, "tents", tents_result.model_dump())
 
         # ── Stage 4: Tables ─────────────────────────────────────────────────
@@ -82,7 +92,9 @@ async def run_pipeline(
         # (dialect / db_type) so the model knows what kind of database it is.
         filtered_schema = {}
         selected_tables = {}
-        for tent_id, table_names in tables_result.tables.items():
+        for selection in tables_result.tables:
+            tent_id = selection.tent_id
+            table_names = selection.tables
             full = schema_cache.get(tent_id, {})
             if not isinstance(full, dict):
                 full = {}
@@ -92,6 +104,10 @@ async def run_pipeline(
             entry["db_type"] = full.get("db_type")
             filtered_schema[tent_id] = entry
             selected_tables[tent_id] = list(tables.keys())
+        metrics.inc(
+            "pipeline_stage_tables_selected",
+            amount=sum(len(v) for v in selected_tables.values()),
+        )
 
         # Per-tent table allowlist threaded into the loop's run_sql boundary so
         # the model can only query tables the Tables stage selected.
@@ -101,6 +117,7 @@ async def run_pipeline(
 
         # ── Stage 5a: LOOKUP shortcut ──────────────────────────────────────
         if complexity == Complexity.LOOKUP:
+            metrics.inc("pipeline_stage_lookup")
             await _emit(event_bus, "step", {"stage": "lookup", "label": "Answering lookup query"})
             try:
                 final_answer = await run_lookup(
@@ -172,9 +189,11 @@ async def run_pipeline(
                 connected_tents=connected_tents,
             )
         generated_graphs = _drain_graphs(graph_queue)
+        metrics.observe("pipeline_loop_duration_seconds", time.monotonic() - loop_start)
         await _emit(event_bus, "thought", {"iteration": 0, "text": f"Loop completed in {time.monotonic() - loop_start:.1f}s"})
 
         if model_exhausted:
+            metrics.inc("pipeline_loop_model_exhausted")
             total_time = time.monotonic() - start
             logger.error("pipeline.model_exhausted | duration=%.1fs | complexity=%s", total_time, complexity.value)
             await _emit(event_bus, "error", {

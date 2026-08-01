@@ -13,6 +13,7 @@ from ..contracts.tools import ToolCall, ToolResult
 from ..agents.tents import run_tents
 from ..agents.tables import run_tables
 from ..schema_context import build_schema_context, tent_tables
+from ..metrics import metrics
 
 logger = logging.getLogger("sfa.tools")
 
@@ -62,6 +63,7 @@ class ToolsManager:
         prior_results: list[dict],
         complexity: Complexity,
     ) -> ToolResult:
+        metrics.inc("pipeline_loop_tool_calls", {"tool": call.name})
         if call.name == "run_sql":
             return await self._run_sql(call, prior_results, complexity)
         elif call.name == "calculate":
@@ -105,6 +107,7 @@ class ToolsManager:
         content_str = _format_results(results)
         errors = [r.get("error") for r in results if "error" in r]
         if errors:
+            metrics.inc("pipeline_loop_sql_errors", amount=len(errors))
             self._sql_error_seen = True
         fixes = []
         for r in results:
@@ -230,8 +233,10 @@ class ToolsManager:
 
     async def _select_tents(self, call: ToolCall) -> ToolResult:
         self.stats["select_tents_calls"] += 1
+        metrics.inc("pipeline_loop_selection_calls", {"tool": "select_tents"})
         if self._sql_error_seen:
             self.stats["recoveries_after_sql_error"] += 1
+            metrics.inc("pipeline_loop_recoveries_after_sql_error")
 
         args = call.arguments
         query = args.get("query", "")
@@ -295,8 +300,10 @@ class ToolsManager:
 
     async def _select_tables(self, call: ToolCall) -> ToolResult:
         self.stats["select_tables_calls"] += 1
+        metrics.inc("pipeline_loop_selection_calls", {"tool": "select_tables"})
         if self._sql_error_seen:
             self.stats["recoveries_after_sql_error"] += 1
+            metrics.inc("pipeline_loop_recoveries_after_sql_error")
 
         args = call.arguments
         tent_id = args.get("tent_id")
@@ -326,7 +333,10 @@ class ToolsManager:
             tables_result = await run_tables(self.client, query, {tent_id: tent_schema})
             self.selection_cache[cache_key] = tables_result
 
-        selected = tables_result.tables.get(tent_id, [])
+        selected = next(
+            (s.tables for s in tables_result.tables if s.tent_id == tent_id),
+            [],
+        )
 
         # Atomic allowlist update: union with the previous selection, assigned
         # once so a failure can never leave a half-updated map.
