@@ -1,0 +1,692 @@
+"""Phase 2: create_agent-based reasoning loop.
+
+Replaces the hand-rolled classic loop (loop.py / state.py / budget.py /
+repetition_guard.py) with langchain.agents.create_agent plus AgentMiddleware.
+Behavior is mirrored from run_loop() so the two implementations can be swapped
+via the SFA_AGENT_LOOP_IMPLEMENTATION flag in pipeline.py; the classic files are
+kept until the cutover is approved.
+"""
+
+import asyncio
+import hashlib
+import json
+import logging
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import AgentMiddleware, hook_config
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_groq import ChatGroq
+
+from ..agents.verifier import _deterministic_numeric_check
+from ..contracts import Complexity
+from ..contracts.tools import (
+    AdvisoryArgs,
+    GraphArgs,
+    MathArgs,
+    RetrievalQuery,
+    ToolCall,
+    ToolResult,
+)
+from ..exceptions import AgentError, HardAccountError, HardModelError, LocalLLMError
+from ..llm_client.client import (
+    LOCAL_MODEL_ID,
+    REASONING_EFFORT_MAP,
+    REASONING_MODELS,
+    _classify_error,
+)
+from ..prompts.reasoning_loop import build_loop_system_prompt
+from ..tools import ToolsManager
+from ..tools.graph import _coerce_bool
+from .budget import get_budget
+
+logger = logging.getLogger("sfa.loop")
+
+MAX_VERIFICATION_RETRIES = 2
+MAX_CORRECTIONS = 3
+
+QUERY_NUDGE = (
+    "You have not queried any data yet. Call run_sql, or state plainly "
+    "that you could not identify relevant tables."
+)
+BUDGET_NUDGE = "You are running out of iterations. Focus on what you know and conclude."
+BUDGET_ANSWER_NUDGE = (
+    "Iteration budget reached. State your best answer now, based only "
+    "on data already retrieved, and note any limitation."
+)
+STRUCTURAL_BLOCK = (
+    "No data was retrieved this conversation. You must call run_sql "
+    "before providing a final answer."
+)
+EMPTY_ANSWER = (
+    "You provided an empty or very short answer. You must provide a "
+    "complete answer or call a tool to get more data."
+)
+CORRECTION_FEEDBACK = (
+    "Your last response could not be processed: {error}. Correct the error and try again."
+)
+
+
+class RunContext:
+    """Per-run mutable state shared by the tools and middlewares.
+
+    Mirrors LoopState from the classic loop. One instance is created per
+    run_reasoning_agent() call and captured by the tool closures and
+    middlewares so nothing leaks across runs.
+    """
+
+    def __init__(self, tools_manager, complexity, event_bus=None, stop_check=None):
+        self.tools_manager = tools_manager
+        self.complexity = complexity
+        self.event_bus = event_bus
+        self.stop_check = stop_check
+        self.prior_tool_results: list[dict] = []
+        self.successful_retrieval = False
+        self.sql_errored = False
+        self.final_answer: str | None = None
+        self.verification_feedback_count = 0
+        self.model_exhausted = False
+
+    @property
+    def any_successful_retrieval(self) -> bool:
+        return self.successful_retrieval
+
+
+class BudgetMiddleware(AgentMiddleware):
+    """Replaces budget.py should_continue() as graph-routing nudges.
+
+    Iteration is the number of AIMessages seen so far. Before each model call
+    the hook nudges the model toward the expected behavior; when the ceiling is
+    overshot it hard-stops with the fallback answer so the graph cannot loop
+    forever.
+    """
+
+    def __init__(self, ctx: RunContext, soft_point: int, ceiling: int, complexity: Complexity):
+        self.ctx = ctx
+        self.soft_point = soft_point
+        self.ceiling = ceiling
+        self.complexity = complexity
+
+    @hook_config(can_jump_to=["end"])
+    async def abefore_model(self, state, runtime):
+        ctx = self.ctx
+        iteration = _count_ai_messages(state)
+
+        if ctx.stop_check is not None:
+            try:
+                if ctx.stop_check():
+                    return {"jump_to": "end", "messages": [AIMessage(content=_fallback_answer(ctx))]}
+            except Exception:
+                pass
+
+        if iteration >= self.ceiling + 2:
+            if ctx.final_answer:
+                return {"jump_to": "end", "messages": [AIMessage(content=ctx.final_answer)]}
+            ctx.model_exhausted = True
+            return {"jump_to": "end", "messages": [AIMessage(content=_fallback_answer(ctx))]}
+
+        if iteration >= self.ceiling:
+            return {"jump_to": None, "messages": [HumanMessage(content=BUDGET_ANSWER_NUDGE)]}
+
+        if iteration >= self.ceiling - 1 and self.complexity != Complexity.LOOKUP:
+            return {"jump_to": None, "messages": [HumanMessage(content=BUDGET_NUDGE)]}
+
+        if iteration > self.soft_point and not ctx.any_successful_retrieval:
+            return {"jump_to": None, "messages": [HumanMessage(content=QUERY_NUDGE)]}
+
+        return {"jump_to": None}
+
+
+class RepetitionGuardMiddleware(AgentMiddleware):
+    """Replaces repetition_guard.py.
+
+    Exact duplicate tool calls are short-circuited with a real ToolMessage
+    carrying the pending call's tool_call_id (never a fabricated message, so
+    Error #4 stays fixed). The summary recorded is the first result's content.
+    """
+
+    def __init__(self, ctx: RunContext):
+        self.ctx = ctx
+        self._seen: dict[str, str] = {}
+
+    @staticmethod
+    def _signature(tool_name: str, arguments: dict) -> str:
+        norm = json.dumps(arguments, sort_keys=True, ensure_ascii=False, default=str)
+        return hashlib.sha256(f"{tool_name}::{norm}".encode()).hexdigest()
+
+    async def awrap_tool_call(self, request, handler):
+        name = request.tool_call["name"]
+        args = request.tool_call["args"]
+        sig = self._signature(name, args)
+        if sig in self._seen:
+            return ToolMessage(
+                content=json.dumps({
+                    "error": (
+                        f"You already ran this exact call and got: {self._seen[sig]}. "
+                        "Do not repeat it — use the data you already have, or try something different."
+                    )
+                }),
+                tool_call_id=request.tool_call["id"],
+            )
+        result = await handler(request)
+        if isinstance(result, ToolMessage):
+            self._seen[sig] = result.content[:200]
+        return result
+
+
+class TieredModelMiddleware(AgentMiddleware):
+    """Replaces the tier handling inside LLMClient.complete_with_tools.
+
+    Each model in the reasoning tier chain gets its own ChatGroq instance.
+    HARD_ACCOUNT aborts the chain, HARD_MODEL advances to the next model,
+    AGENT_CORRECTABLE is fed back to the same model as a HumanMessage (bounded),
+    and TRANSIENT errors retry the same model once before advancing.
+    """
+
+    def __init__(
+        self,
+        ctx: RunContext,
+        tier,
+        api_key: str,
+        reasoning_effort: str,
+        max_tokens: int = 4096,
+        model_factory=None,
+    ):
+        self.ctx = ctx
+        self.tier = tier
+        self.api_key = api_key
+        self.reasoning_effort = reasoning_effort
+        self.max_tokens = max_tokens
+        self._model_factory = model_factory or _build_chat_model
+        self._models: dict[str, BaseChatModel] = {}
+        self._corrections = 0
+
+    def _model_for(self, model_id: str) -> BaseChatModel:
+        if model_id not in self._models:
+            self._models[model_id] = self._model_factory(
+                model_id,
+                api_key=self.api_key,
+                reasoning_effort=self.reasoning_effort,
+                max_tokens=self.max_tokens,
+            )
+        return self._models[model_id]
+
+    async def awrap_model_call(self, request, handler):
+        for model_id in self.tier.chain:
+            request_ = request.override(model=self._model_for(model_id))
+            try:
+                return await handler(request_)
+            except (HardAccountError, LocalLLMError):
+                raise
+            except HardModelError:
+                logger.warning("loop.agent.tier | model=%s | advancing | err=HardModelError", model_id)
+                continue
+            except Exception as e:
+                if self.tier.primary == LOCAL_MODEL_ID:
+                    raise LocalLLMError(str(e)) from e
+                category = _classify_error(e, origin="response")
+                if category == "TRANSIENT":
+                    try:
+                        await asyncio.sleep(0.5)
+                        return await handler(request_)
+                    except Exception as e2:
+                        if isinstance(e2, (HardAccountError, LocalLLMError)):
+                            raise
+                        if isinstance(e2, HardModelError):
+                            continue
+                        category = _classify_error(e2, origin="response")
+                        if category in ("HARD_ACCOUNT", "AGENT_CORRECTABLE"):
+                            continue
+                        continue
+                if category == "HARD_ACCOUNT":
+                    raise HardAccountError(str(e)) from e
+                if category == "AGENT_CORRECTABLE" and self._corrections < MAX_CORRECTIONS:
+                    self._corrections += 1
+                    logger.warning(
+                        "loop.agent.correctable | model=%s | round=%d | err=%s",
+                        model_id, self._corrections, e,
+                    )
+                    fixed = request.override(
+                        model=self._model_for(model_id),
+                        messages=[
+                            *request.messages,
+                            HumanMessage(content=CORRECTION_FEEDBACK.format(error=e)),
+                        ],
+                    )
+                    return await handler(fixed)
+                logger.warning("loop.agent.tier | model=%s | advancing | err=%s", model_id, e)
+                continue
+
+        self.ctx.model_exhausted = True
+        raise AgentError(f"All models in tier exhausted (primary={self.tier.primary})")
+
+
+class VerificationExitGateMiddleware(AgentMiddleware):
+    """Replaces the inline loop-exit gates in loop.py (Phase 1c carry-over).
+
+    after_model runs on every content-only answer: structural block when no
+    data was retrieved, the bounded deterministic numeric gate, and the
+    empty-answer guard. On a gate hit it injects a HumanMessage and jumps back
+    to the model node so the answer is re-produced. Always returns an explicit
+    jump_to because the graph does not clear a stale jump_to on its own.
+    """
+
+    def __init__(self, ctx: RunContext):
+        self.ctx = ctx
+
+    @hook_config(can_jump_to=["model"])
+    async def aafter_model(self, state, runtime):
+        ctx = self.ctx
+        messages = state["messages"]
+
+        last_ai = _last_ai_message(messages)
+        if last_ai is None or last_ai.tool_calls:
+            return {"jump_to": None}
+
+        reasoning_text = _extract_reasoning(last_ai.content)
+        if reasoning_text and ctx.event_bus is not None:
+            await _emit(ctx.event_bus, "thought", {
+                "iteration": _count_ai_messages(messages),
+                "text": reasoning_text,
+            })
+
+        text = _content_text(last_ai.content).strip()
+        if not text:
+            return {"jump_to": None}
+
+        if not ctx.any_successful_retrieval:
+            return {"jump_to": "model", "messages": [HumanMessage(content=STRUCTURAL_BLOCK)]}
+
+        if len(text) > 10:
+            if ctx.verification_feedback_count < MAX_VERIFICATION_RETRIES:
+                issues = _deterministic_numeric_check(text, ctx.prior_tool_results)
+                if issues:
+                    ctx.verification_feedback_count += 1
+                    logger.info(
+                        "loop.agent.verification_feedback | round=%d | issues=%s",
+                        ctx.verification_feedback_count, issues,
+                    )
+                    return {
+                        "jump_to": "model",
+                        "messages": [HumanMessage(content=(
+                            "Your answer could not be verified against the retrieved data: "
+                            + "; ".join(issues)
+                            + " Re-check the retrieved data and correct your answer."
+                        ))],
+                    }
+            ctx.final_answer = last_ai.content
+            return {"jump_to": None}
+
+        return {"jump_to": "model", "messages": [HumanMessage(content=EMPTY_ANSWER)]}
+
+
+def _make_tools(ctx: RunContext) -> list:
+    """Build the four @tool wrappers that delegate to ToolsManager.
+
+    The wrappers are created per run so they close over the run's RunContext
+    (prior_tool_results, successful_retrieval, event_bus, ...) exactly like the
+    classic loop's _process_tool_calls().
+    """
+
+    @tool
+    async def run_sql(queries: list[RetrievalQuery]) -> str:
+        """Execute one or more read-only SELECT queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the read-only SQL text."""
+        arguments = {"queries": [q.model_dump() for q in queries]}
+        await _emit_tool_call(ctx, "run_sql", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="run_sql", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def calculate(args: MathArgs) -> str:
+        """Run a vectorized numeric expression (numexpr syntax) against columns from a previous run_sql result. To compare a row to the one before it (period-over-period), append `_prev` to the column name in both `columns` and `expression` — the `_prev` column is inferred automatically. Example: columns=["revenue"], expression="(revenue - revenue_prev) / revenue_prev * 100"."""
+        arguments = args.model_dump()
+        await _emit_tool_call(ctx, "calculate", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="calculate", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def make_chart(args: GraphArgs) -> str:
+        """Generate a chart from a previous run_sql result. Parameter guide per chart_type: bar/line/area/scatter require x_column + y_column; pie requires label_column + value_column; radar requires label_column + value_columns[]. All types accept optional title, x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut."""
+        arguments = args.model_dump()
+        await _emit_tool_call(ctx, "make_chart", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="make_chart", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        if result.error is None and ctx.event_bus is not None:
+            try:
+                payload = json.loads(result.content)
+                if isinstance(payload, dict) and "error" not in payload:
+                    source_index = args.source_query_index
+                    source = (
+                        ctx.prior_tool_results[source_index]
+                        if 0 <= source_index < len(ctx.prior_tool_results)
+                        else None
+                    )
+                    payload["provenance"] = _graph_provenance(source)
+                    await _emit(ctx.event_bus, "graph", payload)
+            except (json.JSONDecodeError, TypeError):
+                pass
+        return _tool_result_content(result)
+
+    @tool
+    async def search_knowledge(args: AdvisoryArgs) -> str:
+        """Search institutional knowledge (macro outlook, compliance, strategy documents) via similarity search. Only call this when the question needs context beyond the company's own numbers — do not call for simple numeric lookups."""
+        arguments = args.model_dump()
+        await _emit_tool_call(ctx, "search_knowledge", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="search_knowledge", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    return [run_sql, calculate, make_chart, search_knowledge]
+
+
+async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> None:
+    """Mirror _process_tool_calls(): state flags, events, prior results."""
+    if result.name == "run_sql":
+        if result.error:
+            ctx.sql_errored = True
+        elif result.row_count and result.row_count > 0:
+            ctx.successful_retrieval = True
+
+    if ctx.event_bus is not None:
+        summary = {"tool": result.name}
+        if result.error:
+            summary["error"] = result.error
+        if result.row_count is not None:
+            summary["row_count"] = result.row_count
+        if result.columns:
+            summary["columns"] = result.columns
+        if result.fixes_applied:
+            summary["fixes_applied"] = result.fixes_applied
+        await _emit(ctx.event_bus, "tool_result", summary)
+
+    if result.error is None:
+        if result.name == "run_sql":
+            for qr, prov in zip(result.raw_data or [], result.provenance or []):
+                ctx.prior_tool_results.append({
+                    "data": qr.get("data", []),
+                    "columns": qr.get("columns", []),
+                    "provenance": prov,
+                })
+        elif result.name == "calculate":
+            ctx.prior_tool_results.append({
+                "data": result.raw_data or [],
+                "columns": result.columns or [],
+                "provenance": (result.provenance or [{}])[0],
+            })
+
+
+async def _emit_tool_call(ctx: RunContext, tool_name: str, arguments: dict) -> None:
+    if ctx.event_bus is not None:
+        await _emit(ctx.event_bus, "tool_call", {
+            "tool": tool_name,
+            "friendly": _tool_friendly_name(tool_name, arguments),
+            "detail": arguments,
+        })
+
+
+def build_reasoning_agent(
+    ctx: RunContext,
+    tier,
+    api_key: str,
+    reasoning_effort: str,
+    system_prompt: str,
+    model_factory=None,
+):
+    """Build the create_agent graph with the four middlewares and the tools."""
+    soft_point, ceiling = get_budget(ctx.complexity)
+    primary = _primary_model(tier, api_key, reasoning_effort, model_factory)
+    return create_agent(
+        model=primary,
+        tools=_make_tools(ctx),
+        system_prompt=system_prompt,
+        middleware=[
+            BudgetMiddleware(
+                ctx=ctx, soft_point=soft_point, ceiling=ceiling, complexity=ctx.complexity
+            ),
+            RepetitionGuardMiddleware(ctx=ctx),
+            TieredModelMiddleware(
+                ctx=ctx, tier=tier, api_key=api_key, reasoning_effort=reasoning_effort,
+                model_factory=model_factory,
+            ),
+            VerificationExitGateMiddleware(ctx=ctx),
+        ],
+    )
+
+
+def _primary_model(tier, api_key: str, reasoning_effort: str, model_factory=None) -> BaseChatModel:
+    factory = model_factory or _build_chat_model
+    return factory(
+        tier.primary,
+        api_key=api_key,
+        reasoning_effort=reasoning_effort,
+        max_tokens=4096,
+    )
+
+
+def _build_chat_model(
+    model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int
+) -> BaseChatModel:
+    kwargs: dict = {
+        "api_key": api_key,
+        "model": model_id,
+        "temperature": 0.3,
+        "timeout": 60.0,
+    }
+    if model_id in REASONING_MODELS:
+        kwargs["reasoning_effort"] = reasoning_effort
+        kwargs["model_kwargs"] = {"include_reasoning": True, "max_completion_tokens": max_tokens}
+    else:
+        kwargs["max_tokens"] = max_tokens
+    return ChatGroq(**kwargs)
+
+
+async def run_reasoning_agent(
+    client,
+    user_query: str,
+    complexity: Complexity,
+    company_name: str,
+    schema_context: str,
+    plan: str,
+    data_mining,
+    vector_db=None,
+    schema_cache: dict[int, dict] | None = None,
+    allowed_tables: dict[int, list[str]] | None = None,
+    event_bus=None,
+    stop_check=None,
+    model_factory=None,
+) -> tuple[str, list[dict], bool]:
+    """create_agent-based twin of run_loop() with the same return contract."""
+    logger.info("loop.agent.start | complexity=%s", complexity.value)
+
+    tools_manager = ToolsManager(
+        data_mining=data_mining,
+        vector_db=vector_db,
+        schema_cache=schema_cache or {},
+        allowed_tables=allowed_tables,
+    )
+    ctx = RunContext(
+        tools_manager=tools_manager,
+        complexity=complexity,
+        event_bus=event_bus,
+        stop_check=stop_check,
+    )
+
+    system_prompt = build_loop_system_prompt(
+        company_name=company_name,
+        schema_context=schema_context,
+        plan_steps=plan or "",
+        complexity=complexity.value,
+    )
+
+    tier = client.reasoning_tier
+    if tier is None:
+        raise LocalLLMError("No reasoning tier configured on the client.")
+
+    reasoning_effort = REASONING_EFFORT_MAP.get(complexity.value.lower(), "low")
+    api_key = getattr(client.client, "api_key", None)
+
+    agent = build_reasoning_agent(
+        ctx=ctx,
+        tier=tier,
+        api_key=api_key,
+        reasoning_effort=reasoning_effort,
+        system_prompt=system_prompt,
+        model_factory=model_factory,
+    )
+
+    try:
+        result = await agent.ainvoke({"messages": [HumanMessage(content=user_query)]})
+    except (HardAccountError, LocalLLMError):
+        raise
+    except (AgentError, HardModelError, Exception) as e:
+        logger.error("loop.agent.fatal | err=%s", e)
+        ctx.model_exhausted = True
+        return _fallback_answer(ctx), ctx.prior_tool_results, True
+
+    answer, exhausted = _extract_final_answer(result.get("messages", []), ctx)
+    return answer, ctx.prior_tool_results, exhausted
+
+
+def _extract_final_answer(messages: list, ctx: RunContext) -> tuple[str, bool]:
+    for m in reversed(messages):
+        if isinstance(m, AIMessage):
+            text = _content_text(m.content).strip()
+            if text and not m.tool_calls:
+                return text, ctx.model_exhausted
+    return _fallback_answer(ctx), True
+
+
+def _fallback_answer(ctx: RunContext) -> str:
+    if ctx.final_answer:
+        return ctx.final_answer
+    return (
+        "I was unable to complete the analysis within the available iterations. "
+        "Please try rephrasing your query or narrowing the scope."
+    )
+
+
+def _tool_result_content(result: ToolResult) -> str:
+    if result.error:
+        return json.dumps({"error": result.error})
+    content_obj = {"content": result.content[:5000]}
+    if result.fixes_applied:
+        content_obj["fixes_applied"] = result.fixes_applied
+    return json.dumps(content_obj, default=str)
+
+
+def _count_ai_messages(state) -> int:
+    return sum(1 for m in state.get("messages", []) if isinstance(m, AIMessage))
+
+
+def _last_ai_message(messages: list):
+    for m in reversed(messages):
+        if isinstance(m, AIMessage):
+            return m
+    return None
+
+
+def _content_text(content) -> str:
+    """Flatten an AIMessage's content (string or list of parts) to plain text.
+
+    Reasoning parts are excluded so the numeric gate and the final answer only
+    see the model's actual answer text.
+    """
+    if isinstance(content, str):
+        return content
+    parts = []
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, str):
+                parts.append(part)
+            elif isinstance(part, dict):
+                ptype = part.get("type")
+                text = part.get("text")
+                if isinstance(text, str) and ptype in (None, "text"):
+                    parts.append(text)
+    return "".join(parts)
+
+
+def _extract_reasoning(content):
+    """Pull the reasoning trace out of an AIMessage for the thought event."""
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in ("reasoning", "thinking"):
+                text = part.get("text")
+                if isinstance(text, str) and text:
+                    return text
+    return None
+
+
+async def _emit(event_bus, event: str, data: dict) -> None:
+    try:
+        await event_bus.publish(event, data)
+    except Exception:
+        logger.warning("loop.emit | event=%s | err=emit failed", event, exc_info=True)
+
+
+def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
+    friendly = {
+        "run_sql": "Querying database",
+        "calculate": "Computing values",
+        "make_chart": "Generating chart",
+        "search_knowledge": "Searching knowledge base",
+    }
+    return friendly.get(tool_name, f"Running {tool_name}")
+
+
+def _deepest_sql(prov: dict | None) -> dict | None:
+    """Walk a provenance chain to the underlying run_sql provenance entry."""
+    seen = 0
+    while prov and seen < 10:
+        if prov.get("sql") is not None:
+            return prov
+        prov = prov.get("source_provenance")
+        seen += 1
+    return None
+
+
+def _graph_provenance(source: dict | None) -> dict | None:
+    """Resolve the provenance dict for a chart's source prior result."""
+    if not source:
+        return None
+    prov = source.get("provenance") or {}
+
+    base = _deepest_sql(prov)
+    expression = prov.get("expression")
+
+    if expression is not None and base is not None:
+        source_type = "sql+math"
+    elif expression is not None:
+        source_type = "math"
+    elif base is not None:
+        source_type = "sql"
+    else:
+        source_type = None
+
+    return {
+        "tent_id": (prov.get("tent_id") or (base or {}).get("tent_id")),
+        "tables": (prov.get("tables") or (base or {}).get("tables") or []),
+        "columns": prov.get("columns") or [],
+        "source_type": source_type,
+        "source_query": (base or {}).get("sql"),
+        "source_expression": expression,
+    }
