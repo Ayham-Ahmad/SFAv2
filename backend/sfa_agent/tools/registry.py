@@ -137,12 +137,93 @@ ADVISORY_TOOL = {
     },
 }
 
-ALL_TOOLS = [RETRIEVAL_TOOL, MATH_TOOL, GRAPH_TOOL, ADVISORY_TOOL]
+MONGO_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "run_mongo",
+        "description": (
+            "Query a MongoDB collection on a MongoDB tent. MongoDB does not speak SQL, so "
+            "this tool is the ONLY way to read data from a MongoDB source (never use run_sql "
+            "for it). Specify the collection, an operation ('find' returns matching documents, "
+            "'count' returns a single row with a 'total' column), and an optional filter as a "
+            "JSON object. Only call this when the target tent is a MongoDB database."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "tent_id": {"type": "integer"},
+                "collection": {"type": "string"},
+                "operation": {"type": "string", "enum": ["find", "count"]},
+                "filter": {"type": "object", "additionalProperties": True},
+                "limit": {"type": "integer"},
+            },
+            "required": ["tent_id", "collection"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+SELECT_TENTS_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "select_tents",
+        "description": (
+            "Re-run the database (tent) selection stage for your query. Use this "
+            "when the data you need is not in any tent you have already used, or "
+            "when the first tent selection missed a relevant database. Returns the "
+            "tent(s) most relevant to the query and makes their tables queryable."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+SELECT_TABLES_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "select_tables",
+        "description": (
+            "Re-run the table selection stage for a specific tent (database). Use "
+            "this when run_sql reports that a table or column does not exist in the "
+            "currently selected schema. Returns the tables most relevant to your "
+            "query and expands the allowed schema so you can query them next."
+        ),
+        "strict": True,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "tent_id": {"type": "integer"},
+                "query": {"type": "string"},
+            },
+            "required": ["tent_id", "query"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+ALL_TOOLS = [
+    RETRIEVAL_TOOL,
+    MATH_TOOL,
+    GRAPH_TOOL,
+    ADVISORY_TOOL,
+    MONGO_TOOL,
+    SELECT_TENTS_TOOL,
+    SELECT_TABLES_TOOL,
+]
 
 ALLOWED_BY_COMPLEXITY = {
     Complexity.LOOKUP: {"run_sql"},
     Complexity.COMPUTATION: {"run_sql", "calculate"},
-    Complexity.ANALYSIS: {"run_sql", "calculate", "make_chart", "search_knowledge"},
+    Complexity.ANALYSIS: {
+        "run_sql", "calculate", "make_chart", "search_knowledge", "run_mongo",
+        "select_tents", "select_tables",
+    },
 }
 
 

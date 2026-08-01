@@ -22,9 +22,6 @@ from langchain_groq import ChatGroq
 from ..agents.verifier import _deterministic_numeric_check
 from ..contracts import Complexity
 from ..contracts.tools import (
-    AdvisoryArgs,
-    GraphArgs,
-    MathArgs,
     RetrievalQuery,
     ToolCall,
     ToolResult,
@@ -36,7 +33,7 @@ from ..llm_client.client import (
     REASONING_MODELS,
     _classify_error,
 )
-from ..prompts.reasoning_loop import build_loop_system_prompt
+from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
 from ..tools import ToolsManager
 from ..tools.graph import _coerce_bool
 from .budget import get_budget
@@ -47,8 +44,9 @@ MAX_VERIFICATION_RETRIES = 2
 MAX_CORRECTIONS = 3
 
 QUERY_NUDGE = (
-    "You have not queried any data yet. Call run_sql, or state plainly "
-    "that you could not identify relevant tables."
+    "You have not queried any data yet. Call run_sql to retrieve data, or if "
+    "the schema does not cover your query use select_tables / select_tents to "
+    "re-select the relevant tables or databases first."
 )
 BUDGET_NUDGE = "You are running out of iterations. Focus on what you know and conclude."
 BUDGET_ANSWER_NUDGE = (
@@ -343,9 +341,13 @@ def _make_tools(ctx: RunContext) -> list:
         return _tool_result_content(result)
 
     @tool
-    async def calculate(args: MathArgs) -> str:
+    async def calculate(source_query_index: int, columns: list[str], expression: str) -> str:
         """Run a vectorized numeric expression (numexpr syntax) against columns from a previous run_sql result. To compare a row to the one before it (period-over-period), append `_prev` to the column name in both `columns` and `expression` — the `_prev` column is inferred automatically. Example: columns=["revenue"], expression="(revenue - revenue_prev) / revenue_prev * 100"."""
-        arguments = args.model_dump()
+        arguments = {
+            "source_query_index": source_query_index,
+            "columns": columns,
+            "expression": expression,
+        }
         await _emit_tool_call(ctx, "calculate", arguments)
         result = await ctx.tools_manager.execute(
             ToolCall(name="calculate", arguments=arguments),
@@ -356,9 +358,43 @@ def _make_tools(ctx: RunContext) -> list:
         return _tool_result_content(result)
 
     @tool
-    async def make_chart(args: GraphArgs) -> str:
+    async def make_chart(
+        source_query_index: int,
+        chart_type: str,
+        title: str = "",
+        x_column: str = "",
+        y_column: str = "",
+        x_label: str = "",
+        y_label: str = "",
+        label_column: str = "",
+        value_column: str = "",
+        value_columns: list[str] | None = None,
+        show_points: bool = False,
+        smooth: bool = False,
+        fill_area: bool = False,
+        stacked: bool = False,
+        horizontal: bool = False,
+        show_donut: bool = False,
+    ) -> str:
         """Generate a chart from a previous run_sql result. Parameter guide per chart_type: bar/line/area/scatter require x_column + y_column; pie requires label_column + value_column; radar requires label_column + value_columns[]. All types accept optional title, x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut."""
-        arguments = args.model_dump()
+        arguments = {
+            "source_query_index": source_query_index,
+            "chart_type": chart_type,
+            "title": title,
+            "x_column": x_column,
+            "y_column": y_column,
+            "x_label": x_label,
+            "y_label": y_label,
+            "label_column": label_column,
+            "value_column": value_column,
+            "value_columns": value_columns or [],
+            "show_points": show_points,
+            "smooth": smooth,
+            "fill_area": fill_area,
+            "stacked": stacked,
+            "horizontal": horizontal,
+            "show_donut": show_donut,
+        }
         await _emit_tool_call(ctx, "make_chart", arguments)
         result = await ctx.tools_manager.execute(
             ToolCall(name="make_chart", arguments=arguments),
@@ -370,10 +406,9 @@ def _make_tools(ctx: RunContext) -> list:
             try:
                 payload = json.loads(result.content)
                 if isinstance(payload, dict) and "error" not in payload:
-                    source_index = args.source_query_index
                     source = (
-                        ctx.prior_tool_results[source_index]
-                        if 0 <= source_index < len(ctx.prior_tool_results)
+                        ctx.prior_tool_results[source_query_index]
+                        if 0 <= source_query_index < len(ctx.prior_tool_results)
                         else None
                     )
                     payload["provenance"] = _graph_provenance(source)
@@ -383,9 +418,9 @@ def _make_tools(ctx: RunContext) -> list:
         return _tool_result_content(result)
 
     @tool
-    async def search_knowledge(args: AdvisoryArgs) -> str:
+    async def search_knowledge(query: str, category: str = "any") -> str:
         """Search institutional knowledge (macro outlook, compliance, strategy documents) via similarity search. Only call this when the question needs context beyond the company's own numbers — do not call for simple numeric lookups."""
-        arguments = args.model_dump()
+        arguments = {"query": query, "category": category}
         await _emit_tool_call(ctx, "search_knowledge", arguments)
         result = await ctx.tools_manager.execute(
             ToolCall(name="search_knowledge", arguments=arguments),
@@ -395,7 +430,58 @@ def _make_tools(ctx: RunContext) -> list:
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
-    return [run_sql, calculate, make_chart, search_knowledge]
+    @tool
+    async def run_mongo(
+        tent_id: int,
+        collection: str,
+        operation: str = "find",
+        filter: dict | None = None,
+        limit: int | None = None,
+    ) -> str:
+        """Query a MongoDB collection on a MongoDB tent. MongoDB does not speak SQL, so this tool is the ONLY way to read data from a MongoDB source — never use run_sql on one. Provide the collection, an operation ('find' returns matching documents, 'count' returns a single total), and an optional filter as a JSON object."""
+        arguments = {
+            "tent_id": tent_id,
+            "collection": collection,
+            "operation": operation,
+            "filter": filter or {},
+            "limit": limit,
+        }
+        await _emit_tool_call(ctx, "run_mongo", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="run_mongo", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def select_tents(query: str) -> str:
+        """Re-run the database (tent) selection stage for your query. Use this when the data you need is not in any tent you have already used, or when the first tent selection missed a relevant database. Returns the tent(s) most relevant to the query and makes their tables queryable."""
+        arguments = {"query": query}
+        await _emit_tool_call(ctx, "select_tents", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="select_tents", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def select_tables(tent_id: int, query: str) -> str:
+        """Re-run the table selection stage for a specific tent (database). Use this when run_sql reports that a table or column does not exist in the currently selected schema. Returns the tables most relevant to your query and expands the allowed schema so you can query them next."""
+        arguments = {"tent_id": tent_id, "query": query}
+        await _emit_tool_call(ctx, "select_tables", arguments)
+        result = await ctx.tools_manager.execute(
+            ToolCall(name="select_tables", arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    return [run_sql, calculate, make_chart, search_knowledge, run_mongo, select_tents, select_tables]
 
 
 async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> None:
@@ -404,6 +490,9 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
         if result.error:
             ctx.sql_errored = True
         elif result.row_count and result.row_count > 0:
+            ctx.successful_retrieval = True
+    elif result.name == "run_mongo":
+        if result.error is None and result.row_count and result.row_count > 0:
             ctx.successful_retrieval = True
 
     if ctx.event_bus is not None:
@@ -419,7 +508,7 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
         await _emit(ctx.event_bus, "tool_result", summary)
 
     if result.error is None:
-        if result.name == "run_sql":
+        if result.name in ("run_sql", "run_mongo"):
             for qr, prov in zip(result.raw_data or [], result.provenance or []):
                 ctx.prior_tool_results.append({
                     "data": qr.get("data", []),
@@ -512,6 +601,7 @@ async def run_reasoning_agent(
     allowed_tables: dict[int, list[str]] | None = None,
     event_bus=None,
     stop_check=None,
+    connected_tents: list[dict] | None = None,
     model_factory=None,
 ) -> tuple[str, list[dict], bool]:
     """create_agent-based twin of run_loop() with the same return contract."""
@@ -522,6 +612,8 @@ async def run_reasoning_agent(
         vector_db=vector_db,
         schema_cache=schema_cache or {},
         allowed_tables=allowed_tables,
+        client=client,
+        connected_tents=connected_tents,
     )
     ctx = RunContext(
         tools_manager=tools_manager,
@@ -535,6 +627,7 @@ async def run_reasoning_agent(
         schema_context=schema_context,
         plan_steps=plan or "",
         complexity=complexity.value,
+        dialect_notes=build_dialect_notes(schema_cache),
     )
 
     tier = client.reasoning_tier
@@ -649,6 +742,9 @@ def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
         "calculate": "Computing values",
         "make_chart": "Generating chart",
         "search_knowledge": "Searching knowledge base",
+        "run_mongo": "Querying MongoDB",
+        "select_tents": "Selecting relevant databases",
+        "select_tables": "Selecting relevant tables",
     }
     return friendly.get(tool_name, f"Running {tool_name}")
 

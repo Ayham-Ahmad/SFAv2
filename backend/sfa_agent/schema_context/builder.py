@@ -1,6 +1,16 @@
 import re
 from collections import Counter
 
+SCHEMA_META_KEYS = {"dialect", "db_type"}
+
+
+def tent_tables(entry: dict) -> dict:
+    """Return the real tables of a schema-cache entry, dropping meta keys
+    (``dialect`` / ``db_type``) that are stored alongside the tables."""
+    if not isinstance(entry, dict):
+        return {}
+    return {k: v for k, v in entry.items() if k not in SCHEMA_META_KEYS}
+
 
 def build_schema_context(
     schema: dict[int, dict],
@@ -9,11 +19,20 @@ def build_schema_context(
 ) -> str:
     blocks = []
     used = 0
+    # Dedup: when the same table is re-selected (Phase 4), append once instead
+    # of repeating its block.
+    seen_tables: set[tuple[int, str]] = set()
 
     for tent_id in sorted(schema.keys()):
-        ranked = rank_tables_by_relevance(schema[tent_id], query)
+        entry = schema[tent_id] if isinstance(schema.get(tent_id), dict) else {}
+        db_label = _db_label(entry)
+        ranked = rank_tables_by_relevance(tent_tables(entry), query)
         for table in ranked:
-            block = _render_table_block(tent_id, table)
+            key = (tent_id, table["name"])
+            if key in seen_tables:
+                continue
+            seen_tables.add(key)
+            block = _render_table_block(tent_id, table, db_label)
             cost = _estimate_tokens(block)
             if used + cost > token_budget:
                 continue
@@ -65,7 +84,20 @@ def _extract_keywords(query: str) -> list[str]:
     return [t for t in tokens if t not in stop_words and len(t) > 1]
 
 
-def _render_table_block(tent_id: int, table: dict) -> str:
+def _db_label(entry: dict) -> str:
+    """Human label for a tent's database type, e.g. \"db: mongodb\"."""
+    if not isinstance(entry, dict):
+        return ""
+    db_type = entry.get("db_type")
+    dialect = entry.get("dialect")
+    if db_type:
+        return f"db: {db_type}"
+    if dialect:
+        return f"db: {dialect}"
+    return ""
+
+
+def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
     name = table["name"]
     info = table["info"]
     if isinstance(info, dict):
@@ -78,9 +110,14 @@ def _render_table_block(tent_id: int, table: dict) -> str:
         cols = []
         row_count = None
 
-    lines = [f"Table: {name} (tent {tent_id})"]
+    lines = [f"Table: {name} (tent {tent_id}"]
+    extras = []
+    if db_label:
+        extras.append(db_label)
     if row_count is not None:
-        lines[0] = lines[0].rstrip(")") + f", ~{row_count} rows)"
+        extras.append(f"~{row_count} rows")
+    if extras:
+        lines[0] = lines[0] + ", " + ", ".join(extras) + ")"
     if cols:
         lines.append("  Columns:")
         for c in cols:

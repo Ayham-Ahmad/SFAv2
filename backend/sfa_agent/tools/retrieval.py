@@ -23,12 +23,23 @@ async def execute_retrieval(
         raw_sql = q["sql"]
         dialect = _resolve_dialect(tent_id, schema_cache)
         table_allowlist = allowed_tables.get(tent_id)
+        tent_schema = schema_cache.get(tent_id, {})
+
+        if isinstance(tent_schema, dict) and tent_schema.get("db_type") == "mongodb":
+            return {
+                "query_index": i,
+                "error": (
+                    f"Tent {tent_id} is a MongoDB source; MongoDB does not speak SQL. "
+                    "Use the run_mongo tool instead."
+                ),
+                "fixes_applied": [],
+            }
 
         try:
             validated = validate_and_fix(
                 raw_sql,
                 dialect=dialect,
-                schema=schema_cache.get(tent_id, {}),
+                schema=tent_schema,
                 allowed_tables=table_allowlist,
             )
             executed = validated.executed_sql

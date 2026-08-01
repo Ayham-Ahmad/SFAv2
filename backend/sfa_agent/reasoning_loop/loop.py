@@ -7,7 +7,7 @@ from ..llm_client.client import REASONING_EFFORT_MAP
 from ..tools import ToolsManager, get_allowed_tools
 from ..tools.manager import ToolCall, ToolResult
 from ..contracts import Complexity
-from ..prompts.reasoning_loop import build_loop_system_prompt
+from ..prompts.reasoning_loop import build_loop_system_prompt, build_dialect_notes
 from ..agents.verifier import _deterministic_numeric_check
 from .state import LoopState
 from .budget import should_continue, get_budget
@@ -16,6 +16,19 @@ from .repetition_guard import RepetitionGuard
 logger = logging.getLogger("sfa.loop")
 
 MAX_VERIFICATION_RETRIES = 2
+
+QUERY_NUDGE = (
+    "You have not queried any data yet. Call run_sql to retrieve data, or if "
+    "the schema does not cover your query use select_tables / select_tents to "
+    "re-select the relevant tables or databases first."
+)
+
+SQL_ERROR_NUDGE = (
+    "Your last SQL query failed — the requested table or column is not in the "
+    "currently selected schema. Do not conclude the data does not exist yet: "
+    "call select_tables (for that tent) or select_tents (to widen the database "
+    "selection) to expand the schema, then retry with corrected SQL."
+)
 
 
 def _deepest_sql(prov: dict | None) -> dict | None:
@@ -77,6 +90,7 @@ async def run_loop(
     allowed_tables: dict[int, list[str]] | None = None,
     event_bus=None,
     stop_check=None,
+    connected_tents: list[dict] | None = None,
 ) -> tuple[str, list[dict], bool]:
     logger.info("loop.start | complexity=%s", complexity.value)
 
@@ -85,6 +99,7 @@ async def run_loop(
         schema_context=schema_context,
         plan_steps=plan or "",
         complexity=complexity.value,
+        dialect_notes=build_dialect_notes(schema_cache),
     )
 
     tools_manager = ToolsManager(
@@ -92,6 +107,8 @@ async def run_loop(
         vector_db=vector_db,
         schema_cache=schema_cache or {},
         allowed_tables=allowed_tables,
+        client=client,
+        connected_tents=connected_tents,
     )
 
     state = LoopState(
@@ -127,7 +144,7 @@ async def run_loop(
             if state.iteration > soft_point and not state.any_successful_retrieval:
                 response = await _force_tool_call(
                     client, state.messages, reasoning_effort,
-                    "You have not queried any data yet. Call run_sql, or state plainly that you could not identify relevant tables.",
+                    QUERY_NUDGE,
                 )
             elif state.iteration >= ceiling and complexity != Complexity.LOOKUP:
                 response = await _force_tool_call(
@@ -188,13 +205,21 @@ async def run_loop(
             )
 
             if state.sql_errored and not state.successful_retrieval:
-                logger.info("loop.sql_errored | iter=%d | stopping", state.iteration)
-                state.final_answer = (
-                    "I tried to query the database but the requested column or table "
-                    "does not exist in the available schema. Please check the column "
-                    "names and try again."
-                )
-                return state.final_answer, state.prior_tool_results, False
+                # Phase 4: no longer a hard stop. The model may still recover by
+                # calling select_tables / select_tents to widen the schema and
+                # retrying; the budget + repetition guard + structural gate still
+                # bound the loop.
+                logger.info("loop.sql_errored | iter=%d | advising schema expansion", state.iteration)
+                if not any(
+                    isinstance(m, dict) and m.get("role") == "user"
+                    and m.get("content", "").startswith("Your last SQL query failed")
+                    for m in state.messages
+                ):
+                    state.messages.append({
+                        "role": "user",
+                        "content": SQL_ERROR_NUDGE,
+                    })
+                continue
         else:
             if not state.any_successful_retrieval:
                 logger.info("loop.structural_block | iter=%d | model answered without any data", state.iteration)
@@ -428,5 +453,8 @@ def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
         "calculate": "Computing values",
         "make_chart": "Generating chart",
         "search_knowledge": "Searching knowledge base",
+        "run_mongo": "Querying MongoDB",
+        "select_tents": "Selecting relevant databases",
+        "select_tables": "Selecting relevant tables",
     }
     return friendly.get(tool_name, f"Running {tool_name}")

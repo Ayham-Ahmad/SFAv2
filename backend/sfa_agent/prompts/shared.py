@@ -15,6 +15,10 @@ LOOP_RULES = """## Rules
 - Do not call search_knowledge for simple numeric lookups.
 - If a tool result contains an "error" field, read it and adjust your next
   call — do not repeat the exact same call.
+- If run_sql reports a table or column that does not exist in the currently
+  selected schema, do NOT conclude the data is missing. Call select_tables (for
+  that tent) or select_tents (to widen the database selection) to expand the
+  schema, then retry the query.
 - When calling tools, emit boolean parameters as JSON literals `true` or
   `false` (never `True` / `False`, never quotes around them). Omit optional
   boolean parameters you do not need instead of passing `false`."""

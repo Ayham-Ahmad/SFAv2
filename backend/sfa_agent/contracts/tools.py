@@ -40,6 +40,23 @@ class AdvisoryArgs(BaseModel):
     category: str  # "macro" | "compliance" | "strategy" | "any"
 
 
+class MongoArgs(BaseModel):
+    tent_id: int
+    collection: str
+    operation: str = "find"  # "find" | "count"
+    filter: dict = Field(default_factory=dict)
+    limit: int | None = None
+
+
+class SelectTentsArgs(BaseModel):
+    query: str
+
+
+class SelectTablesArgs(BaseModel):
+    tent_id: int
+    query: str
+
+
 class ToolCall(BaseModel):
     name: str
     arguments: dict

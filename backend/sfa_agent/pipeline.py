@@ -8,7 +8,7 @@ from .llm_client import LLMClient
 from .agents import run_guard, run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
 from .reasoning_loop import run_loop
 from .reasoning_loop.agent_loop import run_reasoning_agent
-from .schema_context import build_schema_context
+from .schema_context import build_schema_context, tent_tables
 from .contracts import Complexity, Intent, SSEEvent
 from .streaming import EventBus
 
@@ -72,26 +72,30 @@ async def run_pipeline(
         # ── Stage 4: Tables ─────────────────────────────────────────────────
         await _emit(event_bus, "step", {"stage": "tables", "label": "Identifying relevant tables"})
         selected_schema = {
-            tid: schema_cache.get(tid, {})
+            tid: tent_tables(schema_cache.get(tid, {}))
             for tid in tents_result.tent_ids
         }
         tables_result = await run_tables(client, user_query, selected_schema)
         await _emit(event_bus, "tables", tables_result.model_dump())
 
-        # Filter schema down to selected tables
+        # Filter schema down to selected tables, keeping each tent's db meta
+        # (dialect / db_type) so the model knows what kind of database it is.
         filtered_schema = {}
+        selected_tables = {}
         for tent_id, table_names in tables_result.tables.items():
             full = schema_cache.get(tent_id, {})
-            filtered_schema[tent_id] = {
-                name: full[name] for name in table_names if name in full
-            }
+            if not isinstance(full, dict):
+                full = {}
+            tables = {name: full[name] for name in table_names if name in full}
+            entry = dict(tables)
+            entry["dialect"] = full.get("dialect", "sqlite")
+            entry["db_type"] = full.get("db_type")
+            filtered_schema[tent_id] = entry
+            selected_tables[tent_id] = list(tables.keys())
 
         # Per-tent table allowlist threaded into the loop's run_sql boundary so
         # the model can only query tables the Tables stage selected.
-        allowed_tables = {
-            tent_id: list(tables.keys())
-            for tent_id, tables in filtered_schema.items()
-        }
+        allowed_tables = selected_tables
 
         schema_context = build_schema_context(filtered_schema, user_query)
 
@@ -149,6 +153,7 @@ async def run_pipeline(
                 allowed_tables=allowed_tables,
                 event_bus=event_bus,
                 stop_check=stop_check,
+                connected_tents=connected_tents,
             )
         else:
             final_answer, prior_tool_results, model_exhausted = await run_loop(
@@ -164,6 +169,7 @@ async def run_pipeline(
                 allowed_tables=allowed_tables,
                 event_bus=event_bus,
                 stop_check=stop_check,
+                connected_tents=connected_tents,
             )
         generated_graphs = _drain_graphs(graph_queue)
         await _emit(event_bus, "thought", {"iteration": 0, "text": f"Loop completed in {time.monotonic() - loop_start:.1f}s"})

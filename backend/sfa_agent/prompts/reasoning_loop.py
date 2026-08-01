@@ -28,10 +28,9 @@ def build_loop_system_prompt(
     schema_context: str,
     plan_steps: str = "",
     complexity: str = "ANALYSIS",
-    dialect: str = "",
+    dialect_notes: str = "",
 ) -> str:
-    dialect_line = get_dialect_notes(dialect)
-    dialect_block = f"## Dialect notes\n{dialect_line}" if dialect_line else ""
+    dialect_block = f"## Dialect notes\n{dialect_notes}" if dialect_notes else ""
     return SYSTEM_PROMPT_TEMPLATE.format(
         company_name=company_name,
         DATA_INTEGRITY_OATH=DATA_INTEGRITY_OATH,
@@ -42,6 +41,24 @@ def build_loop_system_prompt(
         LOOP_RULES=LOOP_RULES,
         few_shot=_get_few_shot(complexity),
     )
+
+
+def build_dialect_notes(schema_cache: dict | None) -> str:
+    """Compose SQL dialect guidance for every distinct dialect in the workspace.
+
+    The model must know whether it is writing SQLite, MySQL, or Postgres SQL so
+    its queries survive validation and reach the right driver intact.
+    """
+    dialects: list[str] = []
+    for entry in (schema_cache or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        dialect = entry.get("dialect")
+        if dialect and dialect not in dialects:
+            dialects.append(dialect)
+    notes = [get_dialect_notes(d) for d in dialects]
+    notes = [n for n in notes if n]
+    return "; ".join(notes)
 
 
 LOOKUP_EXAMPLE = """
