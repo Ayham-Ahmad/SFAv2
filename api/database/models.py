@@ -150,6 +150,7 @@ class ModelConfig(Base):
     context_window = Column(Integer, default=0)
     plans = Column(JSON, default=list)
     active = Column(Boolean, default=True)
+    role = Column(String, default="")
     is_guard_model = Column(Boolean, default=False)
     is_intent_model = Column(Boolean, default=False)
     guard_score_threshold = Column(Float, default=0.5)

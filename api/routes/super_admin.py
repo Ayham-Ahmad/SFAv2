@@ -235,18 +235,6 @@ async def delete_model(
     return create_response(True, "Model deleted.")
 
 
-@router.patch("/models/{config_id}/set-guard")
-async def set_guard_model(
-    config_id: int,
-    current_user: User = Depends(check_super_admin_access),
-    db: Session = Depends(get_db),
-):
-    model, error = ModelConfigCRUD.set_guard_model(db, config_id)
-    if error:
-        raise HTTPException(status_code=400, detail=error)
-    return model
-
-
 @router.patch("/models/{config_id}/set-intent")
 async def set_intent_model(
     config_id: int,

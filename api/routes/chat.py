@@ -9,8 +9,9 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from api.deps import get_db, get_current_active_user
-from api.constants import AIModel
+from api.constants import AIModel, UserRole, MODEL_ROLE_TESTING
 from api.database.models import User
+from api.database.database import SessionLocal
 from api.database.schemas import ChatRequest, InteractionCreate, Performance
 from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, NotificationCRUD, TentCRUD
 from api.database.events.graphs_events import GraphsCRUD
@@ -21,6 +22,7 @@ from backend.sfa_agent.llm_client import LLMClient
 from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 from backend.sfa_agent.llm_client.models import ModelTier
 from backend.sfa_agent.pipeline import run_pipeline
+from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
 from api.config import settings
 
@@ -30,33 +32,41 @@ router = APIRouter(prefix="/api/chat", tags=["Chat"])
 templates = Jinja2Templates(directory="frontend/templates")
 
 
-def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False) -> tuple[ModelTier, ModelTier, ModelTier]:
-    active = ModelConfigCRUD.get_active_for_plan(db, plan)
+def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False, candidate_models=None) -> tuple[ModelTier, ModelTier]:
+    if local_llm_enabled:
+        return ModelTier(primary=LOCAL_MODEL_ID), ModelTier(primary=LOCAL_MODEL_ID)
+
+    active = candidate_models if candidate_models is not None else ModelConfigCRUD.get_active_for_plan(db, plan)
     sorted_models = sorted(active, key=lambda m: m.context_window, reverse=True)
+    sorted_models = [m for m in sorted_models if m.model_id != LOCAL_MODEL_ID]
 
     if not sorted_models:
         raise RuntimeError(f"No active models found for plan '{plan}'. Seed model_configs first.")
 
-    if not local_llm_enabled:
-        sorted_models = [m for m in sorted_models if m.model_id != LOCAL_MODEL_ID]
-
-    if not sorted_models:
-        raise RuntimeError(f"No usable models found for plan '{plan}' with local LLM disabled. Seed model_configs first.")
-
     reasoning_ids = [m.model_id for m in sorted_models]
     reasoning_tier = ModelTier(primary=reasoning_ids[0], fallbacks=reasoning_ids[1:])
-
-    guard_rec = ModelConfigCRUD.get_guard_model(db)
-    if not guard_rec:
-        raise RuntimeError("No guard model configured. Set one via admin settings.")
-    guard_tier = ModelTier(primary=guard_rec.model_id)
 
     intent_rec = ModelConfigCRUD.get_intent_model(db)
     if not intent_rec:
         raise RuntimeError("No intent model configured. Set one via admin settings.")
     class_tier = ModelTier(primary=intent_rec.model_id)
 
-    return reasoning_tier, class_tier, guard_tier
+    return reasoning_tier, class_tier
+
+
+def _build_local_llm_model_factory(local_llm_config: dict | None):
+    from backend.sfa_agent.reasoning_loop.agent_loop import _build_chat_model
+
+    def factory(model_id, *, api_key, reasoning_effort, max_tokens):
+        return _build_chat_model(
+            model_id,
+            api_key=api_key,
+            reasoning_effort=reasoning_effort,
+            max_tokens=max_tokens,
+            local_llm_config=local_llm_config,
+        )
+
+    return factory
 
 
 def _build_graph_payload(chart_data: dict) -> dict:
@@ -164,14 +174,28 @@ async def chat_endpoint(
     plan = company.plan or "free"
     local_llm_config = (company.settings or {}).get("local_llm_config") if company.settings else None
     local_llm_enabled = bool((local_llm_config or {}).get("enabled", False))
+    is_super_admin = current_user.role == UserRole.SUPERADMIN
 
-    active_models = ModelConfigCRUD.get_active_for_plan(db, plan)
-    if not local_llm_enabled:
-        active_models = [m for m in active_models if m.model_id != LOCAL_MODEL_ID]
-    allowed_ids = [m.model_id for m in active_models]
-
-    sorted_models = sorted(active_models, key=lambda m: m.context_window, reverse=True)
+    if is_super_admin:
+        cloud_models = [m for m in ModelConfigCRUD.get_superadmin_usable(db) if m.model_id != LOCAL_MODEL_ID]
+    else:
+        active_models = ModelConfigCRUD.get_active_for_plan(db, plan)
+        cloud_models = [m for m in active_models if m.model_id != LOCAL_MODEL_ID]
+    sorted_models = sorted(cloud_models, key=lambda m: m.context_window, reverse=True)
     fallback_model_ids = [m.model_id for m in sorted_models]
+
+    allowed_ids = list(fallback_model_ids)
+    local_available = False
+    if local_llm_enabled:
+        local_row = ModelConfigCRUD.get_by_model_id(db, LOCAL_MODEL_ID)
+        if is_super_admin:
+            local_available = bool(local_row and (local_row.active or local_row.role == MODEL_ROLE_TESTING))
+        else:
+            local_available = bool(
+                local_row and local_row.active and isinstance(local_row.plans, list) and plan in local_row.plans
+            )
+        if local_available:
+            allowed_ids.append(LOCAL_MODEL_ID)
 
     selected_model = payload.model if payload.model in allowed_ids else None
 
@@ -182,6 +206,8 @@ async def chat_endpoint(
             message=f"Model '{payload.model}' not found in plan '{plan}'. Auto-selected '{selected_model}' instead.",
             level="warning",
         )
+
+    use_local = local_available and selected_model == LOCAL_MODEL_ID
 
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if not session:
@@ -198,18 +224,19 @@ async def chat_endpoint(
     event_log = []
 
     client = LLMClient(api_key=settings.GROQ_API_KEY, local_llm_config=local_llm_config)
-    reasoning_tier, class_tier, guard_tier = _build_tiers_from_db(db, plan, local_llm_enabled=local_llm_enabled)
+    reasoning_tier, class_tier = _build_tiers_from_db(
+        db, plan, local_llm_enabled=use_local, candidate_models=sorted_models
+    )
 
-    if selected_model:
+    if not use_local:
         all_ids = [m.model_id for m in sorted_models]
         reordered = [selected_model] + [m for m in all_ids if m != selected_model]
         reasoning_tier = ModelTier(primary=selected_model, fallbacks=reordered[1:])
 
+    model_factory = _build_local_llm_model_factory(local_llm_config) if use_local else None
+
     client.reasoning_tier = reasoning_tier
     client.classification_tier = class_tier
-    client.guard_tier = guard_tier
-    guard_rec = ModelConfigCRUD.get_guard_model(db)
-    client.guard_score_threshold = guard_rec.guard_score_threshold if guard_rec else 0.5
     tent_ids = [t.db_id for t in connected]
     schema_cache = build_schema_cache(db, company.company_id, tent_ids)
     data_mining = AgentDataMining(db, company.company_id)
@@ -226,8 +253,27 @@ async def chat_endpoint(
             event_log.append({"type": "user_message", "message": payload.message})
 
             def _check_stop():
-                s = SessionCRUD.get_active_by_user(db, current_user.user_id)
-                return s and s.stop_signal
+                # A dedicated short-lived session reads the flag FRESH every
+                # call: the request-scoped `db` caches the Session row in its
+                # identity map, so it would never see the flag the /stop
+                # endpoint's session commits.
+                check_db = SessionLocal()
+                try:
+                    return SessionCRUD.stop_requested(check_db, current_user.user_id)
+                finally:
+                    check_db.close()
+
+            last_stop_check = time.monotonic() - 10.0
+
+            def _should_check_stop() -> bool:
+                nonlocal last_stop_check
+                now = time.monotonic()
+                if now - last_stop_check < 1.0:
+                    return False
+                last_stop_check = now
+                return True
+
+            stopped = False
 
             yield "retry: 3000\n\n"
 
@@ -243,10 +289,11 @@ async def chat_endpoint(
                     event_bus=event_bus,
                     session_id=str(session.session_id),
                     stop_check=_check_stop,
+                    model_factory=model_factory,
                 )
             )
 
-            PING_INTERVAL = 15
+            PING_INTERVAL = 2
             live_step_counts: dict[str, int] = {}
             tag_queue: deque[dict] = deque()
 
@@ -254,6 +301,9 @@ async def chat_endpoint(
                 try:
                     msg = await asyncio.wait_for(event_bus_sub.get(), timeout=PING_INTERVAL)
                 except asyncio.TimeoutError:
+                    if _should_check_stop() and _check_stop():
+                        stopped = True
+                        break
                     yield ": ping\n\n"
                     continue
 
@@ -289,6 +339,10 @@ async def chat_endpoint(
                 else:
                     yield f"data: {json.dumps(flat)}\n\n"
 
+                if _should_check_stop() and _check_stop():
+                    stopped = True
+                    break
+
         except GeneratorExit:
             if pipeline_task and not pipeline_task.done():
                 pipeline_task.cancel()
@@ -312,8 +366,26 @@ async def chat_endpoint(
 
         if pipeline_task is None:
             answer_text, graph_data = "", []
+        elif stopped and not pipeline_task.done():
+            pipeline_task.cancel()
+            try:
+                await pipeline_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                logger.debug("chat.stop | pipeline cancellation error", exc_info=True)
+            answer_text = STOPPED_ANSWER
+            graph_data = []
+            tracemalloc.stop()
         else:
             answer_text, graph_data = await pipeline_task
+            if stopped:
+                answer_text = STOPPED_ANSWER
+
+        if stopped:
+            event_log.append({"type": STOPPED_EVENT, "message": STOPPED_ANSWER})
+            yield f"data: {json.dumps({'type': STOPPED_EVENT, 'message': STOPPED_ANSWER})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
         model_used_dict, total_calls = client.get_usage_summary()
         for model_id, counts in model_used_dict.items():

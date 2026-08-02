@@ -5,6 +5,8 @@ class UserRole(str, Enum):
     ADMIN = "admin"
     MANAGER = "manager"
 
+MODEL_ROLE_TESTING = "testing"
+
 class TableName(str, Enum):
     USERS = "users"
     COMPANIES = "companies"
@@ -20,7 +22,6 @@ class AIModel(str, Enum):
     QWEN_3_27B = r"qwen/qwen3.6-27b"
     GPT_OSS_20B = r"openai/gpt-oss-20b"
     LOCAL_LLM = "local-llm"
-    LLAMA_GUARD_86M = r"meta-llama/llama-prompt-guard-2-86m"
     # Deprecated — kept for backwards compat with existing DB rows
     LLAMA_33_70B = r"llama-3.3-70b-versatile"
     LLAMA_31_8B = r"llama-3.1-8b-instant"

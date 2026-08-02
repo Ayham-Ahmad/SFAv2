@@ -20,7 +20,3 @@ CLASSIFICATION_TIER_B = ModelTier(
     primary="openai/gpt-oss-20b",
     fallbacks=["openai/gpt-oss-120b"],
 )
-
-GUARD_TIER_C = ModelTier(
-    primary="meta-llama/llama-prompt-guard-2-86m",
-)

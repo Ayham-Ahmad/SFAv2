@@ -18,6 +18,7 @@ class ModelConfigCreate(BaseSchema):
     context_window: int = Field(default=0, ge=0, le=MAX_CONTEXT_WINDOW)
     plans: list = Field(default_factory=lambda: ["free", "pro", "ultra"])
     active: bool = True
+    role: str = ""
 
 
 class ModelConfigUpdate(BaseSchema):
@@ -28,7 +29,7 @@ class ModelConfigUpdate(BaseSchema):
     context_window: Optional[int] = Field(None, ge=0, le=MAX_CONTEXT_WINDOW)
     plans: Optional[list] = None
     active: Optional[bool] = None
-    guard_score_threshold: Optional[float] = Field(None, ge=0, le=1)
+    role: Optional[str] = None
 
 
 class ModelConfigOut(BaseSchema):
@@ -41,9 +42,8 @@ class ModelConfigOut(BaseSchema):
     context_window: int
     plans: list
     active: bool
-    is_guard_model: bool
+    role: str
     is_intent_model: bool
-    guard_score_threshold: float
     added_at: datetime
     total_tokens_used: int
     total_api_calls: int

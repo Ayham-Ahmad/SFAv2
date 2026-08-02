@@ -4,6 +4,8 @@ declare const Chart: any;
 declare const marked: { parse(text: string, options?: { breaks?: boolean; gfm?: boolean }): string; };
 
 let isProcessing = false;
+let stopController: AbortController | null = null;
+let stopRequested = false;
 let charts: any[] = [];
 let graphBuffer: any[] = [];
 let hasDatabases = false;
@@ -52,6 +54,11 @@ function setProcessing(v: boolean) {
     if (sendBtn) sendBtn.disabled = v;
     if (stopBtn) (stopBtn as HTMLElement).style.display = v ? "flex" : "none";
     if (input) input.disabled = v;
+    if (!v) {
+        stopRequested = false;
+        stopController = null;
+        if (stopBtn) (stopBtn as HTMLElement).textContent = "\u25A0";
+    }
 }
 
 function hideEmpty() {
@@ -750,8 +757,10 @@ async function sendMessage() {
     setProcessing(true);
     setStatus("Processing...", true);
     loadingRemoved = false;
+    stopRequested = false;
     trackingHistory = [];
     renderLoading();
+    stopController = new AbortController();
 
     try {
         const res = await fetch("/api/chat", {
@@ -759,6 +768,7 @@ async function sendMessage() {
             credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message: text, model: selectedModel }),
+            signal: stopController.signal,
         });
 
         if (!(window as any).requireAuth(res)) return;
@@ -816,6 +826,10 @@ async function sendMessage() {
                         loadSavedGraphs();
                     } else if (event.type === "done") {
                         finalizeTrackingTag();
+                    } else if (event.type === "stopped") {
+                        removeLoading();
+                        finalizeTrackingTag();
+                        renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
                     } else if (event.type === "error") {
                         finalizeTrackingTag();
                         const code = event.code || "";
@@ -830,7 +844,11 @@ async function sendMessage() {
     } catch {
         removeLoading();
         finalizeTrackingTag();
-        renderError("Network error. Please try again.");
+        if (stopRequested) {
+            renderStepLine("STOPPED", "system", "Generation stopped by user.");
+        } else {
+            renderError("Network error. Please try again.");
+        }
     }
 
     setProcessing(false);
@@ -838,6 +856,10 @@ async function sendMessage() {
 }
 
 async function stopGeneration() {
+    if (!isProcessing || stopRequested) return;
+    stopRequested = true;
+    const stopBtn = document.getElementById("chat_stop_btn");
+    if (stopBtn) (stopBtn as HTMLElement).textContent = "Stopping...";
     try {
         const res = await fetch("/api/chat/stop", {
             method: "POST",
@@ -845,6 +867,7 @@ async function stopGeneration() {
         });
         (window as any).requireAuth(res);
     } catch { /* ignore */ }
+    if (stopController) stopController.abort();
 }
 
 async function populateModelSelector() {

@@ -5,13 +5,14 @@ import logging
 
 from .exceptions import LocalLLMError, HardLLMError, AgentCorrectableError, AgentError
 from .llm_client import LLMClient
-from .agents import run_guard, run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
+from .agents import run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup
 from .reasoning_loop import run_loop
 from .reasoning_loop.agent_loop import run_reasoning_agent
 from .schema_context import build_schema_context, tent_tables
 from .contracts import Complexity, Intent, SSEEvent
 from .streaming import EventBus
 from .metrics import metrics
+from .constants import STOPPED_ANSWER
 
 logger = logging.getLogger("sfa.pipeline")
 
@@ -35,6 +36,7 @@ async def run_pipeline(
     event_bus: EventBus | None = None,
     session_id: str | None = None,
     stop_check=None,
+    model_factory=None,
 ) -> tuple[str, list[dict]]:
     if event_bus is None:
         event_bus = EventBus()
@@ -47,16 +49,20 @@ async def run_pipeline(
         "query_echo": user_query,
     })
 
-    try:
-        # ── Stage 1: Guard ──────────────────────────────────────────────────
-        guard_result = await run_guard(client, user_query)
-        metrics.inc("pipeline_stage_guard", {"result": "passed" if guard_result.is_safe else "blocked"})
-        if not guard_result.is_safe:
-            await _emit(event_bus, "error", {"code": "BLOCKED", "message": "Query rejected by safety guard."})
-            await _emit(event_bus, "done", {})
-            return "I cannot process this request.", []
+    def stopped():
+        if stop_check is None:
+            return False
+        try:
+            return bool(stop_check())
+        except Exception:
+            return False
 
-        # ── Stage 2: Intent ─────────────────────────────────────────────────
+    try:
+        if stopped():
+            logger.info("pipeline.stopped | duration=%.1fs | stage=start", time.monotonic() - start)
+            return STOPPED_ANSWER, []
+
+        # ── Stage 1: Intent ────────────────────────────────────────────────
         intent_result = await run_intent(client, user_query)
         metrics.inc("pipeline_stage_intent", {"intent": intent_result.intent.value})
 
@@ -65,6 +71,10 @@ async def run_pipeline(
             await _emit(event_bus, "answer", {"text": answer, "verified": True})
             await _emit(event_bus, "done", {})
             return answer, []
+
+        if stopped():
+            logger.info("pipeline.stopped | duration=%.1fs | stage=intent", time.monotonic() - start)
+            return STOPPED_ANSWER, []
 
         # NONE never reaches the pipeline (intent agent always returns a real
         # complexity); LOOKUP is the safe fallback for anything unexpected.
@@ -114,6 +124,10 @@ async def run_pipeline(
         allowed_tables = selected_tables
 
         schema_context = build_schema_context(filtered_schema, user_query)
+
+        if stopped():
+            logger.info("pipeline.stopped | duration=%.1fs | stage=tables", time.monotonic() - start)
+            return STOPPED_ANSWER, []
 
         # ── Stage 5a: LOOKUP shortcut ──────────────────────────────────────
         if complexity == Complexity.LOOKUP:
@@ -171,6 +185,7 @@ async def run_pipeline(
                 event_bus=event_bus,
                 stop_check=stop_check,
                 connected_tents=connected_tents,
+                model_factory=model_factory,
             )
         else:
             final_answer, prior_tool_results, model_exhausted = await run_loop(
@@ -203,6 +218,10 @@ async def run_pipeline(
             await _emit(event_bus, "done", {})
             return final_answer, generated_graphs
 
+        if stopped():
+            logger.info("pipeline.stopped | duration=%.1fs | stage=post-loop", time.monotonic() - start)
+            return STOPPED_ANSWER, generated_graphs
+
         # ── Stage 7: Verifier ───────────────────────────────────────────────
         await _emit(event_bus, "step", {"stage": "verifier", "label": "Verifying answer"})
         verifier_result = await run_verifier(
@@ -211,6 +230,7 @@ async def run_pipeline(
             proposed_answer=final_answer,
             tool_outputs=prior_tool_results,
             complexity=complexity,
+            charts=generated_graphs,
         )
         # Verifier is advisory: it never rewrites the answer text. Hallucinated
         # numbers are caught inline by the loop's deterministic exit gate
@@ -235,7 +255,7 @@ async def run_pipeline(
         return final_answer, generated_graphs
 
     except LocalLLMError as e:
-        await _emit(event_bus, "error", {"code": "LOCAL_LLM_FAILED", "message": str(e)})
+        await _emit(event_bus, "error", {"code": e.code, "message": str(e)})
         await _emit(event_bus, "done", {})
         return str(e), []
     except (HardLLMError, AgentCorrectableError, AgentError) as e:

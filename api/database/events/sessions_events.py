@@ -72,3 +72,14 @@ class SessionCRUD:
             db.commit()
             return True
         return False
+
+    @staticmethod
+    def stop_requested(db: Session, user_id: int) -> bool:
+        # populate_existing() forces a fresh read even if this session already
+        # cached the row in its identity map (otherwise the flag set by the
+        # /stop endpoint's own session would never be observed).
+        session_record = db.query(SessionModel).filter(
+            SessionModel.user_id == user_id,
+            SessionModel.is_active == True
+        ).populate_existing().first()
+        return bool(session_record and session_record.stop_requested)

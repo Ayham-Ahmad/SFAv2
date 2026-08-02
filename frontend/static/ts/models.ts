@@ -10,9 +10,7 @@ interface ModelConfig {
   context_window: number;
   plans: string[];
   active: boolean;
-  is_guard_model: boolean;
   is_intent_model: boolean;
-  guard_score_threshold: number;
   added_at: string;
 }
 
@@ -22,13 +20,10 @@ const modal = document.getElementById("model_modal") as HTMLElement | null;
 const modalTitle = document.getElementById("modal_title") as HTMLElement | null;
 const form = document.getElementById("model_form") as HTMLFormElement | null;
 const cancelBtn = document.getElementById("modal_cancel_btn") as HTMLButtonElement | null;
-const guardCheck = document.getElementById("field_is_guard_model") as HTMLInputElement | null;
 const intentCheck = document.getElementById("field_is_intent_model") as HTMLInputElement | null;
-const thresholdGroup = document.getElementById("threshold_group") as HTMLElement | null;
 const planCheckboxes = () => form?.querySelectorAll<HTMLInputElement>("input[name='plans']") ?? [];
 
 let editingId: number | null = null;
-let prevGuard = false;
 let prevIntent = false;
 let existingModelIds: Set<string> = new Set();
 
@@ -36,31 +31,8 @@ const PLAN_LABELS: Record<string, string> = { free: "F", pro: "P", ultra: "U" };
 
 loadModels();
 
-guardCheck?.addEventListener("change", () => {
-  if (!guardCheck || !intentCheck) return;
-  if (guardCheck.checked && intentCheck.checked) {
-    intentCheck.checked = false;
-    showToast("A model cannot be both Guard and Intent.", "error");
-  }
-  const isGuard = guardCheck.checked;
-  if (thresholdGroup) thresholdGroup.style.display = isGuard ? "" : "none";
-  for (const cb of planCheckboxes()) {
-    cb.disabled = isGuard;
-    if (isGuard) cb.checked = false;
-  }
-});
-
 intentCheck?.addEventListener("change", () => {
-  if (!guardCheck || !intentCheck) return;
-  if (intentCheck.checked && guardCheck.checked) {
-    guardCheck.checked = false;
-    if (thresholdGroup) thresholdGroup.style.display = "none";
-    for (const cb of planCheckboxes()) {
-      cb.disabled = false;
-    }
-    showToast("A model cannot be both Guard and Intent.", "error");
-    return;
-  }
+  if (!intentCheck) return;
 });
 
 async function loadModels(): Promise<void> {
@@ -96,7 +68,6 @@ async function loadModels(): Promise<void> {
       const shortId = m.model_id.length > 30 ? m.model_id.slice(0, 30) + "..." : m.model_id;
 
       const roles: string[] = [];
-      if (m.is_guard_model) roles.push('<span class="role-badge role-guard" title="Guard Model">G</span>');
       if (m.is_intent_model) roles.push('<span class="role-badge role-intent" title="Intent Model">I</span>');
       const roleCell = roles.length > 0 ? roles.join("") : "-";
 
@@ -157,10 +128,8 @@ function closeModal(): void {
   if (modal) modal.style.display = "none";
   if (form) form.reset();
   editingId = null;
-  prevGuard = false;
   prevIntent = false;
   if (modalTitle) modalTitle.textContent = "Add Model";
-  if (thresholdGroup) thresholdGroup.style.display = "none";
   const modelIdInput = form?.elements.namedItem("model_id") as HTMLInputElement | null;
   if (modelIdInput) modelIdInput.readOnly = false;
   for (const cb of planCheckboxes()) { cb.disabled = false; }
@@ -194,33 +163,19 @@ function openEditModal(model: ModelConfig): void {
   const modelIdInput = form?.elements.namedItem("model_id") as HTMLInputElement | null;
   if (modelIdInput) modelIdInput.readOnly = true;
 
-  prevGuard = model.is_guard_model;
   prevIntent = model.is_intent_model;
-  if (guardCheck) guardCheck.checked = model.is_guard_model;
   if (intentCheck) intentCheck.checked = model.is_intent_model;
-  if (thresholdGroup) thresholdGroup.style.display = model.is_guard_model ? "" : "none";
-
-  for (const cb of planCbs) {
-    cb.disabled = model.is_guard_model;
-    if (model.is_guard_model) cb.checked = false;
-  }
-
-  const thresholdInput = form?.elements.namedItem("guard_score_threshold") as HTMLInputElement | null;
-  if (thresholdInput) thresholdInput.value = String(model.guard_score_threshold);
 
   openModal();
 }
 
 addBtn?.addEventListener("click", () => {
   editingId = null;
-  prevGuard = false;
   prevIntent = false;
   existingModelIds.clear();
   if (modalTitle) modalTitle.textContent = "Add Model";
   if (form) form.reset();
-  if (guardCheck) guardCheck.checked = false;
   if (intentCheck) intentCheck.checked = false;
-  if (thresholdGroup) thresholdGroup.style.display = "none";
   const modelIdInput = form?.elements.namedItem("model_id") as HTMLInputElement | null;
   if (modelIdInput) modelIdInput.readOnly = false;
   for (const cb of planCheckboxes()) { cb.disabled = false; }
@@ -285,13 +240,10 @@ form?.addEventListener("submit", async (e) => {
     context_window: parseInt((form.elements.namedItem("context_window") as HTMLInputElement).value) || 0,
     plans: selectedPlans,
     active: false,
-    guard_score_threshold: parseFloat((form.elements.namedItem("guard_score_threshold") as HTMLInputElement).value) || 0.5,
   };
 
-  const wantGuard = guardCheck?.checked ?? false;
   const wantIntent = intentCheck?.checked ?? false;
 
-  const needGuardConfirm = wantGuard && !prevGuard;
   const needIntentConfirm = wantIntent && !prevIntent;
 
   const doSave = async (): Promise<void> => {
@@ -321,9 +273,6 @@ form?.addEventListener("submit", async (e) => {
 
       if (res.ok) {
         if (savedId) {
-          if (wantGuard !== prevGuard) {
-            await fetch(`/api/super-admin/models/${savedId}/set-guard`, { method: "PATCH", credentials: "include" });
-          }
           if (wantIntent !== prevIntent) {
             await fetch(`/api/super-admin/models/${savedId}/set-intent`, { method: "PATCH", credentials: "include" });
           }
@@ -341,14 +290,7 @@ form?.addEventListener("submit", async (e) => {
     }
   };
 
-  if (needGuardConfirm) {
-    confirmDoubleAction(
-      "Set this model as the Guard model? This model will be used to check every user query for prompt injection attacks before processing. " +
-      "The model MUST be able to output a single numeric float score (e.g. 0.23) — the Guard agent parses the raw response with float(). " +
-      "Only one Guard model can be active at a time — the previous one will be unset.",
-      doSave
-    );
-  } else if (needIntentConfirm) {
+  if (needIntentConfirm) {
     confirmDoubleAction(
       "Set this model as the Intent model? This model will classify user queries into intent categories (GREETING, FINANCIAL, ANALYSIS, IRRELEVANT) " +
       "and must return structured JSON with {intent, complexity, confidence, response}. " +

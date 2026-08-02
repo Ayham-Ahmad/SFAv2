@@ -36,6 +36,9 @@ _GRAPH_MIGRATIONS = {
     "users": [
         ("chat_cleared_at", "chat_cleared_at DATETIME"),
     ],
+    "model_configs": [
+        ("role", "role VARCHAR(50) DEFAULT ''"),
+    ],
 }
 
 
@@ -56,6 +59,25 @@ def _run_lightweight_migrations():
                     logger.info("migration | added column %s.%s", table_name, col_name)
                 except Exception as e:
                     logger.warning("migration | column %s.%s failed: %s", table_name, col_name, e)
+
+
+def _fix_null_model_roles():
+    # Existing DBs migrated before the DEFAULT '' fix stored NULL roles; the
+    # ModelConfigOut schema requires a string. Coerce any NULL to '' on startup.
+    from sqlalchemy import text
+    from api.database.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        result = db.execute(text("UPDATE model_configs SET role = '' WHERE role IS NULL"))
+        if result.rowcount:
+            db.commit()
+            logger.info("migration | normalized %d NULL model_configs.role to ''", result.rowcount)
+    except Exception as e:
+        db.rollback()
+        logger.warning("migration | model role normalization failed: %s", e)
+    finally:
+        db.close()
 
 
 def _fix_legacy_interaction_content():
@@ -101,6 +123,7 @@ async def lifespan(app: FastAPI):
     logger.info("Connecting to Database...")
     Base.metadata.create_all(bind=engine)
     _run_lightweight_migrations()
+    _fix_null_model_roles()
     _fix_legacy_interaction_content()
 
     from api.database.database import SessionLocal

@@ -3,6 +3,7 @@ import time
 import logging
 from groq import AsyncGroq
 from groq.types.chat import ChatCompletion
+from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from ..exceptions import (
@@ -50,7 +51,7 @@ def _resolve_reasoning_effort(model: str, effort: str) -> str:
     return effort
 
 
-def _extract_content(response: ChatCompletion) -> str:
+def _extract_content(response) -> str:
     try:
         return response.choices[0].message.content or ""
     except (AttributeError, IndexError):
@@ -75,21 +76,19 @@ class LLMClient:
         self._local_model_name = self._local_config.get("model_name", "")
         self._local_base_url = self._local_config.get("base_url", "")
         self._local_api_key = self._local_config.get("api_key")
-        self._local_client: AsyncGroq | None = None
+        self._local_client: AsyncOpenAI | None = None
         self.reasoning_tier: ModelTier | None = None
         self.classification_tier: ModelTier | None = None
-        self.guard_tier: ModelTier | None = None
-        self.guard_score_threshold: float = 0.5
         self._usage_log: list[dict] = []
 
     def _is_local_model(self, model_id: str) -> bool:
         return self._local_enabled and bool(self._local_base_url) and model_id == LOCAL_MODEL_ID
 
-    def _get_local_client(self) -> AsyncGroq:
+    def _get_local_client(self) -> AsyncOpenAI:
         if self._local_client is None:
             base_url = self._local_base_url.rstrip("/") + "/v1"
             api_key = self._local_api_key or "local"
-            self._local_client = AsyncGroq(api_key=api_key, base_url=base_url, timeout=self._default_timeout)
+            self._local_client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=self._default_timeout)
         return self._local_client
 
     def get_usage_summary(self) -> tuple[dict[str, dict], int]:
@@ -104,6 +103,42 @@ class LLMClient:
             per_model[mid]["calls"] += 1
         total_calls = sum(c["calls"] for c in per_model.values())
         return per_model, total_calls
+
+    def record_call(
+        self,
+        *,
+        requested: str,
+        actual: str,
+        success: bool,
+        prompt_tokens: int = 0,
+        completion_tokens: int = 0,
+        duration: float = 0.0,
+        attempt: int = 1,
+        error: str | None = None,
+    ) -> None:
+        """Record one real LLM HTTP attempt (success or failure).
+
+        This is the single place entries are appended to ``_usage_log`` so every
+        actual call — including retries, fallback advances, and failed attempts —
+        is counted once per real HTTP request. ``actual`` is the model that
+        actually served the request (or errored), not the requested tier primary.
+        """
+        log_call(
+            requested=requested,
+            actual=actual,
+            fallback=actual != requested,
+            fallback_reason=f"attempt {attempt}" if attempt > 1 else None,
+            tokens=prompt_tokens + completion_tokens,
+            duration=duration,
+        )
+        self._usage_log.append({
+            "model_id": actual,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "latency_ms": round(duration * 1000, 2),
+            "success": success,
+            "error": error,
+        })
 
     async def complete_structured(
         self,
@@ -132,6 +167,7 @@ class LLMClient:
             metrics.inc("pipeline_llm_model_used", {"model": model})
             for attempt in (1, 2):
                 start = time.time()
+                recorded = False
                 try:
                     effort = _resolve_reasoning_effort(model, reasoning_effort)
                     params: dict = {
@@ -172,21 +208,16 @@ class LLMClient:
                     prompt_t = response.usage.prompt_tokens if response.usage else 0
                     completion_t = response.usage.completion_tokens if response.usage else 0
 
-                    log_call(
+                    self.record_call(
                         requested=tier.primary,
                         actual=model,
-                        fallback=model != tier.primary,
-                        fallback_reason=f"attempt {attempt}" if attempt > 1 else None,
-                        tokens=prompt_t + completion_t,
+                        success=True,
+                        prompt_tokens=prompt_t,
+                        completion_tokens=completion_t,
                         duration=duration,
+                        attempt=attempt,
                     )
-
-                    self._usage_log.append({
-                        "model_id": tier.primary,
-                        "prompt_tokens": prompt_t,
-                        "completion_tokens": completion_t,
-                        "latency_ms": round(duration * 1000, 2),
-                    })
+                    recorded = True
 
                     try:
                         return output_model.model_validate_json(content)
@@ -204,11 +235,32 @@ class LLMClient:
 
                 except Exception as e:
                     duration = time.time() - start
+                    if not recorded:
+                        self.record_call(
+                            requested=tier.primary,
+                            actual=model,
+                            success=False,
+                            duration=duration,
+                            attempt=attempt,
+                            error=str(e),
+                        )
                     if self._is_local_model(model) and model == tier.primary:
+                        if isinstance(e, AgentCorrectableError):
+                            logger.error(
+                                "llm.local_response_invalid | model=%s | err=%s",
+                                model, e,
+                            )
+                            raise LocalLLMError(
+                                "The local LLM responded, but its output could not be parsed "
+                                "as the expected JSON. The local model may be too small or not "
+                                "suited for structured responses — try a larger local model "
+                                "(e.g. Qwen2.5-3B-Instruct) or check its configuration.",
+                                code="LOCAL_LLM_RESPONSE_INVALID",
+                            ) from e
                         raise LocalLLMError(
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
-                        )
+                        ) from e
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
                         metrics.inc("pipeline_llm_error_category", {
                             "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
@@ -267,6 +319,7 @@ class LLMClient:
             metrics.inc("pipeline_llm_model_used", {"model": model})
             for attempt in (1, 2):
                 start = time.time()
+                recorded = False
                 try:
                     effort = _resolve_reasoning_effort(model, reasoning_effort)
                     params: dict = {
@@ -306,31 +359,47 @@ class LLMClient:
                     prompt_t = response.usage.prompt_tokens if response.usage else 0
                     completion_t = response.usage.completion_tokens if response.usage else 0
 
-                    log_call(
+                    self.record_call(
                         requested=tier.primary,
                         actual=model,
-                        fallback=model != tier.primary,
-                        fallback_reason=f"attempt {attempt}" if attempt > 1 else None,
-                        tokens=prompt_t + completion_t,
+                        success=True,
+                        prompt_tokens=prompt_t,
+                        completion_tokens=completion_t,
                         duration=duration,
+                        attempt=attempt,
                     )
-
-                    self._usage_log.append({
-                        "model_id": tier.primary,
-                        "prompt_tokens": prompt_t,
-                        "completion_tokens": completion_t,
-                        "latency_ms": round(duration * 1000, 2),
-                    })
+                    recorded = True
 
                     return response
 
                 except Exception as e:
                     duration = time.time() - start
+                    if not recorded:
+                        self.record_call(
+                            requested=tier.primary,
+                            actual=model,
+                            success=False,
+                            duration=duration,
+                            attempt=attempt,
+                            error=str(e),
+                        )
                     if self._is_local_model(model) and model == tier.primary:
+                        if isinstance(e, AgentCorrectableError):
+                            logger.error(
+                                "llm.local_response_invalid | model=%s | err=%s",
+                                model, e,
+                            )
+                            raise LocalLLMError(
+                                "The local LLM responded, but its output could not be parsed "
+                                "as the expected JSON. The local model may be too small or not "
+                                "suited for structured responses — try a larger local model "
+                                "(e.g. Qwen2.5-3B-Instruct) or check its configuration.",
+                                code="LOCAL_LLM_RESPONSE_INVALID",
+                            ) from e
                         raise LocalLLMError(
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
-                        )
+                        ) from e
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
                         metrics.inc("pipeline_llm_error_category", {
                             "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
@@ -372,22 +441,6 @@ class LLMClient:
                     break
 
         raise AgentError(f"All models in tier exhausted (primary={tier.primary})")
-
-    async def classify_injection(
-        self,
-        query: str,
-        max_tokens: int = 10,
-    ) -> float:
-        response = await asyncio.wait_for(
-            self.client.chat.completions.create(
-                model=self.guard_tier.primary,
-                messages=[{"role": "user", "content": query}],
-                max_tokens=max_tokens,
-            ),
-            timeout=REQUEST_TIMEOUT,
-        )
-        content = _extract_content(response).strip()
-        return min(max(float(content), 0.0), 1.0)
 
 
 TRANSIENT_PATTERNS = ["rate limit", "rate_limit", "token limit", "timeout", "503", "502", "500"]

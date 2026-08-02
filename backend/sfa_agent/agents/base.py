@@ -12,12 +12,6 @@ class AgentError(Exception):
     ...
 
 
-class GuardResult(BaseModel):
-    is_safe: bool
-    score: float
-    latency_ms: float
-
-
 async def run_structured[T: BaseModel](
     client: LLMClient,
     *,

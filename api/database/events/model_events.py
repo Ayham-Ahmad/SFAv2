@@ -4,7 +4,7 @@ from typing import Optional, List
 
 from ..models import ModelConfig
 from ...utils import to_dict
-from ...constants import AIModel
+from ...constants import AIModel, MODEL_ROLE_TESTING
 from ..schemas.model_configs import ModelConfigCreate, ModelConfigUpdate
 
 
@@ -18,7 +18,6 @@ DEFAULT_MODELS = [
         "context_window": 131072,
         "plans": ["pro", "ultra"],
         "active": True,
-        "is_guard_model": False,
         "is_intent_model": False,
     },
     {
@@ -30,7 +29,6 @@ DEFAULT_MODELS = [
         "context_window": 65536,
         "plans": ["pro", "ultra"],
         "active": True,
-        "is_guard_model": False,
         "is_intent_model": False,
     },
     {
@@ -42,20 +40,7 @@ DEFAULT_MODELS = [
         "context_window": 32768,
         "plans": ["free", "pro", "ultra"],
         "active": True,
-        "is_guard_model": False,
         "is_intent_model": True,
-    },
-    {
-        "model_id": AIModel.LLAMA_GUARD_86M.value,
-        "display_name": "Llama Prompt Guard 2 86M",
-        "provider": "groq",
-        "input_price": 0.04,
-        "output_price": 0.04,
-        "context_window": 512,
-        "plans": [],
-        "active": True,
-        "is_guard_model": True,
-        "is_intent_model": False,
     },
     {
         "model_id": AIModel.LOCAL_LLM.value,
@@ -66,7 +51,6 @@ DEFAULT_MODELS = [
         "context_window": 8192,
         "plans": ["ultra"],
         "active": True,
-        "is_guard_model": False,
         "is_intent_model": False,
     },
 ]
@@ -105,6 +89,14 @@ class ModelConfigCRUD:
     @staticmethod
     def get_by_model_id(db: Session, model_id: str) -> Optional[ModelConfig]:
         return db.query(ModelConfig).filter(ModelConfig.model_id == model_id).first()
+
+    @staticmethod
+    def get_superadmin_usable(db: Session) -> List[ModelConfig]:
+        all_rows = ModelConfigCRUD.get_all(db)
+        return [
+            m for m in all_rows
+            if m.active or m.role == MODEL_ROLE_TESTING
+        ]
 
     @staticmethod
     def get_by_config_id(db: Session, config_id: int) -> Optional[ModelConfig]:
@@ -191,31 +183,7 @@ class ModelConfigCRUD:
             record.total_api_calls += calls
             db.commit()
 
-    MIN_GUARD_CONTEXT = 512
     MIN_INTENT_CONTEXT = 512
-
-    @staticmethod
-    def set_guard_model(db: Session, config_id: int) -> tuple:
-        record = ModelConfigCRUD.get_by_config_id(db, config_id)
-        if not record:
-            return None, "Model not found."
-        if not record.active:
-            return None, "Cannot assign an inactive model as guard model."
-        if record.context_window < ModelConfigCRUD.MIN_GUARD_CONTEXT:
-            return None, f"Guard model requires at least {ModelConfigCRUD.MIN_GUARD_CONTEXT} context window (this model has {record.context_window})."
-
-        db.query(ModelConfig).update({"is_guard_model": False})
-        if record.is_intent_model:
-            record.is_intent_model = False
-        record.is_guard_model = True
-        try:
-            db.commit()
-            db.refresh(record)
-            return record, None
-        except Exception as e:
-            sentry_sdk.capture_exception(e)
-            db.rollback()
-            return None, str(e)
 
     @staticmethod
     def set_intent_model(db: Session, config_id: int) -> tuple:
@@ -228,8 +196,6 @@ class ModelConfigCRUD:
             return None, f"Intent model requires at least {ModelConfigCRUD.MIN_INTENT_CONTEXT} context window (this model has {record.context_window})."
 
         db.query(ModelConfig).update({"is_intent_model": False})
-        if record.is_guard_model:
-            record.is_guard_model = False
         record.is_intent_model = True
         try:
             db.commit()
@@ -241,18 +207,9 @@ class ModelConfigCRUD:
             return None, str(e)
 
     @staticmethod
-    def unset_guard_model(db: Session):
-        db.query(ModelConfig).update({"is_guard_model": False})
-        db.commit()
-
-    @staticmethod
     def unset_intent_model(db: Session):
         db.query(ModelConfig).update({"is_intent_model": False})
         db.commit()
-
-    @staticmethod
-    def get_guard_model(db: Session) -> Optional[ModelConfig]:
-        return db.query(ModelConfig).filter(ModelConfig.is_guard_model == True, ModelConfig.active == True).first()
 
     @staticmethod
     def get_intent_model(db: Session) -> Optional[ModelConfig]:

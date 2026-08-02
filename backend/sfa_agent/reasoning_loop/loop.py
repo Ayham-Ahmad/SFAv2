@@ -21,6 +21,7 @@ from ..contracts import (
 from ..prompts.reasoning_loop import build_loop_system_prompt, build_dialect_notes
 from ..agents.verifier import _deterministic_numeric_check
 from ..metrics import metrics
+from ..constants import STOPPED_ANSWER
 from .state import LoopState
 from .budget import should_continue, get_budget
 from .repetition_guard import RepetitionGuard
@@ -150,12 +151,11 @@ async def run_loop(
                 if stop_check():
                     state.stop_requested = True
             except Exception:
-                pass
+                logger.debug("loop.stop_check | err", exc_info=True)
 
         if state.stop_requested:
             logger.info("loop.stop_requested | iter=%d", state.iteration)
-            answer = await _force_final_answer(client, state, reasoning_effort)
-            return answer, state.prior_tool_results, False
+            return STOPPED_ANSWER, state.prior_tool_results, False
 
         state.iteration += 1
         logger.info("loop.iter | %d/%d", state.iteration, ceiling)

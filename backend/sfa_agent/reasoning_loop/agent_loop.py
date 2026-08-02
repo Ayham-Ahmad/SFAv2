@@ -11,13 +11,15 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
+from langchain_openai import ChatOpenAI
 
 from ..agents.verifier import _deterministic_numeric_check
 from ..contracts import Complexity
@@ -37,6 +39,7 @@ from ..metrics import metrics
 from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
 from ..tools import ToolsManager
 from ..tools.graph import _coerce_bool
+from ..constants import STOPPED_ANSWER
 from .budget import get_budget
 
 logger = logging.getLogger("sfa.loop")
@@ -116,7 +119,7 @@ class BudgetMiddleware(AgentMiddleware):
         if ctx.stop_check is not None:
             try:
                 if ctx.stop_check():
-                    return {"jump_to": "end", "messages": [AIMessage(content=_fallback_answer(ctx))]}
+                    return {"jump_to": "end", "messages": [AIMessage(content=STOPPED_ANSWER)]}
             except Exception:
                 pass
 
@@ -192,6 +195,7 @@ class TieredModelMiddleware(AgentMiddleware):
         reasoning_effort: str,
         max_tokens: int = 4096,
         model_factory=None,
+        client=None,
     ):
         self.ctx = ctx
         self.tier = tier
@@ -201,6 +205,25 @@ class TieredModelMiddleware(AgentMiddleware):
         self._model_factory = model_factory or _build_chat_model
         self._models: dict[str, BaseChatModel] = {}
         self._corrections = 0
+        self._client = client
+        self._calls = 0
+
+    def _record(self, model_id: str, *, success: bool, prompt_tokens: int = 0,
+                completion_tokens: int = 0, duration: float = 0.0,
+                attempt: int = 1, error: str | None = None) -> None:
+        record = getattr(self._client, "record_call", None)
+        if record is None:
+            return
+        record(
+            requested=self.tier.primary,
+            actual=model_id,
+            success=success,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            duration=duration,
+            attempt=attempt,
+            error=error,
+        )
 
     def _model_for(self, model_id: str) -> BaseChatModel:
         if model_id not in self._models:
@@ -213,10 +236,35 @@ class TieredModelMiddleware(AgentMiddleware):
         return self._models[model_id]
 
     async def awrap_model_call(self, request, handler):
+        async def invoke(model_id: str, req) -> BaseMessage:
+            start = time.time()
+            self._calls += 1
+            try:
+                result = await handler(req)
+                p_t, c_t = _message_tokens(result)
+                self._record(
+                    model_id,
+                    success=True,
+                    prompt_tokens=p_t,
+                    completion_tokens=c_t,
+                    duration=time.time() - start,
+                    attempt=self._calls,
+                )
+                return result
+            except Exception as e:
+                self._record(
+                    model_id,
+                    success=False,
+                    duration=time.time() - start,
+                    attempt=self._calls,
+                    error=str(e),
+                )
+                raise
+
         for model_id in self.tier.chain:
             request_ = request.override(model=self._model_for(model_id))
             try:
-                return await handler(request_)
+                return await invoke(model_id, request_)
             except (HardAccountError, LocalLLMError):
                 raise
             except HardModelError:
@@ -229,7 +277,7 @@ class TieredModelMiddleware(AgentMiddleware):
                 if category == "TRANSIENT":
                     try:
                         await asyncio.sleep(0.5)
-                        return await handler(request_)
+                        return await invoke(model_id, request_)
                     except Exception as e2:
                         if isinstance(e2, (HardAccountError, LocalLLMError)):
                             raise
@@ -254,7 +302,7 @@ class TieredModelMiddleware(AgentMiddleware):
                             HumanMessage(content=CORRECTION_FEEDBACK.format(error=e)),
                         ],
                     )
-                    return await handler(fixed)
+                    return await invoke(model_id, fixed)
                 logger.warning("loop.agent.tier | model=%s | advancing | err=%s", model_id, e)
                 continue
 
@@ -543,6 +591,7 @@ def build_reasoning_agent(
     reasoning_effort: str,
     system_prompt: str,
     model_factory=None,
+    client=None,
 ):
     """Build the create_agent graph with the four middlewares and the tools."""
     soft_point, ceiling = get_budget(ctx.complexity)
@@ -558,7 +607,7 @@ def build_reasoning_agent(
             RepetitionGuardMiddleware(ctx=ctx),
             TieredModelMiddleware(
                 ctx=ctx, tier=tier, api_key=api_key, reasoning_effort=reasoning_effort,
-                model_factory=model_factory,
+                model_factory=model_factory, client=client,
             ),
             VerificationExitGateMiddleware(ctx=ctx),
         ],
@@ -576,11 +625,22 @@ def _primary_model(tier, api_key: str, reasoning_effort: str, model_factory=None
 
 
 def _build_chat_model(
-    model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int
+    model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int, local_llm_config: dict | None = None
 ) -> BaseChatModel:
     if model_id == LOCAL_MODEL_ID:
-        raise LocalLLMError(
-            "local-llm is not a Groq model; enable it via company settings to route to the local endpoint."
+        cfg = local_llm_config or {}
+        if not cfg.get("enabled") or not cfg.get("base_url"):
+            raise LocalLLMError(
+                "local-llm is not enabled; enable it via company settings to route to the local endpoint."
+            )
+        base_url = str(cfg.get("base_url", "http://localhost:11434")).rstrip("/") + "/v1"
+        return ChatOpenAI(
+            api_key=cfg.get("api_key") or "local",
+            model=cfg.get("model_name") or "llama3",
+            base_url=base_url,
+            temperature=0.3,
+            timeout=60.0,
+            max_tokens=max_tokens,
         )
     kwargs: dict = {
         "api_key": api_key,
@@ -652,6 +712,7 @@ async def run_reasoning_agent(
         reasoning_effort=reasoning_effort,
         system_prompt=system_prompt,
         model_factory=model_factory,
+        client=client,
     )
 
     try:
@@ -703,6 +764,25 @@ def _last_ai_message(messages: list):
         if isinstance(m, AIMessage):
             return m
     return None
+
+
+def _message_tokens(message) -> tuple[int, int]:
+    """Best-effort token usage from a langchain model response.
+
+    Providers expose usage inconsistently in ``response_metadata``; when it is
+    missing or non-numeric we fall back to 0 tokens. The call itself is always
+    counted regardless of token availability.
+    """
+    if message is None:
+        return 0, 0
+    meta = getattr(message, "response_metadata", None) or {}
+    usage = meta.get("token_usage") or meta.get("usage") or {}
+    if isinstance(usage, dict):
+        p = usage.get("prompt_tokens") or 0
+        c = usage.get("completion_tokens") or 0
+        if isinstance(p, int) and isinstance(c, int):
+            return p, c
+    return 0, 0
 
 
 def _content_text(content) -> str:

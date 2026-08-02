@@ -1,5 +1,7 @@
 import { showToast, escapeHtml, confirmDoubleAction } from "./base.js";
 let isProcessing = false;
+let stopController = null;
+let stopRequested = false;
 let charts = [];
 let graphBuffer = [];
 let hasDatabases = false;
@@ -46,6 +48,12 @@ function setProcessing(v) {
         stopBtn.style.display = v ? "flex" : "none";
     if (input)
         input.disabled = v;
+    if (!v) {
+        stopRequested = false;
+        stopController = null;
+        if (stopBtn)
+            stopBtn.textContent = "\u25A0";
+    }
 }
 function hideEmpty() {
     const empty = document.getElementById("chat_empty");
@@ -761,14 +769,17 @@ async function sendMessage() {
     setProcessing(true);
     setStatus("Processing...", true);
     loadingRemoved = false;
+    stopRequested = false;
     trackingHistory = [];
     renderLoading();
+    stopController = new AbortController();
     try {
         const res = await fetch("/api/chat", {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ message: text, model: selectedModel }),
+            signal: stopController.signal,
         });
         if (!window.requireAuth(res))
             return;
@@ -829,6 +840,11 @@ async function sendMessage() {
                     else if (event.type === "done") {
                         finalizeTrackingTag();
                     }
+                    else if (event.type === "stopped") {
+                        removeLoading();
+                        finalizeTrackingTag();
+                        renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
+                    }
                     else if (event.type === "error") {
                         finalizeTrackingTag();
                         const code = event.code || "";
@@ -846,12 +862,23 @@ async function sendMessage() {
     catch {
         removeLoading();
         finalizeTrackingTag();
-        renderError("Network error. Please try again.");
+        if (stopRequested) {
+            renderStepLine("STOPPED", "system", "Generation stopped by user.");
+        }
+        else {
+            renderError("Network error. Please try again.");
+        }
     }
     setProcessing(false);
     setStatus("Ready", false);
 }
 async function stopGeneration() {
+    if (!isProcessing || stopRequested)
+        return;
+    stopRequested = true;
+    const stopBtn = document.getElementById("chat_stop_btn");
+    if (stopBtn)
+        stopBtn.textContent = "Stopping...";
     try {
         const res = await fetch("/api/chat/stop", {
             method: "POST",
@@ -860,6 +887,8 @@ async function stopGeneration() {
         window.requireAuth(res);
     }
     catch { /* ignore */ }
+    if (stopController)
+        stopController.abort();
 }
 async function populateModelSelector() {
     const selector = document.getElementById("model_selector");

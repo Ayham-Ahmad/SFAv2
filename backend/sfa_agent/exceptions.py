@@ -5,6 +5,10 @@ class AgentError(Exception):
 class LocalLLMError(AgentError):
     """Raised when the user-selected local LLM fails — no fallback attempted."""
 
+    def __init__(self, message: str, code: str = "LOCAL_LLM_FAILED"):
+        self.code = code
+        super().__init__(message)
+
 
 class AgentCorrectableError(Exception):
     """LLM API error that the agent can fix (bad JSON, schema validation, etc.).

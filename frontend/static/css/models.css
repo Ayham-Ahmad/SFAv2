@@ -170,14 +170,15 @@
     margin-right: 2px;
 }
 
-.role-badge.role-guard {
-    background: var(--negative-subtle);
-    color: var(--negative);
-}
-
 .role-badge.role-intent {
     background: var(--accent-subtle);
     color: var(--accent-primary);
+}
+
+.role-badge.role-testing {
+    background: var(--tier-pro-bg);
+    color: var(--accent-primary);
+    border: 1px solid var(--accent-primary);
 }
 
 .form-help {
