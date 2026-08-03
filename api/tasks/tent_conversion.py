@@ -1,0 +1,325 @@
+import codecs
+import csv
+import os
+import sqlite3
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional, Tuple
+
+from api.config import settings
+from api.constants import CompanyPlan, DatabaseType, PLAN_LIMITS
+from backend.utils.logger import logging
+from backend.utils.responses import create_response
+
+logger = logging.getLogger("sfa.tent_conversion")
+
+
+def sanitize_identifier(name: str) -> str:
+    """Turn a CSV base name into a SQL-safe table identifier.
+
+    Matches the header sanitization used elsewhere (spaces/dots/dashes become
+    underscores). ``my data.csv`` -> ``my_data``.
+    """
+    return (name or "").strip().replace(" ", "_").replace("-", "_").replace(".", "_")
+
+
+def detect_encoding(path: str) -> str:
+    """Sniff a byte-order mark and return the matching Python codec (or "").
+
+    Excel exports are commonly UTF-16 LE/BE or UTF-8-with-BOM; those files
+    fail under the default ``utf-8`` reader, so the BOM — when present — wins
+    over any user-supplied encoding. Returns "" when there is no BOM.
+
+    ``utf-16`` (not ``utf-16-le``/``utf-16-be``) is returned for either UTF-16
+    BOM so the codec strips the BOM from the first field name.
+    """
+    try:
+        with open(path, "rb") as f:
+            raw = f.read(4)
+    except OSError:
+        return ""
+    if raw.startswith(codecs.BOM_UTF16_LE) or raw.startswith(codecs.BOM_UTF16_BE):
+        return "utf-16"
+    if raw.startswith(codecs.BOM_UTF8):
+        return "utf-8-sig"
+    return ""
+
+
+def _csv_limits_ok(company, res_data: dict) -> Tuple[bool, Optional[str]]:
+    """Plan-limit checks for a converted CSV. ``res_data`` carries the sqlite
+    schema dict with ``total_tables`` and ``total_size_mb``. Returns
+    (ok, error_message)."""
+    limits = PLAN_LIMITS.get(company.plan, PLAN_LIMITS[CompanyPlan.FREE])
+    incoming_tables = int(res_data.get("total_tables", 0))
+    incoming_size_mb = float(res_data.get("total_size_mb", 0.0))
+
+    if (int(company.total_tables_count or 0) + incoming_tables) > limits["tables"]:
+        return False, (
+            f"Table limit reached. This would bring your total to "
+            f"{int(company.total_tables_count or 0) + incoming_tables}/{limits['tables']} tables."
+        )
+
+    if (float(company.total_storage_mb or 0.0) + incoming_size_mb) > limits["storage_mb"]:
+        return False, (
+            f"Storage limit reached. This database ({incoming_size_mb}MB) would exceed "
+            f"your remaining quota of "
+            f"{round(float(limits['storage_mb']) - float(company.total_storage_mb or 0.0), 2)}MB."
+        )
+
+    return True, None
+
+
+def csv_to_sqlite(
+    csv_path: str,
+    db_path: str,
+    *,
+    delimiter: str = ",",
+    encoding: str = "utf-8",
+    has_header: bool = True,
+) -> Dict[str, Any]:
+    """Import a CSV into a durable SQLite database at ``db_path`` (in-request).
+
+    The table is named after the CSV file (sanitized), so ``my data.csv``
+    becomes a table ``my_data`` inside ``my data.db`` — the fix for the old
+    uuid-named tables. Returns the same sqlite schema dict shape as
+    ``SQLiteManager.get_full_schema`` so callers can use it as cached_schema:
+    ``{"total_tables", "tables": {name: {"row_count", "columns"}},
+    "total_size_mb"}``.
+
+    On failure the partial ``db_path`` is removed and a ``success=False``
+    response is returned.
+    """
+    if not csv_path or not os.path.isfile(csv_path):
+        return create_response(False, "CSV file not found.")
+
+    table_name = sanitize_identifier(os.path.splitext(os.path.basename(csv_path))[0])
+    if not table_name:
+        table_name = "csv_table"
+
+    # A BOM wins over the configured encoding so Excel UTF-16/UTF-8 exports
+    # import correctly even when the form still says "utf-8".
+    detected = detect_encoding(csv_path)
+    if detected:
+        encoding = detected
+
+    try:
+        with open(csv_path, "r", encoding=encoding, newline="") as f:
+            reader = csv.reader(f, delimiter=delimiter)
+            try:
+                headers = next(reader)
+            except StopIteration:
+                return create_response(False, "CSV file is empty.")
+
+            if not has_header:
+                headers = [f"column_{i}" for i in range(len(headers))]
+
+            sanitized_headers = []
+            for i, h in enumerate(headers):
+                clean_name = sanitize_identifier(str(h))
+                if not clean_name:
+                    clean_name = "id" if i == 0 else f"column_{i}"
+                sanitized_headers.append(clean_name)
+
+            ncols = len(sanitized_headers)
+            normalized_rows = []
+            for row in reader:
+                row = row[:ncols]
+                if len(row) < ncols:
+                    row = row + [None] * (ncols - len(row))
+                normalized_rows.append(tuple(row))
+
+        if os.path.exists(db_path):
+            os.remove(db_path)
+
+        # The connection must be closed explicitly: `with sqlite3.connect(...)`
+        # only commits the transaction, and a dangling handle keeps the .db
+        # locked on Windows so the caller cannot clean it up on failure.
+        conn = sqlite3.connect(db_path)
+        try:
+            cols_def = ", ".join([f'"{h}" TEXT' for h in sanitized_headers])
+            conn.execute(f'CREATE TABLE "{table_name}" ({cols_def})')
+            if normalized_rows:
+                placeholders = ", ".join(["?" for _ in sanitized_headers])
+                insert_query = f'INSERT INTO "{table_name}" VALUES ({placeholders})'
+                conn.executemany(insert_query, normalized_rows)
+            conn.commit()
+        finally:
+            conn.close()
+
+        return create_response(
+            True,
+            data={
+                "total_tables": 1,
+                "tables": {
+                    table_name: {
+                        "row_count": len(normalized_rows),
+                        "columns": [f"{h}: TEXT" for h in sanitized_headers],
+                    }
+                },
+                "total_size_mb": round(os.path.getsize(db_path) / (1024 * 1024), 2),
+            },
+        )
+    except Exception as e:
+        logger.error("tent_conversion.csv_to_sqlite error: %s", e)
+        try:
+            if os.path.exists(db_path):
+                os.remove(db_path)
+        except OSError:
+            pass
+        return create_response(False, f"CSV import failed: {e}")
+
+
+def _delete_upload_if_rooted(path: str) -> None:
+    """Best-effort delete of a source file, only when inside TENT_FILE_ROOT."""
+    try:
+        root = os.path.realpath(settings.TENT_FILE_ROOT)
+        real = os.path.realpath(path)
+        if real.startswith(root + os.sep) and os.path.isfile(real):
+            os.remove(real)
+    except OSError:
+        pass
+
+
+def convert_csv_in_background(db_id: int, db_factory=None) -> None:
+    """Finish a pending 'converting' CSV tent after the HTTP request returns.
+
+    Runs in a background thread with its own DB session so the request that
+    created the tent can respond immediately (this was the "stuck modal"
+    bug — the conversion used to happen inside the request).
+
+    On success the tent becomes 'ready', the company's tables/storage counters
+    are charged, and the source CSV is deleted. On failure the tent is marked
+    'error' and the CSV is kept so the user can retry via the replace-file
+    flow without re-uploading.
+
+    ``db_factory`` is injectable for tests; the default is the app SessionLocal.
+    A session created by the worker itself is always closed; an injected
+    session is left open because the caller owns it.
+    """
+    from api.database.database import SessionLocal
+    from api.database.events import CompanyCRUD, NotificationCRUD, TentCRUD
+    from api.database.events.modify_events import get_current_snapshot, record_modification
+    from api.database.models import TentDatabase
+    from api.constants import TableName, ActionType
+    from backend.utils.encryption import decrypt_config, encrypt_config
+
+    own_session = db_factory is None
+    session = (db_factory or SessionLocal)()
+    db_path = ""
+    try:
+        tent = session.get(TentDatabase, db_id)
+        if tent is None:
+            return
+
+        config = {}
+        try:
+            config = decrypt_config(tent.connection_config) or {}
+        except Exception:
+            pass
+
+        csv_path = config.get("PATH") or ""
+        db_path = config.get("TARGET_PATH") or ""
+        actor_id = config.get("ACTOR_ID")
+        if not csv_path or not os.path.isfile(csv_path) or not db_path:
+            tent.db_status = "error"
+            session.commit()
+            return
+
+        result = csv_to_sqlite(
+            csv_path,
+            db_path,
+            delimiter=str(config.get("DELIMITER") or ","),
+            encoding=str(config.get("ENCODING") or "utf-8"),
+            has_header=bool(config.get("HEADER", True)),
+        )
+        if not result.get("success"):
+            tent.db_status = "error"
+            session.commit()
+            NotificationCRUD.create(
+                session,
+                message=f"CSV '{tent.db_name}' failed to import: {result.get('message')}",
+                level="error",
+                source="csv_import",
+                details=result.get("message") or "Import failed.",
+                entity_id=tent.db_id,
+            )
+            return
+
+        res_data = result.get("data", {})
+        company = None
+        if tent.company_id:
+            company = CompanyCRUD.get_by_id(session, tent.company_id)
+
+        if company:
+            ok, err = _csv_limits_ok(company, res_data)
+            if not ok:
+                try:
+                    if os.path.exists(db_path):
+                        os.remove(db_path)
+                except OSError:
+                    pass
+                tent.db_status = "error"
+                session.commit()
+                NotificationCRUD.create(
+                    session,
+                    message=f"CSV '{tent.db_name}' could not be added: {err}",
+                    level="error",
+                    source="csv_import",
+                    details=err,
+                    entity_id=tent.db_id,
+                )
+                return
+
+        tent.db_type = DatabaseType.SQLITE.value
+        tent.connection_config = encrypt_config({"PATH": db_path, "TIMEOUT": 30})
+        tent.cached_schema = res_data
+        tent.is_connected = True
+        tent.is_active = True
+        tent.db_status = "ready"
+        tent.last_synced = datetime.now(timezone.utc)
+
+        if company:
+            old_snapshot = get_current_snapshot(company)
+            company.total_tables_count = int(company.total_tables_count or 0) + int(
+                res_data.get("total_tables", 0)
+            )
+            company.total_storage_mb = round(
+                float(company.total_storage_mb or 0.0)
+                + float(res_data.get("total_size_mb", 0.0)),
+                2,
+            )
+            record_modification(
+                session,
+                TableName.COMPANIES,
+                company.company_id,
+                ActionType.UPDATE,
+                actor_id,
+                old_snapshot,
+            )
+
+        session.commit()
+
+        _delete_upload_if_rooted(csv_path)
+    except Exception as e:
+        logger.error("tent_conversion.convert_csv_in_background error: %s", e)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        try:
+            if db_path and os.path.exists(db_path):
+                os.remove(db_path)
+        except OSError:
+            pass
+        try:
+            failed = session.get(TentDatabase, db_id)
+            if failed is not None:
+                failed.db_status = "error"
+                session.commit()
+        except Exception:
+            try:
+                session.rollback()
+            except Exception:
+                pass
+    finally:
+        if own_session:
+            session.close()

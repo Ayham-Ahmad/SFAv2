@@ -130,24 +130,6 @@
   width: fit-content;
 }
 
-.plan-badge.free {
-  background-color: var(--border-default);
-  color: var(--text-muted);
-  border: 1px solid var(--text-muted);
-}
-
-.plan-badge.pro {
-  background-color: var(--tier-pro-bg);
-  color: var(--accent-primary);
-  border: 1px solid var(--accent-primary);
-}
-
-.plan-badge.ultra {
-  background-color: var(--tier-ultra-bg);
-  color: var(--text-primary);
-  border: 1px solid var(--text-primary);
-}
-
 .plan-section {
   margin-top: 20px;
   padding-top: 15px;
@@ -236,4 +218,18 @@
 .test-llm-btn:hover {
   background-color: var(--text-primary);
   color: var(--bg-base);
+}
+
+/* ── Responsive (M26) ──────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .limits-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .form-grid,
+  .limits-grid {
+    grid-template-columns: 1fr;
+  }
 }

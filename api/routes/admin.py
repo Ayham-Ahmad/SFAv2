@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
+from starlette.background import BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List
@@ -6,18 +7,22 @@ import sentry_sdk
 import httpx
 
 from ..deps import get_db, check_admin_access
+from ..constants import UserRole
 from ..database.models import User, TentDatabase, Company
 from ..database.schemas import (
     UserCreate, UserOut, UserUpdate, 
     TentCreate, TentOut, TentUpdate,
     CompanyUpdate, CompanyOut
 )
-from ..database.events import UserCRUD, TentCRUD, CompanyCRUD
+from ..database.events import UserCRUD, TentCRUD, CompanyCRUD, NotificationCRUD
 from ..database.events.chat_events import InteractionCRUD
 from ..utils.file_upload import save_upload, delete_file, ALLOWED_LOGO_TYPES
+from ..utils.net_safety import validate_local_llm_url
+from backend.utils.encryption import decrypt_local_llm_config
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.utils.responses import create_response
 from api.config import settings
+from ..tasks.tent_conversion import convert_csv_in_background
 
 router = APIRouter(prefix="/api/admin", tags=["Company Administration"])
 
@@ -49,14 +54,12 @@ async def get_my_company(
     for tent in tents:
         schema = tent.cached_schema or {}
         total_tables += schema.get("total_tables", 0)
-        if tent.db_type == "csv":
+        if tent.db_type in ("csv", "sqlite"):
             total_storage += schema.get("total_size_mb", 0.0)
 
     company.total_tables_count = total_tables
     company.total_storage_mb = round(total_storage, 2)
 
-    db.commit()
-    db.refresh(company)
     return company
 
 @router.patch("/company", response_model=CompanyOut)
@@ -77,13 +80,19 @@ async def test_local_llm(
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
 
-    llm_config = (company.settings or {}).get("local_llm_config", {})
+    llm_config = decrypt_local_llm_config(
+        (company.settings or {}).get("local_llm_config", {})
+    )
     if not llm_config.get("enabled"):
         raise HTTPException(status_code=400, detail="Local LLM is not enabled.")
 
     base_url = llm_config.get("base_url", "").rstrip("/")
     model_name = llm_config.get("model_name", "llama3")
     api_key = llm_config.get("api_key")
+
+    url_error = validate_local_llm_url(base_url)
+    if url_error:
+        return create_response(False, f"Invalid local-LLM URL: {url_error}")
 
     headers = {"Content-Type": "application/json"}
     if api_key:
@@ -131,6 +140,8 @@ async def create_company_user(
     db: Session = Depends(get_db)
 ):
     user_data.company_id = current_user.company_id
+    if current_user.role != UserRole.SUPERADMIN:
+        user_data.role = UserRole.MANAGER
     try:
         return UserCRUD.create(db, user_data, actor_id=current_user.user_id)
     except ValueError as e:
@@ -146,6 +157,13 @@ async def update_company_user(
     target_user = UserCRUD.get_by_id(db, user_id)
     if not target_user or target_user.company_id != current_user.company_id:
         raise HTTPException(status_code=403, detail="User not found or access denied")
+    if current_user.role != UserRole.SUPERADMIN:
+        if user_data.role is not None or user_data.password is not None:
+            raise HTTPException(status_code=403, detail="Only a super admin can change role or password.")
+        if current_user.role == UserRole.MANAGER and user_data.is_active is not None:
+            raise HTTPException(status_code=403, detail="Only a company admin or super admin can change active status.")
+        if user_data.is_active is False and user_id == current_user.user_id:
+            raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
     return UserCRUD.update(db, user_id, user_data, actor_id=current_user.user_id)
 
 @router.delete("/users/{user_id}")
@@ -177,12 +195,28 @@ async def list_company_tents(
 async def create_company_tent(
     request: TentCreate,
     current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    background_tasks: BackgroundTasks = BackgroundTasks(),
 ):
     request.company_id = current_user.company_id
     try:
-        return await TentCRUD.create(db, request, actor_id=current_user.user_id)
+        tent = await TentCRUD.create(db, request, actor_id=current_user.user_id)
+        if tent is not None and tent.db_status == "converting":
+            background_tasks.add_task(convert_csv_in_background, tent.db_id)
+        return tent
     except ValueError as e:
+        db.rollback()
+        if "limit" in str(e).lower():
+            company = CompanyCRUD.get_by_id(db, current_user.company_id)
+            if company:
+                NotificationCRUD.create_with_dedup(
+                    db,
+                    message=f"Company '{company.company_name}' hit a plan limit: {e}",
+                    level="warning",
+                    source="plan",
+                    details=str(e),
+                    entity_id=company.company_id,
+                )
         raise HTTPException(status_code=403, detail=str(e))
 
 @router.patch("/tents/{db_id}", response_model=TentOut)
@@ -212,6 +246,14 @@ async def get_tent_schema(
     if not result["success"]:
         sentry_sdk.set_context("database", {"id": db_id, "type": tent.db_type})
         sentry_sdk.capture_message(f"Schema retrieval failed: {result['message']}", level="error")
+        NotificationCRUD.create_with_dedup(
+            db,
+            message=f"Database '{tent.db_name}' is not reachable.",
+            level="error",
+            source="tent",
+            details=result.get("message") or "Schema retrieval failed.",
+            entity_id=db_id,
+        )
         raise HTTPException(status_code=400, detail=result["message"])
     return result
 
@@ -233,7 +275,7 @@ async def test_database_connection(
     current_user: User = Depends(check_admin_access)
 ):
     return MultiTenantDBManager.test_connection_with_config(
-        request.db_type, request.connection_config
+        request.db_type, request.connection_config, company_id=current_user.company_id
     )
     
 @router.post("/company/logo", response_model=CompanyOut)
@@ -275,7 +317,7 @@ async def submit_feedback(
     current_user: User = Depends(check_admin_access),
     db: Session = Depends(get_db),
 ):
-    result = InteractionCRUD.set_feedback(db, interaction_id, feedback)
+    result = InteractionCRUD.set_feedback(db, interaction_id, feedback, current_user.company_id)
     if not result:
         raise HTTPException(status_code=404, detail="Interaction not found.")
     return create_response(True, "Feedback recorded.")

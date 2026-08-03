@@ -1,4 +1,4 @@
-import { showToast, getInitials, applyTheme } from "./base.js";
+import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, fetchCompany, formatDate } from "./base.js";
 
 interface UserProfile {
   user_id: number;
@@ -23,12 +23,6 @@ interface CompanyProfile {
   logo: string | null;
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "N/A";
-  const d = new Date(iso);
-  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
-}
-
 function isManager(): boolean {
   const stored = localStorage.getItem("user");
   if (!stored) return false;
@@ -45,9 +39,12 @@ let currentUiPrefs: { language: string; theme?: string } = { language: "en" };
 /* ---- Profile Data ---- */
 
 async function loadProfile(): Promise<void> {
-  const res = await fetch("/api/users/me", { credentials: "include" });
-  if (!res.ok) return;
-  const user: UserProfile = await res.json();
+  let user: UserProfile;
+  try {
+    user = await fetchJSON<UserProfile>("/api/users/me");
+  } catch {
+    return;
+  }
 
   originalUsername = user.username;
   currentUiPrefs = user.ui_prefs;
@@ -73,7 +70,11 @@ async function loadProfile(): Promise<void> {
     avatarCircle.appendChild(img);
     avatarRemove.style.display = "flex";
   } else {
-    avatarCircle.innerHTML = `<span class="avatar-initials">${initials}</span>`;
+    const span = document.createElement("span");
+    span.className = "avatar-initials";
+    span.textContent = initials;
+    avatarCircle.innerHTML = "";
+    avatarCircle.appendChild(span);
     avatarRemove.style.display = "none";
   }
 
@@ -81,14 +82,13 @@ async function loadProfile(): Promise<void> {
 }
 
 async function loadCompany(): Promise<void> {
-  const res = await fetch("/api/admin/company", { credentials: "include" });
-  if (!res.ok) return;
-  const company: CompanyProfile = await res.json();
+  const company = await fetchCompany<CompanyProfile>();
+  if (!company) return;
 
   const details = document.getElementById("company_info")!;
   details.innerHTML = `
-    <div class="company-name">${company.company_name}</div>
-    <div><span class="company-plan ${company.plan}">${company.plan}</span></div>
+    <div class="company-name">${escapeHtml(company.company_name)}</div>
+    <div><span class="company-plan plan-badge ${escapeHtml(company.plan)}">${escapeHtml(company.plan)}</span></div>
     <div class="company-stat">Databases: ${company.databases_count} &middot; Members: ${company.managers_count}</div>
     <div class="company-stat">Tables: ${company.total_tables_count} &middot; Storage: ${company.total_storage_mb} MB</div>
   `;
@@ -109,13 +109,13 @@ async function loadCompany(): Promise<void> {
 async function uploadAvatar(file: File): Promise<void> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch("/api/users/me/avatar", { method: "POST", body: form, credentials: "include" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
-    showToast(err.detail || "Upload failed", "error");
+  let user: UserProfile;
+  try {
+    user = await fetchJSON<UserProfile>("/api/users/me/avatar", { method: "POST", body: form, toastErrors: false });
+  } catch (e) {
+    showToast((e as Error).message, "error");
     return;
   }
-  const user: UserProfile = await res.json();
   const avatarCircle = document.getElementById("avatar_display")!;
   const img = document.createElement("img");
   img.src = `/static/${user.avatar}`;
@@ -127,12 +127,19 @@ async function uploadAvatar(file: File): Promise<void> {
 }
 
 async function removeAvatar(): Promise<void> {
-  const res = await fetch("/api/users/me/avatar", { method: "DELETE", credentials: "include" });
-  if (!res.ok) return;
-  const user: UserProfile = await res.json();
+  let user: UserProfile;
+  try {
+    user = await fetchJSON<UserProfile>("/api/users/me/avatar", { method: "DELETE" });
+  } catch {
+    return;
+  }
   const avatarCircle = document.getElementById("avatar_display")!;
   const name = document.getElementById("profile_display_name")!.textContent || "";
-  avatarCircle.innerHTML = `<span class="avatar-initials">${getInitials(name)}</span>`;
+  const span = document.createElement("span");
+  span.className = "avatar-initials";
+  span.textContent = getInitials(name);
+  avatarCircle.innerHTML = "";
+  avatarCircle.appendChild(span);
   document.getElementById("avatar_remove_btn")!.style.display = "none";
   showToast("Avatar removed", "success");
 }
@@ -142,13 +149,13 @@ async function removeAvatar(): Promise<void> {
 async function uploadLogo(file: File): Promise<void> {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch("/api/admin/company/logo", { method: "POST", body: form, credentials: "include" });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
-    showToast(err.detail || "Upload failed", "error");
+  let company: CompanyProfile;
+  try {
+    company = await fetchJSON<CompanyProfile>("/api/admin/company/logo", { method: "POST", body: form, toastErrors: false });
+  } catch (e) {
+    showToast((e as Error).message, "error");
     return;
   }
-  const company: CompanyProfile = await res.json();
   const logoImg = document.getElementById("company_logo_display") as HTMLImageElement;
   logoImg.src = `/static/${company.logo}`;
   document.getElementById("logo_remove_btn")!.style.display = "flex";
@@ -156,7 +163,7 @@ async function uploadLogo(file: File): Promise<void> {
 }
 
 async function removeLogo(): Promise<void> {
-  const res = await fetch("/api/admin/company/logo", { method: "DELETE", credentials: "include" });
+  const res = await fetch("/api/admin/company/logo", { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
   if (!res.ok) return;
   const logoImg = document.getElementById("company_logo_display") as HTMLImageElement;
   logoImg.src = "/static/images/SFA_logo.png";
@@ -171,40 +178,40 @@ async function handleProfileSubmit(e: Event): Promise<void> {
   const username = (document.getElementById("profile_username") as HTMLInputElement).value.trim();
 
   if (username !== originalUsername) {
-    const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(username)}`, { credentials: "include" });
-    if (checkRes.ok) {
-      const checkData = await checkRes.json();
+    try {
+      const checkData = await fetchJSON<{ available: boolean }>(`/api/users/check-username?username=${encodeURIComponent(username)}`, { toastErrors: false });
       if (!checkData.available) {
         showToast("Username is already taken", "error");
         return;
       }
-    }
+    } catch { }
   }
 
-  const res = await fetch("/api/users/me", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username }),
-    credentials: "include",
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Update failed" }));
-    showToast(err.detail || "Update failed", "error");
+  let updated: UserProfile;
+  try {
+    updated = await fetchJSON<UserProfile>("/api/users/me", {
+      method: "PATCH",
+      body: { username },
+      toastErrors: false,
+    });
+  } catch (e) {
+    showToast((e as Error).message, "error");
     return;
   }
-
-  const updated: UserProfile = await res.json();
   document.getElementById("profile_display_name")!.textContent = updated.username;
   const navUser = document.getElementById("username_tag");
   if (navUser) navUser.textContent = updated.username;
 
   const stored = localStorage.getItem("user");
   if (stored) {
-    const parsed = JSON.parse(stored);
-    parsed.user.username = updated.username;
-    parsed.user.email = updated.email;
-    localStorage.setItem("user", JSON.stringify(parsed));
+    try {
+      const parsed = JSON.parse(stored);
+      parsed.user.username = updated.username;
+      parsed.user.email = updated.email;
+      localStorage.setItem("user", JSON.stringify(parsed));
+    } catch (e) {
+      console.warn("profile: ignoring corrupt stored user", e);
+    }
   }
 
   showToast("Profile updated", "success");
@@ -221,16 +228,14 @@ async function handlePasswordSubmit(e: Event): Promise<void> {
     return;
   }
 
-  const res = await fetch("/api/auth/change-password", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ current_password: current, new_password: newPass }),
-    credentials: "include",
-  });
-
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Password change failed" }));
-    showToast(err.detail || "Password change failed", "error");
+  try {
+    await fetchJSON("/api/auth/change-password", {
+      method: "POST",
+      body: { current_password: current, new_password: newPass },
+      toastErrors: false,
+    });
+  } catch (e) {
+    showToast((e as Error).message, "error");
     return;
   }
 
@@ -250,13 +255,12 @@ async function init(): Promise<void> {
   usernameInput.addEventListener("blur", async () => {
     const val = usernameInput.value.trim();
     if (val && val !== originalUsername) {
-      const checkRes = await fetch(`/api/users/check-username?username=${encodeURIComponent(val)}`, { credentials: "include" });
-      if (checkRes.ok) {
-        const data = await checkRes.json();
+      try {
+        const data = await fetchJSON<{ available: boolean }>(`/api/users/check-username?username=${encodeURIComponent(val)}`, { toastErrors: false });
         if (!data.available) {
           showToast("Username is already taken", "error");
         }
-      }
+      } catch { }
     }
   });
 
@@ -307,17 +311,15 @@ function renderThemeOptions(): void {
       container.querySelectorAll(".theme-option").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
       const mergedPrefs = { ...currentUiPrefs, theme };
-      const res = await fetch("/api/users/me", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ui_prefs: mergedPrefs }),
-        credentials: "include",
-      });
-      if (res.ok) {
-        const updated: UserProfile = await res.json();
+      try {
+        const updated: UserProfile = await fetchJSON<UserProfile>("/api/users/me", {
+          method: "PATCH",
+          body: { ui_prefs: mergedPrefs },
+          toastErrors: false,
+        });
         currentUiPrefs = updated.ui_prefs;
-      } else {
-        showToast("Failed to save theme preference", "error");
+      } catch (e) {
+        showToast((e as Error).message, "error");
       }
     });
   });

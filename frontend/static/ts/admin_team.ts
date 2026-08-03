@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, getInitials } from "./base.js";
+import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDate } from "./base.js";
 import type { UserOut, CompanyOut } from "./types.js";
 import { MANAGER_LIMITS } from "./types.js";
 
@@ -18,30 +18,32 @@ const cancelBtn =
   document.querySelector<HTMLButtonElement>("#cancel_add_btn");
 
 function openModal(): void {
-  if (modal) modal.style.display = "flex";
+  showModal(modal);
 }
 
 function closeModal(): void {
-  if (modal) modal.style.display = "none";
+  hideModal(modal, addBtn);
   if (form) form.reset();
 }
+
+bindModalKeydown(modal, closeModal);
 
 async function loadCompany(): Promise<void> {
   const stored = localStorage.getItem("user");
   if (stored) {
-    const parsed = JSON.parse(stored);
-    currentUserId = parsed.user?.user_id ?? 0;
+    try {
+      const parsed = JSON.parse(stored);
+      currentUserId = parsed.user?.user_id ?? 0;
+    } catch (e) {
+      console.warn("admin_team: ignoring corrupt stored user", e);
+    }
   }
 
-  const response = await fetch("/api/admin/company", {
-    credentials: "include",
-  });
-  if (response.ok) {
-    const company: CompanyOut = await response.json();
-    managersLimit = MANAGER_LIMITS[company.plan] ?? 2;
-    managersCount = company.managers_count;
-    updateAddButton();
-  }
+  const company = await fetchCompany<CompanyOut>();
+  if (!company) return;
+  managersLimit = MANAGER_LIMITS[company.plan] ?? 2;
+  managersCount = company.managers_count;
+  updateAddButton();
 }
 
 function updateAddButton(): void {
@@ -62,12 +64,8 @@ async function loadUsers(): Promise<void> {
   if (!tableBody) return;
   tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
 
-  const response = await fetch("/api/admin/users", {
-    credentials: "include",
-  });
-
-  if (response.ok) {
-    const users: UserOut[] = await response.json();
+  try {
+    const users: UserOut[] = await fetchJSON<UserOut[]>("/api/admin/users", { toastErrors: false });
     users.sort((a, b) => a.user_id - b.user_id);
     tableBody.innerHTML = "";
 
@@ -81,12 +79,9 @@ async function loadUsers(): Promise<void> {
       const user = users[i];
       const tr = document.createElement("tr");
 
-      const createdDate = new Date(user.user_created_at);
-      const formattedCreated = createdDate.toLocaleDateString();
+      const formattedCreated = formatDate(user.user_created_at);
 
-      const lastLogin = user.last_login
-        ? new Date(user.last_login).toLocaleDateString()
-        : "Never";
+      const lastLogin = formatDate(user.last_login);
 
       const isSelf = user.user_id === currentUserId;
       const deleteBtn = isSelf
@@ -95,12 +90,9 @@ async function loadUsers(): Promise<void> {
 
       const statusCell = isSelf
         ? `<span class="status-label active">Active</span>`
-        : `<div class="status-toggle">
+        : `<button class="toggle-btn" data-id="${user.user_id}" data-active="${user.is_active}" title="${user.is_active ? "Click to deactivate" : "Click to activate"}">
              <span class="status-label ${user.is_active ? "active" : "inactive"}">${user.is_active ? "Active" : "Inactive"}</span>
-             <button class="toggle-switch ${user.is_active ? "active" : ""}" data-id="${user.user_id}" data-active="${user.is_active}">
-               <span class="toggle-knob"></span>
-             </button>
-           </div>`;
+           </button>`;
 
       const username: string =
         user.username.length > 20
@@ -112,14 +104,14 @@ async function loadUsers(): Promise<void> {
           : user.email;
 
       const avatarHtml = user.avatar
-        ? `<img src="/static/${user.avatar}" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border-default);">`
+        ? `<img src="/static/${escapeHtml(user.avatar)}" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border-default);">`
         : `<span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background-color:var(--accent-primary);color:var(--bg-base);font-weight:bold;font-size:12px;">${getInitials(user.username)}</span>`;
 
       tr.innerHTML = `
         <td>${avatarHtml}</td>
-        <td title="${user.username}">${username}</td>
-        <td title="${user.email}">${email}</td>
-        <td>${user.role}</td>
+        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td>${escapeHtml(user.role)}</td>
         <td>${statusCell}</td>
         <td>${lastLogin}</td>
         <td>${formattedCreated}</td>
@@ -132,66 +124,36 @@ async function loadUsers(): Promise<void> {
       btn.addEventListener("click", () => {
         const userId = Number((btn as HTMLElement).dataset.id);
         confirmDoubleAction("Remove this team member?", async () => {
-          const res = await fetch(`/api/admin/users/${userId}`, {
-            method: "DELETE",
-            credentials: "include",
-          });
-          if (res.ok) {
+          try {
+            await fetchJSON(`/api/admin/users/${userId}`, { method: "DELETE", toastErrors: false });
             showToast("Member removed.", "success");
             await loadCompany();
             loadUsers();
-          } else {
-            const data = await res.json();
-            showToast(data.detail || "Failed to remove member.", "error");
+          } catch (e) {
+            showToast((e as Error).message, "error");
           }
         });
       });
     });
 
-    tableBody.querySelectorAll<HTMLButtonElement>(".toggle-switch").forEach((btn) => {
+    tableBody.querySelectorAll<HTMLButtonElement>(".toggle-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const userId = Number(btn.dataset.id);
         const isActive = btn.dataset.active === "true";
-
-        if (isActive) {
-          confirmDoubleAction("Deactivate this team member?", async () => {
-            const res = await fetch(`/api/admin/users/${userId}`, {
-              method: "PATCH",
-              credentials: "include",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ is_active: false }),
-            });
-            if (res.ok) {
-              showToast("Member deactivated.", "success");
-              await loadCompany();
-              loadUsers();
-            } else {
-              const data = await res.json();
-              showToast(data.detail || "Failed to deactivate member.", "error");
-            }
-          }, "Deactivate");
-        } else {
-          const res = await fetch(`/api/admin/users/${userId}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ is_active: true }),
-          });
-          if (res.ok) {
-            showToast("Member activated.", "success");
-            await loadCompany();
-            loadUsers();
-          } else {
-            const data = await res.json();
-            showToast(data.detail || "Failed to activate member.", "error");
-          }
+        try {
+          await fetchJSON(`/api/admin/users/${userId}`, { method: "PATCH", body: { is_active: !isActive }, toastErrors: false });
+          showToast(isActive ? "Member deactivated." : "Member activated.", "success");
+          await loadCompany();
+          loadUsers();
+        } catch (e) {
+          showToast((e as Error).message, "error");
         }
       });
     });
-  } else {
+  } catch (e) {
     tableBody.innerHTML =
       "<tr><td colspan='8'>Failed to load team members.</td></tr>";
-    showToast("Failed to load team members.", "error");
+    showToast((e as Error).message, "error");
   }
 }
 
@@ -202,21 +164,18 @@ async function handleSubmit(e: Event): Promise<void> {
   const email = formData.get("email") as string;
   const password = formData.get("password") as string;
 
-  const response = await fetch("/api/admin/users", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, email, password, role: "manager" }),
-  });
-
-  if (response.ok) {
+  try {
+    await fetchJSON("/api/admin/users", {
+      method: "POST",
+      body: { username, email, password, role: "manager" },
+      toastErrors: false,
+    });
     showToast("Member added.", "success");
     closeModal();
     await loadCompany();
     loadUsers();
-  } else {
-    const data = await response.json();
-    showToast(data.detail || "Failed to add member.", "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 }
 

@@ -25,6 +25,10 @@ class SessionCRUD:
         return new_session
 
     @staticmethod
+    def get_by_id(db: Session, session_id: int) -> Optional[SessionModel]:
+        return db.query(SessionModel).filter(SessionModel.session_id == session_id).first()
+
+    @staticmethod
     def get_by_company_id(db: Session, company_id: int):
         return db.query(SessionModel)\
             .join(SessionModel.user_session)\

@@ -18,6 +18,11 @@
   white-space: nowrap;
 }
 
+/* Connection column must not clip the status tooltip that floats above it. */
+#tents_table td:nth-child(5) {
+  overflow: visible;
+}
+
 .actions-cell {
   display: flex;
   gap: 4px;
@@ -26,13 +31,13 @@
 
 .action-btn {
   background: none;
-  border: 1px solid var(--border-default);
-  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
   border-radius: 3px;
   padding: 2px 5px;
   cursor: pointer;
   font-size: 12px;
-  transition: border-color 0.2s, color 0.2s;
+  transition: border-color 0.2s, color 0.2s, background-color 0.2s;
 }
 
 .action-btn:hover {
@@ -40,9 +45,15 @@
   color: var(--accent-primary);
 }
 
-.delete-btn:hover {
+.action-btn.delete-btn {
   border-color: var(--negative);
   color: var(--negative);
+}
+
+.action-btn.delete-btn:hover {
+  border-color: var(--negative);
+  color: var(--bg-surface);
+  background-color: var(--negative);
 }
 
 .refresh-schema-btn:disabled {
@@ -86,6 +97,34 @@
 #add_tent_modal .modal-content {
   max-height: 80vh;
   overflow-y: auto;
+}
+
+#add_tent_modal .modal-content form label {
+  display: block;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+#add_tent_modal .modal-content form .field-hint {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+#add_tent_modal .modal-content form input:not([type="hidden"]),
+#add_tent_modal .modal-content form select {
+  margin-top: 4px;
+  margin-bottom: 20px;
+}
+
+#add_tent_modal .modal-content form input[type="file"] {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  margin-bottom: 20px;
+}
+
+#add_tent_modal .upload-status:empty {
+  display: none;
 }
 
 #add_tent_modal .modal-actions .test-button {
@@ -187,10 +226,30 @@
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s;
+  z-index: 20;
 }
 
 .conn-dot:hover::after {
   opacity: 1;
+}
+
+.upload-status {
+  margin-top: 6px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  min-height: 1.1em;
+}
+
+.upload-status.ok {
+  color: var(--positive);
+}
+
+.upload-status.uploading {
+  color: var(--text-secondary);
+}
+
+.upload-status.error {
+  color: var(--negative);
 }
 
 

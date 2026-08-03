@@ -1,8 +1,9 @@
 import uvicorn
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 import sentry_sdk
 from .config import settings
 from backend.utils.logger import logging
@@ -38,6 +39,14 @@ _GRAPH_MIGRATIONS = {
     ],
     "model_configs": [
         ("role", "role VARCHAR(50) DEFAULT ''"),
+    ],
+    "tents": [
+        ("db_status", "db_status VARCHAR(20) DEFAULT ''"),
+    ],
+    "system_notifications": [
+        ("source", "source VARCHAR(50)"),
+        ("details", "details TEXT"),
+        ("entity_id", "entity_id INTEGER"),
     ],
 }
 
@@ -158,17 +167,34 @@ async def lifespan(app: FastAPI):
         
     logger.info("Shutdown complete.")
 
-sentry_sdk.init(dsn=settings.SENTRY_SDK_DNS, send_default_pii=True)
+sentry_sdk.init(dsn=settings.SENTRY_SDK_DNS, send_default_pii=False)
 
 app = FastAPI(title="SFA", version="3.11", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
+    allow_origins=[o.strip() for o in settings.ALLOWED_ORIGINS.split(",") if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Double-submit CSRF guard (M30): added after CORS so it runs outermost.
+from .utils.csrf import enforce_csrf
+app.add_middleware(BaseHTTPMiddleware, dispatch=enforce_csrf)
+
+
+# Never cache /static files: a stale admin_tents.js in the browser caused
+# "tent added but nothing shows / modal stuck" — the page ran old JS while the
+# backend had moved to background conversion. Browsers cache ES modules hard.
+async def no_cache_static(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+app.add_middleware(BaseHTTPMiddleware, dispatch=no_cache_static)
 
 app.include_router(auth_router)
 app.include_router(tents_router)

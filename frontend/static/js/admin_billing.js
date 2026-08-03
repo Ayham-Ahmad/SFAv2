@@ -1,4 +1,4 @@
-import { showToast } from "./base.js";
+import { showToast, fetchJSON, fetchCompany } from "./base.js";
 // ── State ─────────────────────────────────────────────────────────────────────
 let currentPlan = "free";
 let isYearly = false;
@@ -10,12 +10,11 @@ const PLAN_ORDER = ["free", "pro", "ultra"];
 renderBilling();
 loadCompany();
 async function loadCompany() {
-    const res = await fetch("/api/admin/company", { credentials: "include" });
-    if (!res.ok) {
-        showToast("Failed to load billing info.", "error");
+    const data = await fetchCompany();
+    if (!data) {
+        showToast("Failed to load billing details.", "error");
         return;
     }
-    const data = await res.json();
     currentPlan = data.plan;
     renderBilling();
 }
@@ -24,7 +23,7 @@ function renderBilling() {
     const planEl = document.getElementById("billing_current_plan");
     if (planEl) {
         planEl.textContent = currentPlan;
-        planEl.className = `billing-current-plan ${currentPlan}`;
+        planEl.className = `billing-current-plan plan-badge ${currentPlan}`;
     }
     const cancelSection = document.getElementById("cancel_section");
     if (cancelSection) {
@@ -56,10 +55,11 @@ function renderBilling() {
 function updatePrices() {
     const proPrice = document.getElementById("pro_price");
     const ultraPrice = document.getElementById("ultra_price");
+    // F-L11: show the exact monthly equivalent (2dp) so 12× displayed ≠ shortchange the total.
     if (proPrice)
-        proPrice.textContent = `$${isYearly ? Math.round(PRICES.pro.yearly / 12) : PRICES.pro.monthly}`;
+        proPrice.textContent = `$${isYearly ? (PRICES.pro.yearly / 12).toFixed(2) : PRICES.pro.monthly}`;
     if (ultraPrice)
-        ultraPrice.textContent = `$${isYearly ? Math.round(PRICES.ultra.yearly / 12) : PRICES.ultra.monthly}`;
+        ultraPrice.textContent = `$${isYearly ? (PRICES.ultra.yearly / 12).toFixed(2) : PRICES.ultra.monthly}`;
 }
 // ── Toggle ────────────────────────────────────────────────────────────────────
 const toggle = document.getElementById("billing_toggle");
@@ -95,20 +95,14 @@ cancelBtn?.addEventListener("click", () => {
 });
 // ── API ───────────────────────────────────────────────────────────────────────
 async function changePlan(newPlan) {
-    const res = await fetch("/api/admin/company", {
-        method: "PATCH",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan: newPlan }),
-    });
-    if (res.ok) {
+    try {
+        await fetchJSON("/api/admin/company", { method: "PATCH", body: { plan: newPlan }, toastErrors: false });
         currentPlan = newPlan;
         renderBilling();
         showToast(`Plan changed to ${newPlan.charAt(0).toUpperCase() + newPlan.slice(1)}.`, "success");
     }
-    else {
-        const data = await res.json();
-        showToast(data.detail || "Failed to change plan.", "error");
+    catch (e) {
+        showToast(e.message, "error");
     }
 }
 // ── Confirm modal ─────────────────────────────────────────────────────────────

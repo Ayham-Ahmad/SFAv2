@@ -4,6 +4,7 @@ from typing import Dict, Any
 
 from .base import BaseDataManager
 from ..utils.responses import create_response
+from api.config import settings
 
 
 class PostgreSQLManager(BaseDataManager):
@@ -121,23 +122,30 @@ class PostgreSQLManager(BaseDataManager):
         if not self.connect():
             return create_response(success=False, message="Database disconnected")
 
-        clean_query = query.strip().upper()
-        if not clean_query.startswith("SELECT"):
+        from .readonly import is_read_only_sql
+        if not is_read_only_sql(query, dialect="postgres"):
             return create_response(
-                success=False, message="Security: Only SELECT queries allowed."
+                success=False, message="Security: Only READ operations allowed."
             )
 
         try:
             with self.conn.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(query)
-                rows = cursor.fetchall()
+                rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
+                truncated = len(rows) > settings.ROW_LIMIT
+                rows = rows[:settings.ROW_LIMIT]
 
                 data = [dict(row) for row in rows]
                 columns = list(data[0].keys()) if data else []
 
                 return create_response(
                     success=True,
-                    data={"columns": columns, "rows": data, "row_count": len(data)},
+                    data={
+                        "columns": columns,
+                        "rows": data,
+                        "row_count": len(data),
+                        "truncated": truncated,
+                    },
                 )
         except Exception as e:
             self.conn.rollback()

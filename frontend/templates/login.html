@@ -15,11 +15,11 @@
 
     <div class="login-page">
         <div class="card login-card">
-            <div class="card-header login-card-header">
-                <div class="login login-tab">
+            <div class="card-header login-card-header" role="tablist" aria-label="Account">
+                <div class="login login-tab" role="tab" id="login_tab" tabindex="0" aria-selected="true" aria-controls="login_body">
                     <h3>Login</h3>
                 </div>
-                <div class="sign-up signup-tab">
+                <div class="sign-up signup-tab" role="tab" id="signup_tab" tabindex="-1" aria-selected="false" aria-controls="sign_up_body">
                     <h3>SignUp</h3>
                 </div>
             </div>
@@ -28,7 +28,7 @@
 
                 <hr>
 
-                <form class="login-body" id="login_body">
+                <form class="login-body" id="login_body" role="tabpanel" aria-labelledby="login_tab">
 
                     <label for="login_username">Username:</label>
                     <input type="text" id="login_username" name="login_username" placeholder="username" minlength="3"
@@ -45,7 +45,7 @@
                 </form>
 
 
-                <form class="sign-up-body" id="sign_up_body" style="display: none;">
+                <form class="sign-up-body" id="sign_up_body" style="display: none;" role="tabpanel" aria-labelledby="signup_tab">
 
                     <label for="signup_username">Username:</label>
                     <input type="text" id="signup_username" name="signup_username" placeholder="username" minlength="3"

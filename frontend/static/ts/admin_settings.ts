@@ -1,4 +1,4 @@
-import { showToast } from "./base.js";
+import { showToast, fetchJSON, fetchCompany, formatDate } from "./base.js";
 import type {
   GraphConfig,
   LocalLLMConfig,
@@ -16,14 +16,13 @@ loadCompany();
 // ── Load & Populate ───────────────────────────────────────────────────────────
 
 async function loadCompany(): Promise<void> {
-  const response = await fetch("/api/admin/company", { credentials: "include" });
-  if (!response.ok) {
+  const data = await fetchCompany<CompanyOut>();
+  if (!data) {
     showToast("Failed to load company settings.", "error");
     return;
   }
-
-  companyData = await response.json();
-  if (companyData) populateAll(companyData);
+  companyData = data;
+  populateAll(data);
   loadGraphForm(1);
 }
 
@@ -38,7 +37,7 @@ function populateAll(data: CompanyOut): void {
 
   const createdAt = document.getElementById("company_created_at");
   if (createdAt) {
-    createdAt.textContent = new Date(data.company_created_at).toLocaleDateString();
+    createdAt.textContent = formatDate(data.company_created_at);
   }
 
   const llmCard = document.getElementById("local_llm_card");
@@ -178,19 +177,12 @@ document.querySelectorAll<HTMLButtonElement>(".settings-save").forEach((btn) => 
 });
 
 async function patchSettings(body: Record<string, unknown>): Promise<boolean> {
-  const response = await fetch("/api/admin/company", {
-    method: "PATCH",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-
-  if (response.ok) {
+  try {
+    await fetchJSON("/api/admin/company", { method: "PATCH", body, toastErrors: false });
     showToast("Settings saved.", "success");
     return true;
-  } else {
-    const data = await response.json();
-    showToast(data.detail || "Failed to save.", "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
     return false;
   }
 }
@@ -206,6 +198,12 @@ async function saveCompanyInfo(): Promise<void> {
 }
 
 async function saveGraph(): Promise<void> {
+  const x = getVal("graph_x_column");
+  const y = getVal("graph_y_column");
+  if (!x || !y) {
+    showToast("X Column and Y Column are required.", "error");
+    return;
+  }
   saveGraphDraft();
   const key = `graph_config_${activeGraphIndex}`;
   const body = {
@@ -220,12 +218,25 @@ async function saveGraph(): Promise<void> {
 }
 
 async function saveLocalLLM(): Promise<void> {
+  const enabled = (document.getElementById("llm_enabled") as HTMLInputElement)?.checked ?? false;
+  const baseUrl = getVal("llm_base_url");
+  const modelName = getVal("llm_model_name");
+  if (enabled) {
+    if (!baseUrl) {
+      showToast("Base URL is required when the local LLM is enabled.", "error");
+      return;
+    }
+    if (!modelName) {
+      showToast("Model name is required when the local LLM is enabled.", "error");
+      return;
+    }
+  }
   const body = {
     settings: {
       local_llm_config: {
-        enabled: (document.getElementById("llm_enabled") as HTMLInputElement)?.checked ?? false,
-        base_url: getVal("llm_base_url") || "http://localhost:11434",
-        model_name: getVal("llm_model_name") || "llama3",
+        enabled,
+        base_url: baseUrl || "http://localhost:11434",
+        model_name: modelName || "llama3",
         api_key: getVal("llm_api_key") || null,
         context_window: getNum("llm_context_window") || 8192,
       },
@@ -245,16 +256,15 @@ testLlmBtn?.addEventListener("click", async () => {
   testLlmBtn.disabled = true;
 
   try {
-    const response = await fetch("/api/admin/company/test-local-llm", {
-      method: "POST",
-      credentials: "include",
-    });
+    const data = await fetchJSON<{ message?: string; detail?: string; success?: boolean }>(
+      "/api/admin/company/test-local-llm",
+      { method: "POST", toastErrors: false },
+    );
 
-    const data = await response.json();
     const msg = data.message || data.detail || "Unknown result.";
-    showToast(msg, response.ok && data.success !== false ? "success" : "error");
-  } catch {
-    showToast("Network error. Could not reach server.", "error");
+    showToast(msg, data.success !== false ? "success" : "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 
   testLlmBtn.textContent = "Test Connection";

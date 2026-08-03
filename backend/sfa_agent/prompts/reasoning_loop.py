@@ -1,6 +1,6 @@
 import json
 
-from .shared import DATA_INTEGRITY_OATH, SQL_GUIDANCE, LOOP_RULES
+from .shared import DATA_INTEGRITY_OATH, SQL_GUIDANCE, LOOP_RULES, PRESENTATION_NOTE
 from ..sql_safety.dialects import get_dialect_notes
 
 
@@ -19,6 +19,8 @@ SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {c
 {dialect_notes}
 
 {LOOP_RULES}
+
+{PRESENTATION_NOTE}
 
 {few_shot}"""
 
@@ -39,6 +41,7 @@ def build_loop_system_prompt(
         SQL_GUIDANCE=SQL_GUIDANCE,
         dialect_notes=dialect_block,
         LOOP_RULES=LOOP_RULES,
+        PRESENTATION_NOTE=PRESENTATION_NOTE,
         few_shot=_get_few_shot(complexity),
     )
 

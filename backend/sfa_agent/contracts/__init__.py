@@ -10,7 +10,6 @@ from .tools import (
     MathArgs,
     GraphArgs,
     AdvisoryArgs,
-    MongoArgs,
     SelectTentsArgs,
     SelectTablesArgs,
 )
@@ -23,7 +22,7 @@ __all__ = [
     "ToolName", "PlanStep", "Plan",
     "VerifierResult",
     "ToolCall", "ToolResult", "RetrievalArgs", "MathArgs", "GraphArgs", "AdvisoryArgs",
-    "MongoArgs", "SelectTentsArgs", "SelectTablesArgs",
+    "SelectTentsArgs", "SelectTablesArgs",
     "SSEEvent", "SessionEvent", "StepEvent", "ThoughtEvent",
     "ToolCallEvent", "ToolResultEvent", "GraphEvent", "AnswerEvent", "ErrorEvent", "DoneEvent",
 ]

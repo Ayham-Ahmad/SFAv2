@@ -9,6 +9,7 @@ kept until the cutover is approved.
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import time
@@ -41,6 +42,7 @@ from ..tools import ToolsManager
 from ..tools.graph import _coerce_bool
 from ..constants import STOPPED_ANSWER
 from .budget import get_budget
+from .state import DATA_RETRIEVAL_TOOLS
 
 logger = logging.getLogger("sfa.loop")
 
@@ -89,10 +91,19 @@ class RunContext:
         self.final_answer: str | None = None
         self.verification_feedback_count = 0
         self.model_exhausted = False
+        self.tool_errors: dict[str, int] = {}
 
     @property
     def any_successful_retrieval(self) -> bool:
         return self.successful_retrieval
+
+    @property
+    def degraded(self) -> bool:
+        """True when a data-retrieval tool failed, so the answer may be partial."""
+        return any(
+            tool in DATA_RETRIEVAL_TOOLS and count > 0
+            for tool, count in self.tool_errors.items()
+        )
 
 
 class BudgetMiddleware(AgentMiddleware):
@@ -118,10 +129,13 @@ class BudgetMiddleware(AgentMiddleware):
 
         if ctx.stop_check is not None:
             try:
-                if ctx.stop_check():
+                result = ctx.stop_check()
+                if inspect.isawaitable(result):
+                    result = await result
+                if result:
                     return {"jump_to": "end", "messages": [AIMessage(content=STOPPED_ANSWER)]}
             except Exception:
-                pass
+                logger.warning("agent_loop.stop_check | err", exc_info=True)
 
         if iteration >= self.ceiling + 2:
             if ctx.final_answer:
@@ -369,6 +383,33 @@ class VerificationExitGateMiddleware(AgentMiddleware):
         return {"jump_to": "model", "messages": [HumanMessage(content=EMPTY_ANSWER)]}
 
 
+async def _execute_tool(ctx: RunContext, name: str, arguments: dict) -> ToolResult:
+    """Execute one tool call, converting a crash into a per-tool ToolResult error (M12).
+
+    A crashing tool must not reach the run's broad exception handler, which would
+    mislabel a data-source failure as model exhaustion. Model-tier errors
+    (LocalLLMError, HardAccountError) still propagate so their own handlers run.
+    """
+    try:
+        return await ctx.tools_manager.execute(
+            ToolCall(name=name, arguments=arguments),
+            ctx.prior_tool_results,
+            ctx.complexity,
+        )
+    except asyncio.CancelledError:
+        raise
+    except (LocalLLMError, HardAccountError):
+        raise
+    except Exception as e:
+        logger.warning("loop.agent.tool_crash | tool=%s | err=%s", name, e, exc_info=True)
+        return ToolResult(
+            tool_call_id="",
+            name=name,
+            content="",
+            error=f"Tool {name} failed during execution.",
+        )
+
+
 def _make_tools(ctx: RunContext) -> list:
     """Build the four @tool wrappers that delegate to ToolsManager.
 
@@ -379,14 +420,10 @@ def _make_tools(ctx: RunContext) -> list:
 
     @tool
     async def run_sql(queries: list[RetrievalQuery]) -> str:
-        """Execute one or more read-only SELECT queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the read-only SQL text."""
+        """Execute one or more read-only queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the query text. For a MongoDB tent (db: mongodb) MongoDB does not speak SQL: put a JSON Mongo query in 'sql' instead, e.g. {"collection": "...", "operation": "find|count", "filter": {...}, "limit": 20}."""
         arguments = {"queries": [q.model_dump() for q in queries]}
         await _emit_tool_call(ctx, "run_sql", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="run_sql", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "run_sql", arguments)
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
@@ -399,11 +436,7 @@ def _make_tools(ctx: RunContext) -> list:
             "expression": expression,
         }
         await _emit_tool_call(ctx, "calculate", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="calculate", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "calculate", arguments)
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
@@ -446,11 +479,7 @@ def _make_tools(ctx: RunContext) -> list:
             "show_donut": show_donut,
         }
         await _emit_tool_call(ctx, "make_chart", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="make_chart", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "make_chart", arguments)
         await _after_tool(ctx, arguments, result)
         if result.error is None and ctx.event_bus is not None:
             try:
@@ -472,36 +501,7 @@ def _make_tools(ctx: RunContext) -> list:
         """Search institutional knowledge (macro outlook, compliance, strategy documents) via similarity search. Only call this when the question needs context beyond the company's own numbers — do not call for simple numeric lookups."""
         arguments = {"query": query, "category": category}
         await _emit_tool_call(ctx, "search_knowledge", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="search_knowledge", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
-        await _after_tool(ctx, arguments, result)
-        return _tool_result_content(result)
-
-    @tool
-    async def run_mongo(
-        tent_id: int,
-        collection: str,
-        operation: str = "find",
-        filter: dict | None = None,
-        limit: int | None = None,
-    ) -> str:
-        """Query a MongoDB collection on a MongoDB tent. MongoDB does not speak SQL, so this tool is the ONLY way to read data from a MongoDB source — never use run_sql on one. Provide the collection, an operation ('find' returns matching documents, 'count' returns a single total), and an optional filter as a JSON object."""
-        arguments = {
-            "tent_id": tent_id,
-            "collection": collection,
-            "operation": operation,
-            "filter": filter or {},
-            "limit": limit,
-        }
-        await _emit_tool_call(ctx, "run_mongo", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="run_mongo", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "search_knowledge", arguments)
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
@@ -510,11 +510,7 @@ def _make_tools(ctx: RunContext) -> list:
         """Re-run the database (tent) selection stage for your query. Use this when the data you need is not in any tent you have already used, or when the first tent selection missed a relevant database. Returns the tent(s) most relevant to the query and makes their tables queryable."""
         arguments = {"query": query}
         await _emit_tool_call(ctx, "select_tents", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="select_tents", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "select_tents", arguments)
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
@@ -523,26 +519,21 @@ def _make_tools(ctx: RunContext) -> list:
         """Re-run the table selection stage for a specific tent (database). Use this when run_sql reports that a table or column does not exist in the currently selected schema. Returns the tables most relevant to your query and expands the allowed schema so you can query them next."""
         arguments = {"tent_id": tent_id, "query": query}
         await _emit_tool_call(ctx, "select_tables", arguments)
-        result = await ctx.tools_manager.execute(
-            ToolCall(name="select_tables", arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
+        result = await _execute_tool(ctx, "select_tables", arguments)
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
-    return [run_sql, calculate, make_chart, search_knowledge, run_mongo, select_tents, select_tables]
+    return [run_sql, calculate, make_chart, search_knowledge, select_tents, select_tables]
 
 
 async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> None:
     """Mirror _process_tool_calls(): state flags, events, prior results."""
+    if result.error:
+        ctx.tool_errors[result.name] = ctx.tool_errors.get(result.name, 0) + 1
     if result.name == "run_sql":
         if result.error:
             ctx.sql_errored = True
         elif result.row_count and result.row_count > 0:
-            ctx.successful_retrieval = True
-    elif result.name == "run_mongo":
-        if result.error is None and result.row_count and result.row_count > 0:
             ctx.successful_retrieval = True
 
     if ctx.event_bus is not None:
@@ -558,12 +549,15 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
         await _emit(ctx.event_bus, "tool_result", summary)
 
     if result.error is None:
-        if result.name in ("run_sql", "run_mongo"):
-            for qr, prov in zip(result.raw_data or [], result.provenance or []):
+        if result.name == "run_sql":
+            prov_by_index = {p.get("query_index"): p for p in (result.provenance or [])}
+            for qr in (result.raw_data or []):
+                if "error" in qr:
+                    continue
                 ctx.prior_tool_results.append({
                     "data": qr.get("data", []),
                     "columns": qr.get("columns", []),
-                    "provenance": prov,
+                    "provenance": prov_by_index.get(qr.get("query_index")),
                     "truncated": bool(qr.get("truncated", False)),
                 })
         elif result.name == "calculate":
@@ -671,7 +665,7 @@ async def run_reasoning_agent(
     stop_check=None,
     connected_tents: list[dict] | None = None,
     model_factory=None,
-) -> tuple[str, list[dict], bool]:
+) -> tuple[str, list[dict], bool, bool]:
     """create_agent-based twin of run_loop() with the same return contract."""
     logger.info("loop.agent.start | complexity=%s", complexity.value)
 
@@ -722,10 +716,10 @@ async def run_reasoning_agent(
     except (AgentError, HardModelError, Exception) as e:
         logger.error("loop.agent.fatal | err=%s", e)
         ctx.model_exhausted = True
-        return _fallback_answer(ctx), ctx.prior_tool_results, True
+        return _fallback_answer(ctx), ctx.prior_tool_results, True, ctx.degraded
 
     answer, exhausted = _extract_final_answer(result.get("messages", []), ctx)
-    return answer, ctx.prior_tool_results, exhausted
+    return answer, ctx.prior_tool_results, exhausted, ctx.degraded
 
 
 def _extract_final_answer(messages: list, ctx: RunContext) -> tuple[str, bool]:
@@ -830,7 +824,6 @@ def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
         "calculate": "Computing values",
         "make_chart": "Generating chart",
         "search_knowledge": "Searching knowledge base",
-        "run_mongo": "Querying MongoDB",
         "select_tents": "Selecting relevant databases",
         "select_tables": "Selecting relevant tables",
     }

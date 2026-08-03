@@ -5,7 +5,9 @@ from pymongo.errors import ConnectionFailure
 from bson import json_util
 
 from .base import BaseDataManager
+from .mongo_safety import mongo_filter_error
 from ..utils.responses import create_response
+from api.config import settings
 
 
 class MongoManager(BaseDataManager):
@@ -144,6 +146,17 @@ class MongoManager(BaseDataManager):
             operation = query_dict.get("operation", "find")
             db_filter = query_dict.get("filter", {})
 
+            if not isinstance(db_filter, dict):
+                return create_response(
+                    success=False, message="Invalid 'filter': must be a JSON object."
+                )
+
+            filter_error = mongo_filter_error(db_filter)
+            if filter_error:
+                return create_response(
+                    success=False, message=f"Security: {filter_error}"
+                )
+
             if operation == "count":
                 count = self.db[target_collection].count_documents(db_filter)
                 return create_response(
@@ -156,6 +169,7 @@ class MongoManager(BaseDataManager):
                 )
 
             limit = int(query_dict.get("limit", 100))
+            limit = max(1, min(limit, settings.ROW_LIMIT))
             cursor = self.db[target_collection].find(db_filter, {"_id": 0}).limit(limit)
 
             rows = json.loads(json_util.dumps(list(cursor)))

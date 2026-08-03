@@ -21,11 +21,13 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 @router.get("/role")
 async def get_user_role(current_user: User = Depends(get_current_active_user), db = Depends(get_db)):
     company_name = None
+    logo = None
     if current_user.company_id:
         company = CompanyCRUD.get_by_id(db, current_user.company_id)
         if company:
             company_name = company.company_name
-    return {"role": current_user.role, "company_name": company_name}
+            logo = company.logo
+    return {"role": current_user.role, "company_name": company_name, "logo": logo}
 
 @router.get("/partials/{file_name}", response_class=HTMLResponse)
 async def serve_partial_html(request: Request, file_name: str):

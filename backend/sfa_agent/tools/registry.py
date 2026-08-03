@@ -6,9 +6,13 @@ RETRIEVAL_TOOL = {
     "function": {
         "name": "run_sql",
         "description": (
-            "Execute one or more read-only SELECT queries against the company's "
+            "Execute one or more read-only queries against the company's "
             "connected database(s). Use this whenever you need actual data — "
-            "never state a number you have not retrieved this way."
+            "never state a number you have not retrieved this way. Each query "
+            "requires a tent_id. For a SQL database provide the read-only SQL "
+            "text in 'sql'. For a MongoDB tent (db: mongodb) MongoDB does not "
+            "speak SQL: put a JSON Mongo query in 'sql' instead, e.g. "
+            '{"collection": "...", "operation": "find|count", "filter": {...}, "limit": 20}.'
         ),
         "strict": True,
         "parameters": {
@@ -137,33 +141,6 @@ ADVISORY_TOOL = {
     },
 }
 
-MONGO_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "run_mongo",
-        "description": (
-            "Query a MongoDB collection on a MongoDB tent. MongoDB does not speak SQL, so "
-            "this tool is the ONLY way to read data from a MongoDB source (never use run_sql "
-            "for it). Specify the collection, an operation ('find' returns matching documents, "
-            "'count' returns a single row with a 'total' column), and an optional filter as a "
-            "JSON object. Only call this when the target tent is a MongoDB database."
-        ),
-        "strict": True,
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "tent_id": {"type": "integer"},
-                "collection": {"type": "string"},
-                "operation": {"type": "string", "enum": ["find", "count"]},
-                "filter": {"type": "object", "additionalProperties": True},
-                "limit": {"type": "integer"},
-            },
-            "required": ["tent_id", "collection"],
-            "additionalProperties": False,
-        },
-    },
-}
-
 SELECT_TENTS_TOOL = {
     "type": "function",
     "function": {
@@ -212,7 +189,6 @@ ALL_TOOLS = [
     MATH_TOOL,
     GRAPH_TOOL,
     ADVISORY_TOOL,
-    MONGO_TOOL,
     SELECT_TENTS_TOOL,
     SELECT_TABLES_TOOL,
 ]
@@ -221,7 +197,7 @@ ALLOWED_BY_COMPLEXITY = {
     Complexity.LOOKUP: {"run_sql"},
     Complexity.COMPUTATION: {"run_sql", "calculate"},
     Complexity.ANALYSIS: {
-        "run_sql", "calculate", "make_chart", "search_knowledge", "run_mongo",
+        "run_sql", "calculate", "make_chart", "search_knowledge",
         "select_tents", "select_tables",
     },
 }

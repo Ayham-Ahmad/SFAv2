@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 from typing import Dict, Any, Optional
 from ...constants import DatabaseType
@@ -13,6 +13,7 @@ class TentOut(BaseSchema):
     cached_schema: Optional[Dict[str, Any]] = None
     last_synced: Optional[datetime] = None
     db_created_at: datetime
+    db_status: str = ""
 
 class TentCreate(BaseModel):
     db_name: str
@@ -27,7 +28,7 @@ class TentUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 class DatabaseQueryRequest(BaseModel):
-    query: str
+    query: str = Field(..., max_length=20000, description="SQL query or Mongo filter (JSON).")
     db_id: int
 
 class TentStatusSchema(BaseModel):

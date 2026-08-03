@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, Field, model_validator, EmailStr
 from datetime import datetime
 from typing import Optional, List, Any, Dict
+import copy
 
 from ...constants import CompanyPlan, GraphType, MetricFormat, PLAN_LIMITS
 from .base import BaseSchema
@@ -50,7 +51,7 @@ class CompanyBase(BaseSchema):
 class RegisterRequest(BaseSchema):
     username: str
     email: EmailStr
-    password: str
+    password: str = Field(min_length=8)
     company_name: str
     
 class RegisterResponse(BaseModel):
@@ -64,11 +65,10 @@ class OnboardRequest(BaseModel):
     plan:           str = "free"
     admin_username: str
     admin_email:    EmailStr
-    admin_password: str
+    admin_password: str = Field(min_length=8)
 
 class CompanyUpdate(BaseSchema):
     company_name: Optional[str] = None
-    plan: Optional[CompanyPlan] = None
     settings: Optional[CompanySettings] = None
 
 class CompanyOut(CompanyBase):
@@ -83,6 +83,9 @@ class CompanyOut(CompanyBase):
     @model_validator(mode='before')
     @classmethod
     def apply_plan_limits(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = copy.deepcopy(data)
+
         plan = getattr(data, 'plan', None)
         if plan is None and isinstance(data, dict):
             plan = data.get('plan')
@@ -124,11 +127,19 @@ class CompanyOut(CompanyBase):
                     settings['manager_config'] = manager_config
                 manager_config['total_allowed'] = limits['managers']
                 manager_config['current_count'] = managers_count
+
+                llm_config = settings.get('local_llm_config')
+                if isinstance(llm_config, dict) and llm_config.get('api_key'):
+                    llm_config['api_key'] = '•••'
             else:
                 settings.tent_config.total_allowed = limits['dbs']
                 settings.tent_config.current_count = databases_count
                 settings.manager_config.total_allowed = limits['managers']
                 settings.manager_config.current_count = managers_count
+
+                llm_config = getattr(settings, 'local_llm_config', None)
+                if llm_config is not None and getattr(llm_config, 'api_key', None):
+                    llm_config.api_key = '•••'
 
         return data
     
@@ -147,8 +158,8 @@ class ForgotPasswordRequest(BaseModel):
     
 class ResetPasswordRequest(BaseModel):
     token:        str
-    new_password: str
+    new_password: str = Field(min_length=8)
     
 class ChangePasswordRequest(BaseModel):
     current_password: str
-    new_password:     str
+    new_password:     str = Field(min_length=8)

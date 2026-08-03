@@ -16,6 +16,23 @@ def _coerce_bool(value, default: bool = False) -> bool:
     return default
 
 
+def _available_columns(prior: dict) -> list[str]:
+    columns = prior.get("columns")
+    if columns:
+        return list(columns)
+    raw = prior.get("data") or []
+    if raw and isinstance(raw[0], dict):
+        return list(raw[0].keys())
+    return []
+
+
+def _missing_columns(prior: dict, required: list[str]) -> list[str]:
+    """Columns required by the requested chart that are absent from the source
+    result. Prevents silently charting zeros/wrong labels (B-L15)."""
+    available = _available_columns(prior)
+    return [c for c in required if not c or c not in available]
+
+
 def execute_graph(
     prior_results: list[dict],
     source_query_index: int = 0,
@@ -58,6 +75,15 @@ def execute_graph(
         return {"error": f"Unsupported chart type: {chart_type}"}
 
     if chart_type in ("bar", "line", "area", "scatter"):
+        missing = _missing_columns(prior, [x_column, y_column])
+        if missing:
+            return {
+                "error": (
+                    "Cannot chart: column(s) not found in the source result — "
+                    f"missing {', '.join(missing)}. "
+                    f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+                )
+            }
         axis_labels = {"x": x_label or x_column, "y": y_label or y_column}
         if chart_type == "scatter":
             labels = []
@@ -67,12 +93,30 @@ def execute_graph(
             datasets = [{"label": y_label or y_column, "values": [row.get(y_column, 0) for row in raw]}]
 
     elif chart_type == "pie":
+        missing = _missing_columns(prior, [label_column, value_column])
+        if missing:
+            return {
+                "error": (
+                    "Cannot chart: column(s) not found in the source result — "
+                    f"missing {', '.join(missing)}. "
+                    f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+                )
+            }
         labels = [str(row.get(label_column, "")) for row in raw]
         datasets = [{"label": y_label or value_column, "values": [row.get(value_column, 0) for row in raw]}]
         axis_labels = {}
 
     elif chart_type == "radar":
         cols = value_columns or []
+        missing = _missing_columns(prior, [label_column] + cols)
+        if missing:
+            return {
+                "error": (
+                    "Cannot chart: column(s) not found in the source result — "
+                    f"missing {', '.join(missing)}. "
+                    f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+                )
+            }
         labels = [str(row.get(label_column, "")) for row in raw]
         datasets = [{"label": col, "values": [row.get(col, 0) for row in raw]} for col in cols]
         axis_labels = {}

@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class RetrievalQuery(BaseModel):
@@ -38,14 +38,6 @@ class GraphArgs(BaseModel):
 class AdvisoryArgs(BaseModel):
     query: str
     category: str  # "macro" | "compliance" | "strategy" | "any"
-
-
-class MongoArgs(BaseModel):
-    tent_id: int
-    collection: str
-    operation: str = "find"  # "find" | "count"
-    filter: dict = Field(default_factory=dict)
-    limit: int | None = None
 
 
 class SelectTentsArgs(BaseModel):

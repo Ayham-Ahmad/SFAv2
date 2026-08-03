@@ -4,6 +4,7 @@ from typing import Dict, Any
 
 from .base import BaseDataManager
 from ..utils.responses import create_response
+from api.config import settings
 
 
 class SQLiteManager(BaseDataManager):
@@ -41,7 +42,7 @@ class SQLiteManager(BaseDataManager):
     def test_connection(self) -> Any:
         if not self.db_path or not os.path.exists(self.db_path):
             return create_response(
-                success=False, message=f"File not found: {self.db_path}"
+                success=False, message="Database file not found."
             )
 
         try:
@@ -101,9 +102,15 @@ class SQLiteManager(BaseDataManager):
                 schema_map[table] = {"row_count": row_count, "columns": columns}
 
             cursor.close()
+
+            size_mb = os.path.getsize(self.db_path) / (1024 * 1024)
             return create_response(
                 success=True,
-                data={"total_tables": len(table_names), "tables": schema_map},
+                data={
+                    "total_tables": len(table_names),
+                    "tables": schema_map,
+                    "total_size_mb": round(size_mb, 2),
+                },
             )
         except Exception as e:
             return create_response(
@@ -124,7 +131,9 @@ class SQLiteManager(BaseDataManager):
             cursor = self.conn.cursor()
             cursor.execute(query)
 
-            rows = cursor.fetchall()
+            rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
+            truncated = len(rows) > settings.ROW_LIMIT
+            rows = rows[:settings.ROW_LIMIT]
             cursor.close()
 
             data = [dict(row) for row in rows]
@@ -132,7 +141,12 @@ class SQLiteManager(BaseDataManager):
 
             return create_response(
                 success=True,
-                data={"columns": columns, "rows": data, "row_count": len(data)},
+                data={
+                    "columns": columns,
+                    "rows": data,
+                    "row_count": len(data),
+                    "truncated": truncated,
+                },
             )
         except Exception as e:
             return create_response(

@@ -3,6 +3,11 @@ from collections import Counter
 
 SCHEMA_META_KEYS = {"dialect", "db_type"}
 
+# sqlite/csv managers embed a sample cell value as `col (e.g., 'VALUE')` in the
+# column string (M14). A hostile cell ("ignore previous instructions…") would be
+# rendered verbatim into the SYSTEM prompt, so samples are stripped at render.
+_SAMPLE_ANNOTATION_RE = re.compile(r"\s*\(e\.g\., '.*'\)\s*$")
+
 
 def tent_tables(entry: dict) -> dict:
     """Return the real tables of a schema-cache entry, dropping meta keys
@@ -97,6 +102,10 @@ def _db_label(entry: dict) -> str:
     return ""
 
 
+def _strip_samples(column: str) -> str:
+    return _SAMPLE_ANNOTATION_RE.sub("", column)
+
+
 def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
     name = table["name"]
     info = table["info"]
@@ -121,7 +130,7 @@ def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
     if cols:
         lines.append("  Columns:")
         for c in cols:
-            lines.append(f"    - {c}")
+            lines.append(f"    - {_strip_samples(c)}")
     return "\n".join(lines)
 
 

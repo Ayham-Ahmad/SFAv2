@@ -1,12 +1,11 @@
 import asyncio
 import logging
 
-from .registry import ALL_TOOLS
+from .registry import ALL_TOOLS, ALLOWED_BY_COMPLEXITY
 from .retrieval import execute_retrieval
 from .math import execute_math
 from .graph import execute_graph
 from .advisory import execute_advisory
-from .mongo import execute_mongo
 from ..sql_safety.tables import extract_tables
 from ..contracts.intent import Complexity
 from ..contracts.tools import ToolCall, ToolResult
@@ -21,7 +20,6 @@ PHASE_1_INDEPENDENT = {"run_sql", "search_knowledge"}
 PHASE_2_DEPENDENT = {"calculate", "make_chart"}
 
 _MAX_CONCURRENT_QUERIES = 4
-_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_QUERIES)
 
 _SELECTION_TOOLS = {"select_tents", "select_tables"}
 
@@ -42,6 +40,10 @@ class ToolsManager:
         self.allowed_tables = allowed_tables or {}
         self.client = client
         self.connected_tents = connected_tents or []
+        # Per-run concurrency limit so a single pipeline never issues more than
+        # _MAX_CONCURRENT_QUERIES SQL queries at once. Kept on the instance (not
+        # module scope) so one slow tenant cannot throttle every other session.
+        self._query_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_QUERIES)
         # Per-session cache of LLM selection results so a repeated select_tents /
         # select_tables call does not burn another LLM round-trip. Keys:
         #   ("tents", query)          -> TentsResult
@@ -64,6 +66,16 @@ class ToolsManager:
         complexity: Complexity,
     ) -> ToolResult:
         metrics.inc("pipeline_loop_tool_calls", {"tool": call.name})
+        # Defensive complexity gate (B-L11): never run a tool the current
+        # complexity is not allowed to advertise/use, even if the LLM emits it.
+        allowed_names = ALLOWED_BY_COMPLEXITY.get(complexity)
+        if allowed_names is not None and call.name not in allowed_names:
+            return ToolResult(
+                tool_call_id=call.tool_call_id or "",
+                name=call.name,
+                content="",
+                error=f"Tool '{call.name}' is not available for {complexity.value} queries.",
+            )
         if call.name == "run_sql":
             return await self._run_sql(call, prior_results, complexity)
         elif call.name == "calculate":
@@ -72,8 +84,6 @@ class ToolsManager:
             return self._make_chart(call, prior_results)
         elif call.name == "search_knowledge":
             return await self._search_knowledge(call)
-        elif call.name == "run_mongo":
-            return await self._run_mongo(call)
         elif call.name == "select_tents":
             return await self._select_tents(call)
         elif call.name == "select_tables":
@@ -96,7 +106,7 @@ class ToolsManager:
                 error="No queries provided.",
             )
 
-        async with _semaphore:
+        async with self._query_semaphore:
             results = await execute_retrieval(
                 self.data_mining,
                 queries,
@@ -122,13 +132,19 @@ class ToolsManager:
             sql = q.get("sql", "")
             tent_schema = self.schema_cache.get(tent_id, {})
             dialect = tent_schema.get("dialect", "sqlite") if isinstance(tent_schema, dict) else "sqlite"
-            provenance.append({
+            entry = {
                 "query_index": r.get("query_index", i),
                 "tent_id": tent_id,
                 "sql": sql,
-                "tables": extract_tables(sql, dialect=dialect),
                 "columns": r.get("columns", []),
-            })
+            }
+            if "collection" in r:
+                # MongoDB result: provenance carries the collection instead of
+                # extracting tables from a non-SQL query string.
+                entry["collection"] = r["collection"]
+            else:
+                entry["tables"] = extract_tables(sql, dialect=dialect)
+            provenance.append(entry)
 
         return ToolResult(
             tool_call_id=call.tool_call_id or "",
@@ -192,43 +208,6 @@ class ToolsManager:
             tool_call_id=call.tool_call_id or "",
             name="search_knowledge",
             content=_dict_to_json(result),
-        )
-
-    async def _run_mongo(self, call: ToolCall) -> ToolResult:
-        args = call.arguments
-        query = {
-            "tent_id": args.get("tent_id"),
-            "collection": args.get("collection"),
-            "operation": args.get("operation", "find"),
-            "filter": args.get("filter") or {},
-            "limit": args.get("limit"),
-        }
-        if query["limit"] is None:
-            query.pop("limit")
-        results = await execute_mongo(self.data_mining, [query])
-        content_str = _format_results(results)
-        errors = [r.get("error") for r in results if "error" in r]
-
-        provenance = []
-        for r in results:
-            if "error" in r:
-                continue
-            provenance.append({
-                "query_index": r.get("query_index", 0),
-                "tent_id": r.get("tent_id"),
-                "collection": r.get("collection"),
-                "columns": r.get("columns", []),
-            })
-
-        return ToolResult(
-            tool_call_id=call.tool_call_id or "",
-            name="run_mongo",
-            content=content_str,
-            error=errors[0] if errors else None,
-            row_count=sum(r.get("row_count", 0) for r in results),
-            columns=results[0].get("columns", []) if results else [],
-            raw_data=results,
-            provenance=provenance or None,
         )
 
     async def _select_tents(self, call: ToolCall) -> ToolResult:

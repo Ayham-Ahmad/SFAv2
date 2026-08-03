@@ -1,15 +1,16 @@
-import { showToast } from "./base.js";
+import { showToast, escapeHtml, fetchJSON, formatDate } from "./base.js";
 const tableBody = document.querySelector("#users_table_body");
+const countEl = document.getElementById("users_count");
 loadUsers();
 async function loadUsers() {
     if (!tableBody)
         return;
     tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
-    const response = await fetch("/api/super-admin/all-users", {
-        credentials: "include",
-    });
-    if (response.ok) {
-        const users = await response.json();
+    try {
+        const users = await fetchJSON("/api/super-admin/all-users", { toastErrors: false });
+        if (countEl) {
+            countEl.textContent = `${users.length} user${users.length === 1 ? "" : "s"}`;
+        }
         tableBody.innerHTML = "";
         if (users.length === 0) {
             tableBody.innerHTML = "<tr><td colspan='8'>No users found.</td></tr>";
@@ -17,11 +18,8 @@ async function loadUsers() {
         }
         for (const user of users) {
             const tr = document.createElement("tr");
-            const createdDate = new Date(user.user_created_at);
-            const formattedCreated = createdDate.toLocaleDateString();
-            const lastLogin = user.last_login
-                ? new Date(user.last_login).toLocaleDateString()
-                : "Never";
+            const formattedCreated = formatDate(user.user_created_at);
+            const lastLogin = formatDate(user.last_login);
             const status = user.is_active
                 ? '<span class="status-label active">Active</span>'
                 : '<span class="status-label inactive">Inactive</span>';
@@ -31,9 +29,9 @@ async function loadUsers() {
             const email = user.email.length > 20 ? user.email.slice(0, 20) + "..." : user.email;
             tr.innerHTML = `
         <td>${user.user_id}</td>
-        <td title="${user.username}">${username}</td>
-        <td title="${user.email}">${email}</td>
-        <td>${user.role}</td>
+        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td>${escapeHtml(user.role)}</td>
         <td>${user.company_id ?? "-"}</td>
         <td>${status}</td>
         <td>${lastLogin}</td>
@@ -42,8 +40,8 @@ async function loadUsers() {
             tableBody.appendChild(tr);
         }
     }
-    else {
+    catch (e) {
         tableBody.innerHTML = "<tr><td colspan='8'>Failed to load users.</td></tr>";
-        showToast("Failed to load users.", "error");
+        showToast(e.message, "error");
     }
 }

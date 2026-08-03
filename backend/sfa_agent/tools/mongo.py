@@ -1,7 +1,8 @@
 import asyncio
 import json
 
-from .retrieval import _summarize_numeric
+from backend.data_mining.mongo_safety import mongo_filter_error
+from .numeric import summarize_numeric
 
 ROW_LIMIT = 20
 QUERY_TIMEOUT = 60
@@ -28,7 +29,7 @@ async def execute_mongo(
         if not collection:
             return {
                 "query_index": i,
-                "error": "Missing 'collection' in the run_mongo query.",
+                "error": "Missing 'collection' in the Mongo query.",
                 "fixes_applied": [],
             }
         operation = q.get("operation", "find")
@@ -45,6 +46,13 @@ async def execute_mongo(
                 "error": "'filter' must be a JSON object.",
                 "fixes_applied": [],
             }
+        filter_error = mongo_filter_error(db_filter)
+        if filter_error:
+            return {
+                "query_index": i,
+                "error": f"Filter rejected: {filter_error}",
+                "fixes_applied": [],
+            }
 
         payload = {
             "collection": collection,
@@ -52,7 +60,7 @@ async def execute_mongo(
             "filter": db_filter,
         }
         if operation == "find":
-            payload["limit"] = int(q.get("limit") or ROW_LIMIT)
+            payload["limit"] = max(1, min(int(q.get("limit") or ROW_LIMIT), ROW_LIMIT))
         query_json = json.dumps(payload, default=str)
 
         try:
@@ -85,7 +93,7 @@ async def execute_mongo(
             "data": capped.to_dict(orient="records") if not capped.empty else [],
         }
         if not df.empty:
-            result["summary"] = _summarize_numeric(df)
+            result["summary"] = summarize_numeric(df)
         return result
 
     tasks = [run_one(i, q) for i, q in enumerate(queries)]

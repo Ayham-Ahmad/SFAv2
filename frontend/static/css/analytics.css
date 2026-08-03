@@ -6,6 +6,7 @@
 
 .chat-panel {
     flex: 0 0 60%;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     border-right: 1px solid var(--border-default);
@@ -14,6 +15,7 @@
 
 .graphs-panel {
     flex: 0 0 40%;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     background: var(--bg-base);
@@ -109,7 +111,9 @@
 
 .chat-messages {
     flex: 1;
+    min-width: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 20px;
     font-family: "SF Mono", "Cascadia Code", "Fira Code", "Consolas", monospace;
     font-size: 13px;
@@ -164,7 +168,7 @@
     border: 1px solid var(--border-default);
     border-radius: 6px;
     cursor: pointer;
-    transition: all 0.2s ease;
+    transition: color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
 }
 
 .suggestion-chip:hover {
@@ -282,7 +286,72 @@
     color: var(--text-primary);
     font-size: 13px;
     line-height: 1.7;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     word-break: break-word;
+    font-family: "Inter", -apple-system, "Segoe UI", "Segoe UI Symbol", "Noto Sans Symbols", "DejaVu Sans", sans-serif;
+}
+
+.answer-block img {
+    max-width: 100%;
+    height: auto;
+}
+
+.answer-block table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin: 12px 0;
+}
+
+.answer-block th,
+.answer-block td {
+    border: 1px solid var(--border-default);
+    padding: 8px 12px;
+    text-align: left;
+    vertical-align: top;
+    line-height: 1.55;
+}
+
+.answer-block th {
+    background: var(--bg-surface-raised);
+    color: var(--text-primary);
+    font-weight: 700;
+    white-space: nowrap;
+    border-bottom: 2px solid var(--border-strong);
+}
+
+.answer-block td {
+    color: var(--text-primary);
+}
+
+.answer-block tbody tr:nth-child(even) td {
+    background: rgba(var(--accent-primary-rgb), 0.04);
+}
+
+.answer-block .answer-math-block {
+    margin: 8px 0;
+    padding: 8px 12px;
+    background: var(--bg-surface-raised);
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    color: var(--text-primary);
+}
+
+.answer-block .answer-math-inline {
+    background: var(--bg-surface-raised);
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-primary);
 }
 
 .answer-block p { margin: 0 0 8px; }
@@ -311,6 +380,7 @@
     border-radius: 4px;
     overflow-x: auto;
     margin: 8px 0;
+    max-width: 100%;
 }
 
 .answer-block h3 {
@@ -487,7 +557,7 @@
     border-radius: 6px;
     cursor: pointer;
     font-size: 14px;
-    transition: all 0.2s ease;
+    transition: opacity 0.2s ease;
 }
 
 .chat-send-btn {
@@ -672,7 +742,9 @@
 
 .feedback-btn.selected {
     border-color: var(--accent-primary);
-    background: var(--accent-subtle);
+    background: var(--accent-primary);
+    color: var(--bg-surface);
+    box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
 .live-step {

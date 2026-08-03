@@ -1,5 +1,5 @@
 import asyncio
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
@@ -13,7 +13,7 @@ from ..database.schemas.interactions import DashboardOut
 from ..database.events import CompanyCRUD, UserCRUD, InteractionCRUD, ModelConfigCRUD, NotificationCRUD
 from ..database.events.dashboard_events import Dashboard
 from backend.utils.responses import create_response
-from ..constants import UserRole
+from ..constants import UserRole, CompanyPlan
 
 router = APIRouter(prefix="/api/super-admin", tags=["Platform Administration"])
 
@@ -24,16 +24,20 @@ router = APIRouter(prefix="/api/super-admin", tags=["Platform Administration"])
 async def list_all_companies(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
+    skip: int = 0,
+    limit: int = Query(200, le=500),
 ):
-    return CompanyCRUD.get_all(db)
+    return CompanyCRUD.get_all(db, skip=skip, limit=limit)
 
 
 @router.get("/all-users", response_model=List[UserOut])
 async def list_all_users(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
+    skip: int = 0,
+    limit: int = Query(500, le=1000),
 ):
-    return UserCRUD.get_all(db)
+    return UserCRUD.get_all(db, skip=skip, limit=limit)
 
 
 @router.get("/companies/{company_id}", response_model=CompanyOut)
@@ -46,6 +50,23 @@ async def get_company(
     if not company:
         raise HTTPException(status_code=404, detail="Company not found.")
     return company
+
+
+class CompanyPlanUpdate(BaseModel):
+    plan: CompanyPlan
+
+
+@router.patch("/companies/{company_id}/plan", response_model=CompanyOut)
+async def change_company_plan(
+    company_id: int,
+    payload: CompanyPlanUpdate,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    company = CompanyCRUD.get_by_id(db, company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found.")
+    return CompanyCRUD.update(db, company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
 
 
 @router.post("/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
@@ -148,7 +169,7 @@ async def dashboard_stream(
     db: Session = Depends(get_db),
 ):
     event_bus = request.app.state.event_bus
-    subscriber_id = event_bus.subscribe()
+    subscriber_id = await event_bus.subscribe()
 
     async def generate():
         try:
@@ -160,7 +181,7 @@ async def dashboard_stream(
         except asyncio.CancelledError:
             pass
         finally:
-            event_bus.unsubscribe(subscriber_id)
+            await event_bus.unsubscribe(subscriber_id)
 
     return StreamingResponse(
         generate(),
@@ -264,6 +285,18 @@ async def notification_count(
     db: Session = Depends(get_db),
 ):
     return {"unread": NotificationCRUD.get_unread_count(db)}
+
+
+@router.get("/notifications/{notification_id}")
+async def get_notification(
+    notification_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    notification = NotificationCRUD.get(db, notification_id)
+    if not notification:
+        raise HTTPException(status_code=404, detail="Notification not found.")
+    return notification
 
 
 @router.post("/notifications/{notification_id}/read")

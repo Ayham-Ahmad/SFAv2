@@ -8,7 +8,7 @@
 
 {% block main %}
 
-<div class="container">
+<div class="page-container">
     <div class="card-grid">
 
         <div class="card">
@@ -39,11 +39,23 @@
     </div>
 
     <div class="card mt-20">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
+        <div class="notif-header">
             <div class="card-title" style="margin:0;">Notifications</div>
-            <button class="action-btn" id="notif_mark_all" style="font-size:12px;display:none;">Mark all read</button>
+            <span class="notif-badge" id="notif_badge" style="display:none;">0</span>
+            <div class="notif-header-spacer"></div>
+            <button type="button" class="notif-mark-all" id="notif_mark_all" style="display:none;">Mark all read</button>
         </div>
-        <div id="notifications_list" style="margin-top:10px;"></div>
+        <div class="notif-table-wrap" id="notifications_list"></div>
+    </div>
+</div>
+
+<div class="modal" id="notif_modal">
+    <div class="modal-content notif-modal-content">
+        <div class="notif-modal-title" id="notif_modal_title">Notification</div>
+        <div id="notif_modal_body"></div>
+        <div class="modal-actions">
+            <button type="button" class="cancel-button" id="notif_modal_close">Close</button>
+        </div>
     </div>
 </div>
 

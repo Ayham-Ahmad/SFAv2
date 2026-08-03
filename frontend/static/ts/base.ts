@@ -49,10 +49,10 @@ async function initializeNav(): Promise<void> {
   }
 
   if (data.company_name) {
-    const storedUser = localStorage.getItem("user");
-    if (storedUser) {
-      const parsed = JSON.parse(storedUser);
-      parsed.user.company_name = data.company_name;
+    const parsed = readStoredUser() as { user?: { company_name?: string } } | null;
+    if (parsed && typeof parsed === "object") {
+      (parsed as any).user = (parsed as any).user || {};
+      (parsed as any).user.company_name = data.company_name;
       localStorage.setItem("user", JSON.stringify(parsed));
     }
     const companyTag = document.getElementById("company_tag");
@@ -60,18 +60,29 @@ async function initializeNav(): Promise<void> {
       companyTag.textContent = data.company_name;
     }
   }
+
+  if (data.logo) {
+    const navLogo = document.getElementById("nav_logo_img") as HTMLImageElement | null;
+    if (navLogo) {
+      navLogo.src = `/static/${data.logo}`;
+    }
+  }
 }
 
-const storedUser = localStorage.getItem("user");
+interface StoredUser {
+  user?: { username?: string; role?: string; company_name?: string };
+}
 
-if (storedUser) {
-  const data = JSON.parse(storedUser);
+const storedData = readStoredUser() as StoredUser | null;
+
+if (storedData && storedData.user) {
+  const data = storedData.user;
 
   const usernameElement =
     document.querySelector<HTMLDivElement>("#username_tag");
 
   if (usernameElement) {
-    usernameElement.textContent = data.user.username;
+    usernameElement.textContent = data.username || "";
   }
 
   const linkElement = document.querySelector<HTMLAnchorElement>("#home_link");
@@ -79,11 +90,11 @@ if (storedUser) {
   if (linkElement) {
     let link: string = "none";
 
-    if (data.user.role === "superadmin") {
+    if (data.role === "superadmin") {
       link = "/super-admin/dashboard";
-    } else if (data.user.role === "admin") {
+    } else if (data.role === "admin") {
       link = "/admin/settings";
-    } else if (data.user.role === "manager") {
+    } else if (data.role === "manager") {
       link = "/analytics";
     }
 
@@ -91,22 +102,23 @@ if (storedUser) {
 
     linkElement.href = link;
 
-    if (data.user.company_name) {
+    if (data.company_name) {
       const companyTag = document.getElementById("company_tag");
       if (companyTag) {
-        companyTag.textContent = data.user.company_name;
+        companyTag.textContent = data.company_name;
       }
     }
   }
 }
 
-document.getElementById("logout_btn")?.addEventListener("click", async () => {
-  await fetch("/logout", { method: "POST", credentials: "include" });
+document.getElementById("logout_btn")?.addEventListener("click", async (e) => {
+  e.preventDefault();
+  await fetch("/logout", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
   localStorage.removeItem("user");
   window.location.href = "/login";
 });
 
-export function showToast(message: string, type: "success" | "error"): void {
+export function showToast(message: string, type: "success" | "error" | "info"): void {
   const toast = document.getElementById("toast_notification");
   const toastMessage = document.getElementById("toast_message");
 
@@ -136,9 +148,11 @@ export function confirmDoubleAction(
 
   if (!modal || !msgEl || !cancelBtn || !actionBtn) return;
 
+  const returnFocusTo = document.activeElement as HTMLElement | null;
   msgEl.textContent = message;
   actionBtn.textContent = label;
-  modal.style.display = "flex";
+  showModal(modal);
+  actionBtn.focus();
 
   let clickCount = 0;
 
@@ -169,7 +183,15 @@ export function confirmDoubleAction(
     actionBtn.style.color = "";
     actionBtn.removeEventListener("click", handleAction);
     cancelBtn.removeEventListener("click", handleCancel);
+    modal.removeEventListener("keydown", handleKeydown);
+    if (returnFocusTo) returnFocusTo.focus();
   };
+
+  const handleKeydown = (e: KeyboardEvent) => {
+    trapFocus(modal, e);
+    if (e.key === "Escape") handleCancel();
+  };
+  modal.addEventListener("keydown", handleKeydown);
 
   actionBtn.addEventListener("click", handleAction);
   cancelBtn.addEventListener("click", handleCancel);
@@ -177,6 +199,52 @@ export function confirmDoubleAction(
 
 (window as any).showToast = showToast;
 (window as any).confirmDoubleAction = confirmDoubleAction;
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])';
+
+/** Show a modal, move focus to its first focusable control (F-L13 focus-on-open). */
+export function showModal(modalEl: HTMLElement | null): void {
+  if (!modalEl) return;
+  modalEl.style.display = "flex";
+  const focusTarget = modalEl.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+  if (focusTarget) focusTarget.focus();
+}
+
+/** Hide a modal and return focus to the element that opened it (F-L13 focus-return). */
+export function hideModal(modalEl: HTMLElement | null, returnFocusTo?: HTMLElement | null): void {
+  if (!modalEl) return;
+  modalEl.style.display = "none";
+  if (returnFocusTo && document.contains(returnFocusTo)) returnFocusTo.focus();
+}
+
+/** Keep Tab focus inside an open modal (F-L13 Tab trap). */
+export function trapFocus(modalEl: HTMLElement, event: KeyboardEvent): void {
+  if (event.key !== "Tab") return;
+  const focusables = Array.from(modalEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  if (focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (active === first || !modalEl.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !modalEl.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+/** Tab trap + Escape-to-close for a modal (F-L13). */
+export function bindModalKeydown(modalEl: HTMLElement | null, onEscape: () => void): void {
+  if (!modalEl) return;
+  modalEl.addEventListener("keydown", (e: KeyboardEvent) => {
+    trapFocus(modalEl, e);
+    if (e.key === "Escape") onEscape();
+  });
+}
 
 export function requireAuth(response: Response): boolean {
   if (response.status === 401) {
@@ -188,10 +256,151 @@ export function requireAuth(response: Response): boolean {
 }
 (window as any).requireAuth = requireAuth;
 
+export interface FetchJSONOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+  toastErrors?: boolean;
+}
+
+const CSRF_COOKIE = "csrf_token";
+const CSRF_HEADER = "X-CSRF-Token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/** Read the double-submit CSRF cookie so it can be echoed back as a header. */
+export function getCsrfToken(): string {
+  const match = document.cookie.match(new RegExp("(?:^|; )" + CSRF_COOKIE + "=([^;]*)"));
+  return match ? decodeURIComponent(match[1]) : "";
+}
+
+/**
+ * Shared fetch wrapper: JSON body in/out, 401 redirect, and — unlike bare
+ * `await res.json()` — every failure path is handled (network errors, HTML
+ * error bodies, invalid JSON) so the UI never gets stuck on "Loading.".
+ * State-changing requests automatically carry the CSRF token (M30).
+ */
+export async function fetchJSON<T = unknown>(
+  url: string,
+  options: FetchJSONOptions = {},
+): Promise<T> {
+  const { method = "GET", headers = {}, body, toastErrors = true } = options;
+
+  let response: Response;
+  try {
+    const upperMethod = method.toUpperCase();
+    const passThrough = body instanceof FormData || body instanceof URLSearchParams;
+    const allHeaders: Record<string, string> = passThrough
+      ? { ...headers }
+      : { "Content-Type": "application/json", ...headers };
+    if (!SAFE_METHODS.has(upperMethod)) {
+      allHeaders[CSRF_HEADER] = getCsrfToken();
+    }
+    response = await fetch(url, {
+      method,
+      credentials: "include",
+      headers: allHeaders,
+      body: body === undefined ? undefined : passThrough ? body : JSON.stringify(body),
+    });
+  } catch {
+    if (toastErrors) showToast("Network error. Please try again.", "error");
+    throw new Error("Network error");
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const data = await response.json();
+      if (data && typeof data === "object" && "detail" in data && typeof (data as any).detail === "string") {
+        detail = (data as any).detail;
+      }
+    } catch {
+      // Non-JSON error body (e.g. an HTML error page); keep the status message.
+    }
+    if (response.status === 401 && window.location.pathname !== "/login") {
+      localStorage.removeItem("user");
+      window.location.href = "/login";
+    }
+    if (toastErrors) showToast(detail, "error");
+    throw new Error(detail);
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    if (toastErrors) showToast("Server returned an invalid response.", "error");
+    throw new Error("Invalid server response");
+  }
+}
+
 export function escapeHtml(s: string): string {
   const d = document.createElement("div");
   d.textContent = s;
   return d.innerHTML;
+}
+
+const ALLOWED_TAGS = new Set([
+  "p", "br", "strong", "em", "b", "i", "u", "s", "del",
+  "ol", "ul", "li", "table", "thead", "tbody", "tfoot", "tr", "th", "td",
+  "h1", "h2", "h3", "h4", "h5", "h6", "code", "pre", "blockquote",
+  "a", "span", "div", "img", "hr", "sub", "sup", "details", "summary",
+]);
+
+const DENIED_TAGS = new Set([
+  "script", "style", "iframe", "object", "embed", "link", "meta", "form",
+  "input", "button", "svg", "math", "template", "video", "audio", "source",
+  "track", "base", "noscript", "applet", "frame", "frameset", "textarea",
+  "select", "option",
+]);
+
+function sanitizeUrl(value: string): boolean {
+  const v = value.trim().toLowerCase();
+  if (!v) return true;
+  return /^(https?:|mailto:|data:image\/(png|jpe?g|webp|gif);base64,|\/|#)/.test(v);
+}
+
+function sanitizeNode(node: Node): void {
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  if (DENIED_TAGS.has(tag)) {
+    el.remove();
+    return;
+  }
+  for (const child of Array.from(el.children)) sanitizeNode(child);
+  for (const attr of Array.from(el.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (name.startsWith("on") || name === "style" || name === "srcdoc" || name === "srcset") {
+      el.removeAttribute(attr.name);
+      continue;
+    }
+    if ((name === "href" || name === "src") && !sanitizeUrl(attr.value)) {
+      el.removeAttribute(attr.name);
+    }
+  }
+  if (!ALLOWED_TAGS.has(tag)) {
+    const parent = el.parentNode;
+    if (parent) {
+      while (el.firstChild) parent.insertBefore(el.firstChild, el);
+      el.remove();
+    }
+  }
+}
+
+export function sanitizeHtml(html: string): string {
+  const host = document.createElement("div");
+  host.innerHTML = html;
+  for (const child of Array.from(host.children)) sanitizeNode(child);
+  return host.innerHTML;
+}
+
+export function readStoredUser(): unknown {
+  const raw = localStorage.getItem("user");
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 }
 
 export function getInitials(name: string): string {
@@ -203,14 +412,32 @@ export function getInitials(name: string): string {
     .slice(0, 2);
 }
 
-export async function loadCompanyProfile(): Promise<{ company_name: string; plan: string; databases_count: number; managers_count: number; total_tables_count: number; total_storage_mb: number; logo: string | null } | null> {
+export interface CompanyProfile {
+  company_id: number;
+  company_name: string;
+  plan: string;
+  databases_count: number;
+  managers_count: number;
+  total_tables_count: number;
+  total_storage_mb: number;
+  logo: string | null;
+}
+
+/** Shared /api/admin/company fetch (F-L14): all pages read the same endpoint. */
+export async function fetchCompany<T = CompanyProfile>(): Promise<T | null> {
   try {
-    const res = await fetch("/api/admin/company", { credentials: "include" });
-    if (!res.ok) return null;
-    return await res.json();
+    return await fetchJSON<T>("/api/admin/company", { toastErrors: false });
   } catch {
     return null;
   }
+}
+
+/** Shared date formatting (F-L16): one locale/format, one fallback everywhere. */
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Never";
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
 applyTheme();

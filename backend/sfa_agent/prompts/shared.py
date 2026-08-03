@@ -22,3 +22,12 @@ LOOP_RULES = """## Rules
 - When calling tools, emit boolean parameters as JSON literals `true` or
   `false` (never `True` / `False`, never quotes around them). Omit optional
   boolean parameters you do not need instead of passing `false`."""
+
+PRESENTATION_NOTE = """## Answer formatting
+- Write your final answer in clean Markdown: present multiple data points as a
+  table (pipe-separated rows), use bullet lists for enumerations, and bold the
+  key figure or main takeaway.
+- Write plain integer numbers with thousands separators (15000000 ->
+  15,000,000) and round long decimals to at most 2 places.
+- Keep currency symbols and percent signs exactly as they appear in the data.
+- A separate formatter refines your layout afterwards — focus on content first."""

@@ -27,11 +27,34 @@ def _has_limit(node: exp.Select | exp.Union) -> bool:
     return node.args.get("limit") is not None
 
 
+_AGGREGATE_NODES = (
+    exp.Count,
+    exp.Sum,
+    exp.Avg,
+    exp.Min,
+    exp.Max,
+    exp.Stddev,
+    exp.Variance,
+    exp.Median,
+    exp.GroupConcat,
+    exp.ArrayAgg,
+)
+
+
+def _is_aggregate(proj: exp.Expression) -> bool:
+    node = proj.this if isinstance(proj, exp.Alias) else proj
+    return isinstance(node, _AGGREGATE_NODES)
+
+
 def _is_count_only(select_node: exp.Select) -> bool:
-    for proj in select_node.expressions:
-        if isinstance(proj, exp.Count) or (isinstance(proj, exp.Alias) and isinstance(proj.this, exp.Count)):
-            return True
-    return False
+    projections = select_node.expressions
+    if not projections:
+        return False
+    if not all(_is_aggregate(p) for p in projections):
+        return False
+    if select_node.args.get("group") is not None:
+        return False
+    return True
 
 
 def validate_and_fix(
@@ -69,7 +92,13 @@ def validate_and_fix(
         referenced = extract_tables(sql, dialect=dialect)
         if not referenced:
             raise SQLRejected("Could not identify any table in the query.")
-        disallowed = [t for t in referenced if t not in allowed]
+        disallowed = []
+        for ref in referenced:
+            if ref in allowed:
+                continue
+            if "." not in ref and ref in allowed:
+                continue
+            disallowed.append(ref)
         if disallowed:
             raise SQLRejected(
                 f"Query references table(s) outside the allowed schema: {', '.join(disallowed)}."

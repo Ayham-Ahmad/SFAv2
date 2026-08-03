@@ -1,13 +1,19 @@
 import sentry_sdk
 import asyncio
+import logging
+import weakref
 from typing import Dict, Any, Optional, Tuple
 from datetime import datetime, timezone, timedelta
+
+logger = logging.getLogger(__name__)
 
 from ..data_mining.sqlite_manager import SQLiteManager
 from ..data_mining.csv_manager import CSVManager
 from ..data_mining.mysql_manager import MySQLManager
 from ..data_mining.mongo_manager import MongoManager
 from ..data_mining.postgres_manager import PostgreSQLManager
+from ..data_mining.path_guard import db_path_error
+from api.utils.net_safety import validate_db_host
 
 from api.config import settings
 from api.constants import DatabaseType
@@ -27,25 +33,112 @@ DB_MANAGERS = {
 class MultiTenantDBManager:
     ### {tent_id: (manager_instance, last_used_datetime)}
     _active_managers: Dict[int, Tuple[Any, datetime]] = {}
-    _lock: Optional[asyncio.Lock] = None
+    ### Locks are keyed by the running event loop so that a lock created inside
+    ### one loop (e.g. a pytest-asyncio test) never leaks "bound to a different
+    ### event loop" into the next one. The active-manager cache itself stays
+    ### process-wide, so cross-session sharing is preserved.
+    _loop_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = (
+        weakref.WeakKeyDictionary()
+    )
+    ### per-tent serialization so concurrent queries never share a manager
+    ### instance at the same time (sqlite3 / db connections are not thread-safe)
+    _loop_tent_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[int, asyncio.Lock]]" = (
+        weakref.WeakKeyDictionary()
+    )
 
     @classmethod
     def _get_lock(cls) -> asyncio.Lock:
-        if cls._lock is None:
-            cls._lock = asyncio.Lock()
-        return cls._lock
+        loop = asyncio.get_running_loop()
+        lock = cls._loop_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            cls._loop_locks[loop] = lock
+        return lock
+
+    @classmethod
+    def _get_tent_lock(cls, tent_id: int) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        tent_locks = cls._loop_tent_locks.get(loop)
+        if tent_locks is None:
+            tent_locks = {}
+            cls._loop_tent_locks[loop] = tent_locks
+        tent_lock = tent_locks.get(tent_id)
+        if tent_lock is None:
+            tent_lock = asyncio.Lock()
+            tent_locks[tent_id] = tent_lock
+        return tent_lock
 
     @staticmethod
     def get_supported_types() -> list:
         return [t.value for t in DB_MANAGERS.keys()]
 
     @staticmethod
+    def _mongo_uri_hosts(uri: str) -> list[str]:
+        hosts = []
+        try:
+            authority = uri.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0]
+        except IndexError:
+            return hosts
+        for entry in authority.split(","):
+            entry = entry.strip()
+            if "@" in entry:
+                entry = entry.rsplit("@", 1)[1]
+            entry = entry.split(":", 1)[0]
+            if entry:
+                hosts.append(entry)
+        return hosts
+
+    @staticmethod
+    def _validate_config(
+        db_type: str, config: Dict[str, Any], company_id: Optional[int] = None
+    ) -> Optional[str]:
+        config = config or {}
+        db_type = (db_type or "").lower()
+
+        if db_type in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+            path = config.get("PATH") or config.get("path")
+            if path:
+                return db_path_error(path, db_type, company_id=company_id)
+            return None
+
+        if db_type == DatabaseType.MONGODB.value:
+            uri = config.get("URI") or config.get("uri")
+            if uri:
+                for host in MultiTenantDBManager._mongo_uri_hosts(uri):
+                    error = validate_db_host(host)
+                    if error:
+                        return f"Invalid MongoDB URI host: {error}"
+            host = config.get("HOST") or config.get("host")
+            if host:
+                return validate_db_host(host)
+            return None
+
+        if db_type in (DatabaseType.MYSQL.value, DatabaseType.POSTGRESQL.value):
+            host = config.get("HOST") or config.get("host")
+            if host:
+                return validate_db_host(host)
+            return None
+
+        return None
+
+    @staticmethod
     def _create_instance(db_type: str, config: Dict[str, Any]) -> Optional[Any]:
+        # Runtime construction re-checks only the universal block (platform
+        # data dir / URI schemes). The per-company upload-dir containment is
+        # enforced once at write time (create/update/test) by the caller.
+        config_error = MultiTenantDBManager._validate_config(db_type, config, company_id=None)
+        if config_error:
+            return None
         manager_class = DB_MANAGERS.get(db_type.lower())
         return manager_class(config) if manager_class else None
 
     @staticmethod
-    def test_connection_with_config(db_type: str, config: Dict[str, Any]) -> Dict[str, Any]:
+    def test_connection_with_config(
+        db_type: str, config: Dict[str, Any], company_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        config_error = MultiTenantDBManager._validate_config(db_type, config, company_id=company_id)
+        if config_error:
+            return create_response(False, f"Invalid database configuration: {config_error}")
         manager = MultiTenantDBManager._create_instance(db_type, config)
         if not manager:
             return create_response(False, f"Unsupported DB Type: {db_type}")
@@ -53,6 +146,44 @@ class MultiTenantDBManager:
             return manager.test_connection()
         finally:
             manager.disconnect()
+
+    @staticmethod
+    def _connect_timeout_for(db_type: str) -> float:
+        """Connect budget for a tent, in seconds.
+
+        File-backed databases (SQLite/CSV) import the whole file into a temp
+        SQLite store inside connect() (CSV especially), so the default network
+        timeout would kill a legitimate large upload mid-import. Network
+        databases keep the tight budget.
+        """
+        if (db_type or "").lower() in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+            return 120.0
+        return 5.0
+
+    @staticmethod
+    async def _connect_manager_guarded(manager: Any, timeout: float = 5.0) -> bool:
+        """Connect in a worker thread. On timeout, the thread cannot be
+        cancelled, so a cleanup task keeps waiting for it and disposes the
+        connection deterministically instead of leaking it untracked."""
+        task = asyncio.ensure_future(asyncio.to_thread(manager.connect))
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+        except asyncio.TimeoutError:
+            asyncio.ensure_future(
+                MultiTenantDBManager._settle_and_disconnect(manager, task)
+            )
+            return False
+
+    @staticmethod
+    async def _settle_and_disconnect(manager: Any, task: asyncio.Task) -> None:
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            pass
+        try:
+            await asyncio.to_thread(manager.disconnect)
+        except Exception:
+            pass
 
     @staticmethod
     async def get_manager_for_tent(tent: TentDatabase) -> Optional[Any]:
@@ -68,18 +199,15 @@ class MultiTenantDBManager:
                 cached_manager, _ = cached
                 expected_class = DB_MANAGERS.get(tent.db_type.lower())
                 if isinstance(cached_manager, expected_class) and cached_manager.is_connected:
-                    try:
-                        ok = await asyncio.wait_for(
-                            asyncio.to_thread(cached_manager.connect),
-                            timeout=5.0,
+                    ok = await MultiTenantDBManager._connect_manager_guarded(
+                        cached_manager,
+                        timeout=MultiTenantDBManager._connect_timeout_for(tent.db_type),
+                    )
+                    if ok:
+                        MultiTenantDBManager._active_managers[tent.db_id] = (
+                            cached_manager, datetime.now(timezone.utc)
                         )
-                        if ok:
-                            MultiTenantDBManager._active_managers[tent.db_id] = (
-                                cached_manager, datetime.now(timezone.utc)
-                            )
-                            return cached_manager
-                    except (asyncio.TimeoutError, Exception):
-                        pass
+                        return cached_manager
                 MultiTenantDBManager._disconnect_unsafe(tent.db_id)
 
             if len(MultiTenantDBManager._active_managers) >= settings.MAX_CACHED_CONNECTIONS:
@@ -89,9 +217,9 @@ class MultiTenantDBManager:
                 config = decrypt_config(tent.connection_config)
                 manager = MultiTenantDBManager._create_instance(tent.db_type, config)
                 if manager:
-                    ok = await asyncio.wait_for(
-                        asyncio.to_thread(manager.connect),
-                        timeout=5.0,
+                    ok = await MultiTenantDBManager._connect_manager_guarded(
+                        manager,
+                        timeout=MultiTenantDBManager._connect_timeout_for(tent.db_type),
                     )
                     if ok:
                         MultiTenantDBManager._active_managers[tent.db_id] = (
@@ -107,35 +235,67 @@ class MultiTenantDBManager:
     async def get_schema_for_tent(tent: TentDatabase) -> Dict[str, Any]:
         manager = await MultiTenantDBManager.get_manager_for_tent(tent)
         if not manager:
-            return MultiTenantDBManager._connection_failed()
+            return MultiTenantDBManager._connection_failed(tent.db_type)
         try:
-            schema = manager.get_full_schema()
+            schema = await asyncio.wait_for(
+                asyncio.to_thread(manager.get_full_schema),
+                timeout=60.0,
+            )
             if schema and schema.get("success"):
                 tent.last_synced = datetime.now(timezone.utc)
                 tent.last_ping  = datetime.now(timezone.utc)
             return schema
+        except asyncio.TimeoutError:
+            await MultiTenantDBManager.disconnect_tent(tent.db_id)
+            logger.warning("tenant_manager.schema_timeout | tent=%s", tent.db_id)
+            return create_response(False, "Schema retrieval timed out.")
         except Exception as e:
             await MultiTenantDBManager.disconnect_tent(tent.db_id)
             sentry_sdk.capture_exception(e)
-            return create_response(False, "Schema retrieval failed.", error=str(e))
+            logger.exception("tenant_manager.schema_error | tent=%s", tent.db_id)
+            return create_response(False, "Schema retrieval failed.")
 
     @staticmethod
     async def execute_query_for_tent(tent: TentDatabase, query: str) -> Dict[str, Any]:
-        import asyncio
+        if tent.db_type in (DatabaseType.SQLITE, DatabaseType.CSV):
+            path_error = MultiTenantDBManager._check_tent_path(tent)
+            if path_error:
+                return create_response(False, path_error)
 
         manager = await MultiTenantDBManager.get_manager_for_tent(tent)
         if not manager:
-            return MultiTenantDBManager._connection_failed()
+            return MultiTenantDBManager._connection_failed(tent.db_type)
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(manager.execute_query, query),
-                timeout=60.0,
-            )
-        except asyncio.TimeoutError:
-            return create_response(False, "Query timed out after 60s")
+            async with MultiTenantDBManager._get_tent_lock(tent.db_id):
+                query_task = asyncio.ensure_future(
+                    asyncio.to_thread(manager.execute_query, query)
+                )
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.shield(query_task),
+                        timeout=60.0,
+                    )
+                except asyncio.TimeoutError:
+                    # The worker thread cannot be cancelled. Keep holding the
+                    # per-tent lock until it settles so the in-flight query
+                    # never shares the connection with the next request.
+                    await asyncio.shield(query_task)
+                    return create_response(False, "Query timed out after 60s")
         except Exception as e:
             sentry_sdk.capture_exception(e)
-            return create_response(False, "Query failed", error=str(e))
+            logger.exception("tenant_manager.query_error | tent=%s", tent.db_id)
+            return create_response(False, "Query failed")
+
+    @staticmethod
+    def _check_tent_path(tent: TentDatabase) -> Optional[str]:
+        try:
+            config = decrypt_config(tent.connection_config)
+        except Exception:
+            return "Could not decrypt database connection config."
+        path = config.get("PATH") or config.get("path")
+        if not path:
+            return "Missing PATH in database connection config."
+        return db_path_error(path, tent.db_type)
 
     @staticmethod
     async def disconnect_tent(tent_id: int):
@@ -176,7 +336,12 @@ class MultiTenantDBManager:
                 pass
 
     @staticmethod
-    def _connection_failed() -> Dict[str, Any]:
+    def _connection_failed(db_type: str = "") -> Dict[str, Any]:
+        if (db_type or "").lower() in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+            return create_response(
+                success=False,
+                message="Could not connect to the uploaded file. It may be too large to import or is no longer present.",
+            )
         return create_response(
             success=False,
             message="Could not connect to database. Check credentials or server status.",

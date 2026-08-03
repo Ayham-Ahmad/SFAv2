@@ -22,12 +22,13 @@ class StaticSettings(BaseSettings):
     MAX_ITERATIONS:             int   = 10
     MAX_SCRATCHPAD_CHARS:       int   = 12000
     VERIFIER_SCRATCHPAD_CHARS:  int   = 6000
-    GUARD_SCORE_THRESHOLD:      float = 0.5
     CHAT_MESSAGE_MAX_LENGTH:    int   = 2000
     MAX_CONCURRENT_TOOLS:       int   = 4
     ADMIN_PAGE_MAX_LIMIT:       int   = 100
     RESET_TOKEN_EXPIRE_MINUTES: int   = 30
     FRONTEND_URL:               str   = "http://localhost:8000"
+    TENT_FILE_ROOT:             str   = "backend/data/tent_files"
+    ALLOWED_ORIGINS:            str   = "http://127.0.0.1:8000,http://localhost:8000"
     SMTP_HOST:                  str   = "localhost"
     SMTP_PORT:                  int   = 1025
     SMTP_TLS:                   bool  = False
@@ -64,3 +65,8 @@ if settings.DATABASE_URL.startswith("sqlite"):
     if not db_folder.exists():
         db_folder.mkdir(parents=True, exist_ok=True)
         logger.info("Created directory: %s", db_folder)
+
+tent_root = Path(settings.TENT_FILE_ROOT)
+if not tent_root.exists():
+    tent_root.mkdir(parents=True, exist_ok=True)
+    logger.info("Created directory: %s", settings.TENT_FILE_ROOT)

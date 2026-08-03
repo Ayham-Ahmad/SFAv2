@@ -1,6 +1,10 @@
-import { escapeHtml } from "./base.js";
+import { escapeHtml, fetchJSON, getCsrfToken } from "./base.js";
 const cards = {};
 const prev = {};
+const RECONNECT_BASE_MS = 3000;
+const RECONNECT_MAX_MS = 30000;
+let reconnectAttempts = 0;
+let reconnectTimer;
 function initCards() {
     const ids = ["cost_card", "users_card", "companies_card", "databases_card", "interactions_card"];
     for (const id of ids) {
@@ -34,69 +38,173 @@ function updateCards(details) {
     }
 }
 async function initialFetch() {
-    const response = await fetch("/api/super-admin/dashboard/stats", {
-        credentials: "include",
-    });
-    if (response.ok) {
-        const details = await response.json();
+    try {
+        const details = await fetchJSON("/api/super-admin/dashboard/stats");
         updateCards(details);
+    }
+    catch {
+        return;
     }
 }
 function connectSSE() {
     const source = new EventSource("/api/super-admin/dashboard/stream");
     source.onmessage = (event) => {
+        reconnectAttempts = 0;
         try {
             const details = JSON.parse(event.data);
             updateCards(details);
+            loadNotifications();
         }
         catch {
             // skip malformed
         }
     };
     source.onerror = () => {
+        // F-L7: exponential backoff (3s → 30s cap), reset on first successful message.
         source.close();
-        setTimeout(connectSSE, 3000);
+        reconnectAttempts += 1;
+        const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts - 1), RECONNECT_MAX_MS);
+        reconnectTimer = window.setTimeout(connectSSE, delay);
     };
+}
+const LEVEL_COLORS = {
+    warning: "var(--accent-primary)",
+    error: "var(--negative)",
+    info: "var(--text-muted)",
+};
+function levelLabel(level) {
+    const label = level || "info";
+    return label.charAt(0).toUpperCase() + label.slice(1);
+}
+async function loadUnreadBadge() {
+    const badge = document.getElementById("notif_badge");
+    const markAllBtn = document.getElementById("notif_mark_all");
+    if (!badge)
+        return;
+    try {
+        const data = await fetchJSON("/api/super-admin/notifications/count", { toastErrors: false });
+        badge.textContent = String(data.unread || 0);
+        badge.style.display = data.unread > 0 ? "" : "none";
+        if (markAllBtn)
+            markAllBtn.style.display = data.unread > 0 ? "" : "none";
+    }
+    catch {
+        return;
+    }
+}
+function openNotificationModal(n) {
+    const modal = document.getElementById("notif_modal");
+    const title = document.getElementById("notif_modal_title");
+    const body = document.getElementById("notif_modal_body");
+    if (!modal || !body)
+        return;
+    if (title)
+        title.textContent = levelLabel(n.level);
+    const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
+    const time = new Date(n.created_at).toLocaleString();
+    const source = n.source || "system";
+    const details = n.details && n.details.trim() ? n.details : "No additional details.";
+    body.innerHTML = `
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Level</span>
+      <span class="notif-modal-value"><span class="notif-level-dot" style="background:${color};"></span> ${escapeHtml(levelLabel(n.level))}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Source</span>
+      <span class="notif-modal-value">${escapeHtml(source)}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Time</span>
+      <span class="notif-modal-value">${escapeHtml(time)}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Message</span>
+      <span class="notif-modal-value">${escapeHtml(n.message)}</span>
+    </div>
+    <div class="notif-modal-details">${escapeHtml(details)}</div>
+  `;
+    modal.style.display = "flex";
+}
+function closeNotificationModal() {
+    const modal = document.getElementById("notif_modal");
+    if (modal)
+        modal.style.display = "none";
 }
 async function loadNotifications() {
     const container = document.getElementById("notifications_list");
-    const markAllBtn = document.getElementById("notif_mark_all");
     if (!container)
         return;
     try {
-        const res = await fetch("/api/super-admin/notifications", { credentials: "include" });
-        if (!res.ok)
-            return;
-        const notifications = await res.json();
+        const notifications = await fetchJSON("/api/super-admin/notifications", { toastErrors: false });
+        loadUnreadBadge();
         if (notifications.length === 0) {
-            container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">No notifications.</div>';
+            container.innerHTML = '<div class="notif-empty">No notifications.</div>';
             return;
         }
-        const hasUnread = notifications.some((n) => !n.read);
-        if (markAllBtn)
-            markAllBtn.style.display = hasUnread ? "" : "none";
-        container.innerHTML = "";
-        for (const n of notifications) {
-            const div = document.createElement("div");
-            div.style.cssText = `display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border-default);${n.read ? "opacity:0.6;" : ""}`;
-            const levelColors = { warning: "var(--accent-primary)", error: "var(--negative)", info: "var(--text-muted)" };
-            const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${levelColors[n.level] || "var(--text-muted)"};margin-right:8px;flex-shrink:0;"></span>`;
+        const rows = notifications.map((n) => {
+            const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
             const time = new Date(n.created_at).toLocaleString();
-            div.innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px;flex:1;font-size:13px;">${dot}<div><div>${escapeHtml(n.message)}</div><div style="color:var(--text-muted);font-size:11px;margin-top:2px;">${escapeHtml(time)}</div></div></div>`;
-            container.appendChild(div);
-        }
-        if (markAllBtn) {
-            markAllBtn.onclick = async () => {
-                await fetch("/api/super-admin/notifications/read-all", { method: "POST", credentials: "include" });
-                loadNotifications();
-            };
-        }
+            const source = n.source || "system";
+            const readClass = n.read ? "notif-read" : "notif-unread";
+            return `
+        <tr class="${readClass}" data-id="${n.notification_id}">
+          <td><span class="notif-level"><span class="notif-level-dot" style="background:${color};"></span>${escapeHtml(levelLabel(n.level))}</span></td>
+          <td>${escapeHtml(n.message)}</td>
+          <td><span class="notif-source">${escapeHtml(source)}</span></td>
+          <td class="notif-time">${escapeHtml(time)}</td>
+        </tr>
+      `;
+        }).join("");
+        container.innerHTML = `
+      <table class="notif-table">
+        <thead>
+          <tr><th>Level</th><th>Message</th><th>Source</th><th>Time</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+        container.querySelectorAll("tbody tr").forEach((row) => {
+            row.addEventListener("click", () => {
+                const id = Number(row.dataset.id);
+                const n = notifications.find((item) => item.notification_id === id);
+                if (!n)
+                    return;
+                openNotificationModal(n);
+                if (!n.read) {
+                    fetch(`/api/super-admin/notifications/${id}/read`, { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => undefined);
+                    loadNotifications();
+                }
+            });
+        });
     }
     catch {
-        container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Failed to load notifications.</div>';
+        container.innerHTML = '<div class="notif-empty">Failed to load notifications.</div>';
     }
 }
+function bindMarkAll() {
+    const markAllBtn = document.getElementById("notif_mark_all");
+    markAllBtn?.addEventListener("click", async () => {
+        try {
+            await fetch("/api/super-admin/notifications/read-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
+        }
+        catch {
+            return;
+        }
+        loadNotifications();
+    });
+}
+function bindModalClose() {
+    const closeBtn = document.getElementById("notif_modal_close");
+    const modal = document.getElementById("notif_modal");
+    closeBtn?.addEventListener("click", closeNotificationModal);
+    modal?.addEventListener("click", (e) => {
+        if (e.target === modal)
+            closeNotificationModal();
+    });
+}
 initCards();
+bindMarkAll();
+bindModalClose();
 await initialFetch();
 connectSSE();
 loadNotifications();

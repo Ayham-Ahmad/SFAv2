@@ -1,4 +1,4 @@
-import { showToast } from "./base.js";
+import { showToast, fetchJSON } from "./base.js";
 import type { ModelUsage } from "./types.js";
 
 const tableBody =
@@ -18,12 +18,8 @@ async function loadUsage(): Promise<void> {
   if (!tableBody) return;
   tableBody.innerHTML = "<tr><td colspan='7'>Loading...</td></tr>";
 
-  const response = await fetch("/api/super-admin/usage/llm", {
-    credentials: "include",
-  });
-
-  if (response.ok) {
-    const data: Record<string, ModelUsage> = await response.json();
+  try {
+    const data: Record<string, ModelUsage> = await fetchJSON<Record<string, ModelUsage>>("/api/super-admin/usage/llm", { toastErrors: false });
     const models = Object.entries(data);
 
     tableBody.innerHTML = "";
@@ -66,10 +62,10 @@ async function loadUsage(): Promise<void> {
     if (totalTokensCard) totalTokensCard.textContent = formatNumber(totalTokens);
     if (totalCallsCard) totalCallsCard.textContent = formatNumber(totalCalls);
     if (totalModelsCard) totalModelsCard.textContent = String(models.length);
-  } else {
+  } catch (e) {
     tableBody.innerHTML =
       "<tr><td colspan='7'>Failed to load usage data.</td></tr>";
-    showToast("Failed to load usage data.", "error");
+    showToast((e as Error).message, "error");
   }
 }
 

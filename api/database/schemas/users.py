@@ -15,13 +15,13 @@ class UserBase(BaseSchema):
     company_id: Optional[int] = None
 
 class UserCreate(UserBase):
-    password: str
+    password: str = Field(min_length=8)
 
 class UserUpdate(BaseModel):
     username: Optional[str] = None
     email: Optional[EmailStr] = None
     role: Optional[UserRole] = None
-    password: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=8)
     is_active: Optional[bool] = None
     ui_prefs: Optional[UserPreferences] = None
 

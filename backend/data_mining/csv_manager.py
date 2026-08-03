@@ -1,7 +1,7 @@
 import os
 import csv
 import sqlite3
-import tempfile
+import time
 import uuid
 from typing import Dict, Any, Optional
 
@@ -10,8 +10,31 @@ from .sqlite_manager import SQLiteManager
 from ..utils.responses import create_response
 from ..utils.calculating import calculate_csv_size_mb
 from ..utils.logger import logging
+from api.config import settings
 
 logger = logging.getLogger("sfa.csv")
+
+
+def _cleanup_stale_temp_dbs() -> None:
+    """Best-effort sweep of orphaned temp DBs left behind by a crash.
+
+    B-L8: temp DBs used to live in the shared system temp dir with 8 hex chars
+    of entropy and were never cleaned up on a crash. They now live under
+    TENT_FILE_ROOT with full uuid4 entropy; any file older than 24h is removed.
+    """
+    root = settings.TENT_FILE_ROOT
+    try:
+        now = time.time()
+        for name in os.listdir(root):
+            if name.startswith("sfa_csv_") and name.endswith(".db"):
+                path = os.path.join(root, name)
+                try:
+                    if now - os.path.getmtime(path) > 24 * 3600:
+                        os.remove(path)
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 class CSVManager(BaseDataManager):
@@ -43,9 +66,13 @@ class CSVManager(BaseDataManager):
             return False
 
         try:
-            temp_dir = tempfile.gettempdir()
+            _cleanup_stale_temp_dbs()
+            temp_dir = settings.TENT_FILE_ROOT
+            os.makedirs(temp_dir, exist_ok=True)
+            # Full uuid4 hex (128-bit) instead of 8 chars; kept out of the
+            # shared system temp dir (B-L8).
             self.temp_db_path = os.path.join(
-                temp_dir, f"sfa_csv_{uuid.uuid4().hex[:8]}.db"
+                temp_dir, f"sfa_csv_{uuid.uuid4().hex}.db"
             )
 
             with open(self.csv_path, "r", encoding=self.encoding, newline="") as f:
@@ -59,20 +86,31 @@ class CSVManager(BaseDataManager):
                 sanitized_headers = []
                 for i, h in enumerate(headers):
                     clean_name = h.strip().replace(" ", "_").replace(".", "_").replace("-", "_")
-                    
+
                     if not clean_name:
                         clean_name = "id" if i == 0 else f"column_{i}"
-                    
+
                     sanitized_headers.append(clean_name)
+
+                # Normalize ragged rows instead of aborting the whole connect:
+                # pad short rows with NULLs, truncate over-long rows to the
+                # header count (B-L8).
+                ncols = len(sanitized_headers)
+                normalized_rows = []
+                for row in reader:
+                    row = row[:ncols]
+                    if len(row) < ncols:
+                        row = row + [None] * (ncols - len(row))
+                    normalized_rows.append(tuple(row))
 
                 with sqlite3.connect(self.temp_db_path) as conn:
                     cols_def = ", ".join([f'"{h}" TEXT' for h in sanitized_headers])
                     conn.execute(f'CREATE TABLE "{self.table_name}" ({cols_def})')
-                    
+
                     placeholders = ", ".join(["?" for _ in sanitized_headers])
                     insert_query = f'INSERT INTO "{self.table_name}" VALUES ({placeholders})'
-                    
-                    conn.executemany(insert_query, reader)
+
+                    conn.executemany(insert_query, normalized_rows)
                     conn.commit()
 
             self.sqlite_engine = SQLiteManager({"PATH": self.temp_db_path})
@@ -86,6 +124,12 @@ class CSVManager(BaseDataManager):
         except Exception as e:
             logger.error("CSV connect error: %s", e)
             self.is_connected = False
+            if self.temp_db_path and os.path.exists(self.temp_db_path):
+                try:
+                    os.remove(self.temp_db_path)
+                except OSError:
+                    pass
+            self.temp_db_path = None
             return False
 
     def test_connection(self) -> Any:

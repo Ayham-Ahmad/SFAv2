@@ -1,4 +1,5 @@
-import { showToast, escapeHtml, confirmDoubleAction } from "./base.js";
+import { showToast, escapeHtml, confirmDoubleAction, sanitizeHtml, fetchJSON, getCsrfToken } from "./base.js";
+import type { ChartConfig, TrackingTag, ChatStreamEvent, HistoryEntry, MetaFooter, StepCounts, ChartInstance } from "./types.js";
 
 declare const Chart: any;
 declare const marked: { parse(text: string, options?: { breaks?: boolean; gfm?: boolean }): string; };
@@ -6,13 +7,15 @@ declare const marked: { parse(text: string, options?: { breaks?: boolean; gfm?: 
 let isProcessing = false;
 let stopController: AbortController | null = null;
 let stopRequested = false;
-let charts: any[] = [];
-let graphBuffer: any[] = [];
+let stopFallbackTimer: number | null = null;
+const STOP_FALLBACK_MS = 10000;
+let charts: ChartInstance[] = [];
+let graphBuffer: ChartConfig[] = [];
 let hasDatabases = false;
 let loadingRemoved = false;
 let historyLoaded = false;
 let savedGraphCount = 0;
-let trackingHistory: any[] = [];
+let trackingHistory: TrackingTag[] = [];
 
 function cssVar(name: string): string {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -20,7 +23,7 @@ function cssVar(name: string): string {
 
 const errorMessages: Record<string, string> = {
     "ALL_MODELS_EXHAUSTED": "All AI models are currently unavailable. Please try again later.",
-    "BLOCKED": "This query was blocked for safety reasons.",
+    "BLOCKED": "I can't run that query — it didn't pass my safety checks. Try rephrasing it.",
     "SQL_EXECUTION_ERROR": "A database error occurred while processing your query.",
 };
 
@@ -57,6 +60,10 @@ function setProcessing(v: boolean) {
     if (!v) {
         stopRequested = false;
         stopController = null;
+        if (stopFallbackTimer !== null) {
+            window.clearTimeout(stopFallbackTimer);
+            stopFallbackTimer = null;
+        }
         if (stopBtn) (stopBtn as HTMLElement).textContent = "\u25A0";
     }
 }
@@ -66,17 +73,26 @@ function hideEmpty() {
     if (empty) empty.style.display = "none";
 }
 
-function renderStepLine(tag: string, tagClass: string, content: string, contentClass?: string, target?: HTMLElement, detail?: any) {
+function renderStepLine(tag: string, tagClass: string, content: string, contentClass?: string, target?: HTMLElement, detail?: unknown) {
     const container = target || document.getElementById("chat_messages");
     if (!container) return;
     const div = document.createElement("div");
     div.className = "step-line";
-    let html = `<span class="step-tag step-${tagClass}">${escapeHtml(tag)}</span><span class="step-content${contentClass ? " " + contentClass : ""}">${escapeHtml(content)}</span>`;
-    if (detail && Object.keys(detail).length > 0) {
-        const detailStr = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);
-        html += `<span class="tool-detail" onclick="this.classList.toggle('expanded')">${escapeHtml(detailStr)}</span>`;
+    const tagSpan = document.createElement("span");
+    tagSpan.className = `step-tag step-${tagClass}`;
+    tagSpan.textContent = tag;
+    const contentSpan = document.createElement("span");
+    contentSpan.className = `step-content${contentClass ? " " + contentClass : ""}`;
+    contentSpan.textContent = content;
+    div.appendChild(tagSpan);
+    div.appendChild(contentSpan);
+    if (detail !== undefined && detail !== null && (typeof detail === "string" ? detail.length > 0 : Object.keys(detail).length > 0)) {        // F-L3: no inline onclick (CSP-hostile) — bind via addEventListener.
+        const detailStr = typeof detail === "string" ? detail : JSON.stringify(detail, null, 2);        const detailSpan = document.createElement("span");
+        detailSpan.className = "tool-detail";
+        detailSpan.textContent = detailStr;
+        detailSpan.addEventListener("click", () => detailSpan.classList.toggle("expanded"));
+        div.appendChild(detailSpan);
     }
-    div.innerHTML = html;
     container.appendChild(div);
     scrollToBottom();
 }
@@ -98,9 +114,32 @@ function renderLiveStep(name: string, description: string, target?: HTMLElement)
     scrollToBottom();
 }
 
-function updateTrackingTag(tag: { name: string; label: string }) {
+const TRACKING_COLLAPSE_KEY = "sfa-tracking-collapsed";
+
+function trackingPrefCollapsed(): boolean {
+    return localStorage.getItem(TRACKING_COLLAPSE_KEY) !== "expanded";
+}
+
+function renderTrackingHistory(panel: HTMLElement) {
+    const currentTag = trackingHistory[trackingHistory.length - 1];
+    const olderTags = currentTag ? trackingHistory.slice(0, -1).reverse() : [];
+    if (olderTags.length === 0) {
+        panel.innerHTML = `<div class="step-line"><span class="step-tag step-system">TRACKING</span><span class="step-content">No completed steps yet.</span></div>`;
+        return;
+    }
+    panel.innerHTML = olderTags.map(t =>
+        `<div class="step-line"><span class="step-tag step-system">${escapeHtml(t.name)}</span><span class="step-content">${escapeHtml(t.label || "")}</span></div>`
+    ).join("");
+}
+
+function updateTrackingTag(tag: TrackingTag) {
     const container = document.getElementById("chat_messages");
     if (!container || !tag) return;
+
+    const existingIdx = trackingHistory.findIndex(t => t.name === tag.name);
+    if (existingIdx !== -1) {
+        trackingHistory.splice(existingIdx, 1);
+    }
     trackingHistory.push(tag);
 
     const statusEl = document.getElementById("chat_status");
@@ -126,9 +165,16 @@ function updateTrackingTag(tag: { name: string; label: string }) {
     if (contentEl) contentEl.textContent = tag.label || "";
     if (toggle) toggle.textContent = "\u25B6";
     widget.classList.remove("done");
-    widget.classList.remove("expanded");
     const history = widget.querySelector<HTMLElement>(".tracking-history");
-    if (history) history.remove();
+    if (trackingPrefCollapsed()) {
+        widget.classList.remove("expanded");
+        if (history) history.remove();
+        if (toggle) toggle.textContent = "\u25B6";
+    } else if (history) {
+        widget.classList.add("expanded");
+        if (toggle) toggle.textContent = "\u25BC";
+        renderTrackingHistory(history);
+    }
     container.appendChild(widget);
     scrollToBottom();
 }
@@ -143,20 +189,91 @@ function toggleTrackingHistory() {
         widget.classList.remove("expanded");
         if (history) history.remove();
         if (toggle) toggle.textContent = "\u25B6";
+        localStorage.setItem(TRACKING_COLLAPSE_KEY, "collapsed");
         return;
     }
 
     widget.classList.add("expanded");
+    localStorage.setItem(TRACKING_COLLAPSE_KEY, "expanded");
     let panel = history;
     if (!panel) {
         panel = document.createElement("div");
         panel.className = "tracking-history";
         widget.appendChild(panel);
     }
-    panel.innerHTML = trackingHistory.map(t =>
-        `<div class="step-line"><span class="step-tag step-system">${escapeHtml(t.name)}</span><span class="step-content">${escapeHtml(t.label || "")}</span></div>`
-    ).join("");
+    renderTrackingHistory(panel);
     if (toggle) toggle.textContent = "\u25BC";
+}
+
+function collectTrackingTags(eventLog: ChatStreamEvent[]): TrackingTag[] {
+    const tags: TrackingTag[] = [];
+    for (const event of eventLog) {
+        if (event.type === "step") {
+            const name = (event.name || "").toUpperCase();
+            if (name && !["TENTS", "TABLES"].includes(name)) {
+                tags.push({ name, label: event.description || "" });
+            }
+        } else if (event.type === "tents") {
+            const count = event.tent_ids?.length || 0;
+            tags.push({ name: "TENTS", label: `Selected ${count} database${count !== 1 ? "s" : ""}` });
+        } else if (event.type === "tables") {
+            const tableCount = (event.tables || []).reduce((n: number, sel: { tables?: string[] }) => n + (sel.tables || []).length, 0);
+            tags.push({ name: "TABLES", label: `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}` });
+        } else if (event.type === "plan") {
+            tags.push({ name: "PLAN", label: "Created analysis plan" });
+        } else if (event.type === "tool_call") {
+            const toolName = (event.tool || "TOOL").toUpperCase();
+            tags.push({ name: toolName, label: event.friendly || "" });
+        } else if (event.type === "tool_result") {
+            const rc = event.row_count;
+            tags.push({ name: "RESULT", label: rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned` : "Query complete" });
+        } else if (event.type === "graph") {
+            tags.push({ name: "GRAPH", label: event.title || "Chart generated" });
+        } else if (event.type === "verifier") {
+            tags.push({ name: "VERIFIER", label: event.verified ? "Answer verified" : "Answer corrected" });
+        }
+    }
+    const dedup = new Map<string, TrackingTag>();
+    for (const tag of tags) dedup.set(tag.name, tag);
+    return [...dedup.values()];
+}
+
+function rebuildTrackingWidget(tags: TrackingTag[]) {
+    const container = document.getElementById("chat_messages");
+    if (!container || tags.length === 0) return;
+
+    trackingHistory = tags;
+
+    const last = tags[tags.length - 1];
+    let widget = document.getElementById("tracking_widget");
+    if (!widget) {
+        widget = document.createElement("div");
+        widget.id = "tracking_widget";
+        widget.className = "tracking-widget";
+        widget.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
+        widget.addEventListener("click", toggleTrackingHistory);
+        container.appendChild(widget);
+    }
+
+    const tagEl = widget.querySelector<HTMLElement>(".tracking-tag-label");
+    const contentEl = widget.querySelector<HTMLElement>(".tracking-tag-content");
+    const toggle = widget.querySelector<HTMLElement>(".tracking-toggle");
+    if (tagEl) tagEl.textContent = last.name;
+    if (contentEl) contentEl.textContent = last.label || "";
+    if (toggle) toggle.textContent = "\u25B6";
+    widget.classList.add("done");
+    widget.classList.remove("expanded");
+    widget.querySelector(".tracking-history")?.remove();
+
+    if (!trackingPrefCollapsed()) {
+        widget.classList.add("expanded");
+        const panel = document.createElement("div");
+        panel.className = "tracking-history";
+        widget.appendChild(panel);
+        renderTrackingHistory(panel);
+        if (toggle) toggle.textContent = "\u25BC";
+    }
+    container.appendChild(widget);
 }
 
 function finalizeTrackingTag() {
@@ -252,14 +369,129 @@ function wireFeedbackButtons(container: HTMLElement, interactionId: number) {
     });
 }
 
+let mathPlaceholders: string[] = [];
+
+function formatNumberCell(cell: string): string {
+    const c = cell.trim();
+    const match = /^([+-]?)(\d{1,3}(?:\d{3})*)(?:\.(\d+))?$/.exec(c);
+    if (!match) return cell;
+    const sign = match[1];
+    const intPart = match[2].replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    const fracPart = match[3] ? "." + match[3] : "";
+    return sign + intPart + fracPart;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+    return /^[\s:│|+┌┐└┘├┤┬┴┼─═║╔╗╚╝\-]+$/.test(line);
+}
+
+function isTableLine(line: string): boolean {
+    if (/^[\s+|\-]+$/.test(line)) return true;
+    if (line.includes("|")) return true;
+    return /[│┌┐└┘├┤┬┴┼─═║╔╗╚╝]/.test(line);
+}
+
+function splitTableRow(line: string): string[] {
+    const parts = line.split(/[│|]/);
+    if (parts.length && parts[0].trim() === "") parts.shift();
+    if (parts.length && parts[parts.length - 1].trim() === "") parts.pop();
+    return parts.map((p) => p.trim());
+}
+
+function tableGroupToMarkdown(lines: string[]): string {
+    const header = lines.findIndex((l) => !isTableSeparatorLine(l));
+    if (header === -1) return lines.join("\n");
+    const out: string[] = [];
+    let firstRow = true;
+    for (const line of lines) {
+        if (isTableSeparatorLine(line)) continue;
+        const cells = splitTableRow(line).map(formatNumberCell);
+        if (cells.length === 0) continue;
+        if (firstRow) {
+            out.push(`| ${cells.join(" | ")} |`);
+            out.push(`| ${cells.map(() => "---").join(" | ")} |`);
+            firstRow = false;
+        } else {
+            out.push(`| ${cells.join(" | ")} |`);
+        }
+    }
+    return out.length > 0 ? out.join("\n") : lines.join("\n");
+}
+
+function asciiTablesToMarkdown(text: string): string {
+    const input = text.replace(/\r\n/g, "\n").split("\n");
+    const output: string[] = [];
+    let buffer: string[] = [];
+    const flush = () => {
+        if (buffer.length > 0) {
+            output.push(tableGroupToMarkdown(buffer));
+            buffer = [];
+        }
+    };
+    for (const line of input) {
+        if (isTableLine(line)) {
+            buffer.push(line);
+        } else {
+            flush();
+            output.push(line);
+        }
+    }
+    flush();
+    return output.join("\n");
+}
+
+function formatAgentAnswer(text: string): string {
+    mathPlaceholders = [];
+    let out = text;
+    out = out.replace(/\$\$([\s\S]*?)\$\$/g, (_m, body: string) => {
+        const idx = mathPlaceholders.length;
+        mathPlaceholders.push(`<div class="answer-math-block">${escapeHtml(body.trim())}</div>`);
+        return `@@MATH${idx}@@`;
+    });
+    out = out.replace(/\\\[([\s\S]*?)\\\]/g, (_m, body: string) => {
+        const idx = mathPlaceholders.length;
+        mathPlaceholders.push(`<div class="answer-math-block">${escapeHtml(body.trim())}</div>`);
+        return `@@MATH${idx}@@`;
+    });
+    out = out.replace(/\\\(([\s\S]*?)\\\)/g, (_m, body: string) => {
+        const idx = mathPlaceholders.length;
+        mathPlaceholders.push(`<code class="answer-math-inline">${escapeHtml(body.trim())}</code>`);
+        return `@@MATH${idx}@@`;
+    });
+    out = out.replace(/(^|[^$])\$([^$\n]+?)\$/g, (_m, pre: string, body: string) => {
+        const trimmed = body.trim();
+        const looksLikeMath = /[\\^_{}[\]]/.test(trimmed)
+            || /(sqrt|frac|sum|int|cdot|times|sin|cos|tan|log|ln|pi)\b/.test(trimmed)
+            || /\d\s*[+\-*/]\s*\d/.test(trimmed)
+            || /^[a-z_]\s*[=+\-*/^]\s*/.test(trimmed);
+        if (!looksLikeMath) return _m;
+        const idx = mathPlaceholders.length;
+        mathPlaceholders.push(`<code class="answer-math-inline">${escapeHtml(trimmed)}</code>`);
+        return `${pre}@@MATH${idx}@@`;
+    });
+    return asciiTablesToMarkdown(out);
+}
+
+function restoreMathPlaceholders(html: string): string {
+    return html.replace(/@@MATH(\d+)@@/g, (_m, i: string) => {
+        const idx = Number(i);
+        return idx >= 0 && idx < mathPlaceholders.length ? mathPlaceholders[idx] : _m;
+    });
+}
+
 function renderAnswer(text: string, interactionId?: number, target?: HTMLElement, citations?: string[], userFeedback?: boolean) {
     const container = target || document.getElementById("chat_messages");
     if (!container) return;
     const div = document.createElement("div");
     div.className = "answer-block";
-    const rendered = (typeof marked !== "undefined" && marked.parse)
-        ? marked.parse(text, { breaks: true, gfm: true })
-        : escapeHtml(text);
+    let rendered: string;
+    if (typeof marked !== "undefined" && marked.parse) {
+        const formatted = formatAgentAnswer(text);
+        rendered = sanitizeHtml(marked.parse(formatted, { breaks: true, gfm: true }));
+        rendered = restoreMathPlaceholders(rendered);
+    } else {
+        rendered = escapeHtml(text);
+    }
     const citationHtml = citations && citations.length > 0
         ? `<div class="answer-citations">${citations.map(c => `<div class="citation-item">${escapeHtml(c)}</div>`).join("")}</div>`
         : "";
@@ -287,7 +519,7 @@ function renderError(text: string, code?: string, target?: HTMLElement) {
     scrollToBottom();
 }
 
-function renderMetaFooter(meta: any, target?: HTMLElement) {
+function renderMetaFooter(meta: MetaFooter, target?: HTMLElement) {
     const container = target || document.getElementById("chat_messages");
     if (!container || !meta) return;
     const div = document.createElement("div");
@@ -296,7 +528,7 @@ function renderMetaFooter(meta: any, target?: HTMLElement) {
     const calls = meta.api_call_count ?? "--";
     let tokens = 0;
     if (meta.model_used) {
-        for (const m of Object.values(meta.model_used) as any[]) {
+        for (const m of Object.values(meta.model_used)) {
             tokens += (m.p_tokens || 0) + (m.c_tokens || 0);
         }
     }
@@ -306,7 +538,7 @@ function renderMetaFooter(meta: any, target?: HTMLElement) {
     scrollToBottom();
 }
 
-function renderHistoryEntry(entry: any) {
+function renderHistoryEntry(entry: HistoryEntry) {
     const container = document.getElementById("chat_messages");
     if (!container) return;
     hideEmpty();
@@ -322,7 +554,7 @@ function renderHistoryEntry(entry: any) {
     timestamp.textContent = time;
     wrapper.appendChild(timestamp);
 
-    const interactionGraphs: any[] = [];
+    const interactionGraphs: ChartConfig[] = [];
 
     if (eventLog.length > 0) {
         for (const event of eventLog) {
@@ -334,8 +566,9 @@ function renderHistoryEntry(entry: any) {
             } else if (event.type === "session") {
                 renderStepLine("SESSION", "system", `Query: ${escapeHtml(event.query_echo || "")}`, undefined, wrapper);
             } else if (event.type === "step") {
-                if (!["tents", "tables"].includes(event.name)) {
-                    renderLiveStep(event.name, event.description, wrapper);
+                const stepName = event.name || "";
+                if (!["tents", "tables"].includes(stepName)) {
+                    renderLiveStep(stepName, event.description || "", wrapper);
                 }
             } else if (event.type === "tents") {
                 const count = event.tent_ids?.length || 0;
@@ -354,17 +587,21 @@ function renderHistoryEntry(entry: any) {
                 renderStepLine("RESULT", "system", rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned${colInfo}` : "Query complete", undefined, wrapper);
             } else if (event.type === "graph") {
                 renderStepLine("GRAPH", "agent", event.title || "Chart generated", undefined, wrapper);
-                interactionGraphs.push(event);
+                interactionGraphs.push(event as ChartConfig);
             } else if (event.type === "verifier") {
                 renderStepLine("VERIFIER", "system", event.verified ? "Answer verified" : "Answer corrected", undefined, wrapper);
             } else if (event.type === "thought") {
-                renderThought(event.thought, wrapper);
+                renderThought(event.thought || "", wrapper);
             } else if (event.type === "answer") {
                 const steps = event.meta?.agent_steps || {};
                 if (steps.retrieval) renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`, undefined, wrapper);
                 if (steps.advisory) renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`, undefined, wrapper);
                 if (steps.math) renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`, undefined, wrapper);
                 if (steps.graph) renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`, undefined, wrapper);
+
+                if (event.degraded) {
+                    renderStepLine("WARNING", "system", "Some data could not be retrieved; results may be partial.", undefined, wrapper);
+                }
 
                 renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper, event.citations, entry.user_feedback);
 
@@ -396,17 +633,17 @@ function renderHistoryEntry(entry: any) {
         let tokenStr = "";
         if (entry.model_used) {
             let tokens = 0;
-            for (const m of Object.values(entry.model_used) as any[]) {
+            for (const m of Object.values(entry.model_used)) {
                 tokens += (m.p_tokens || 0) + (m.c_tokens || 0);
             }
             if (tokens > 0) tokenStr = tokens > 1000 ? `${(tokens / 1000).toFixed(1)}K` : String(tokens);
         }
 
         let stepLines = "";
-        if (steps.retrieval) stepLines += `<div class="step-line"><span class="step-tag step-agent">RETRIEVAL</span><span class="step-content">${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}</span></div>`;
-        if (steps.advisory) stepLines += `<div class="step-line"><span class="step-tag step-agent">ADVISORY</span><span class="step-content">${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}</span></div>`;
-        if (steps.math) stepLines += `<div class="step-line"><span class="step-tag step-agent">MATH</span><span class="step-content">${steps.math} calculation${steps.math > 1 ? "s" : ""}</span></div>`;
-        if (steps.graph) stepLines += `<div class="step-line"><span class="step-tag step-agent">GRAPH</span><span class="step-content">${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated</span></div>`;
+        if (steps.retrieval) stepLines += `<div class="step-line"><span class="step-tag step-agent">RETRIEVAL</span><span class="step-content">${escapeHtml(String(steps.retrieval))} query execution${steps.retrieval > 1 ? "s" : ""}</span></div>`;
+        if (steps.advisory) stepLines += `<div class="step-line"><span class="step-tag step-agent">ADVISORY</span><span class="step-content">${escapeHtml(String(steps.advisory))} knowledge lookup${steps.advisory > 1 ? "s" : ""}</span></div>`;
+        if (steps.math) stepLines += `<div class="step-line"><span class="step-tag step-agent">MATH</span><span class="step-content">${escapeHtml(String(steps.math))} calculation${steps.math > 1 ? "s" : ""}</span></div>`;
+        if (steps.graph) stepLines += `<div class="step-line"><span class="step-tag step-agent">GRAPH</span><span class="step-content">${escapeHtml(String(steps.graph))} chart${steps.graph > 1 ? "s" : ""} generated</span></div>`;
 
         let modelStr = "";
         if (entry.model_used) {
@@ -416,11 +653,15 @@ function renderHistoryEntry(entry: any) {
 
         const fallbackDiv = document.createElement("div");
         const feedbackHtml = entry.interaction_id ? buildFeedbackHtml(entry.interaction_id, entry.user_feedback) : "";
+        const degradedHtml = entry.degraded
+            ? `<div class="step-line"><span class="step-tag step-system">WARNING</span><span class="step-content">Some data could not be retrieved; results may be partial.</span></div>`
+            : "";
         fallbackDiv.innerHTML =
             `<div class="history-entry-time">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · " + escapeHtml(modelStr) : ""}</div>` +
             stepLines +
+            degradedHtml +
             `<div class="answer-block"><div class="answer-label">Final Answer</div>` +
-            `${escapeHtml(answer)}${feedbackHtml}</div>`;
+            `${typeof marked !== "undefined" && marked.parse ? restoreMathPlaceholders(sanitizeHtml(marked.parse(formatAgentAnswer(answer), { breaks: true, gfm: true }))) : escapeHtml(answer)}${feedbackHtml}</div>`;
         wrapper.appendChild(fallbackDiv);
         if (entry.interaction_id) {
             wireFeedbackButtons(fallbackDiv, entry.interaction_id);
@@ -439,6 +680,7 @@ async function handleFeedback(btn: HTMLButtonElement, interactionId: number) {
         const res = await fetch(`/api/chat/feedback/${interactionId}?feedback=${val}`, {
             method: "POST",
             credentials: "include",
+            headers: { "X-CSRF-Token": getCsrfToken() },
         });
         if (!(window as any).requireAuth(res)) return;
         if (res.ok) {
@@ -483,7 +725,7 @@ function clearGraphs() {
     if (count) count.textContent = "";
 }
 
-function buildGraphSourceCaption(g: any): HTMLElement | null {
+function buildGraphSourceCaption(g: ChartConfig): HTMLElement | null {
     const prov = g.provenance || {};
     if (!prov.source_query && !prov.source_expression) return null;
 
@@ -514,7 +756,7 @@ function buildGraphSourceCaption(g: any): HTMLElement | null {
     return cap;
 }
 
-function renderGraphs(graphs: any[]) {
+function renderGraphs(graphs: ChartConfig[]) {
     if (!graphs || graphs.length === 0) return;
     const container = document.getElementById("graphs_container");
     const empty = document.getElementById("graphs_empty");
@@ -554,9 +796,9 @@ function renderGraphs(graphs: any[]) {
         const colors = ["#ffc107", "#198754", "#0d6efd", "#dc3545", "#6f42c1", "#fd7e14", "#20c997", "#d63384"];
         const isSingle = datasets.length <= 1;
 
-        const chartDatasets = datasets.map((ds: any, i: number) => {
+        const chartDatasets = datasets.map((ds, i) => {
             const ci = colors[i % colors.length];
-            const d: any = { label: ds.label || "Value", data: ds.values || [] };
+            const d: Record<string, unknown> = { label: ds.label || "Value", data: ds.values || [] };
 
             if (chartType === "line") {
                 d.borderColor = accentColor;
@@ -571,7 +813,7 @@ function renderGraphs(graphs: any[]) {
                 d.borderColor = isSingle ? accentColor : ci;
                 d.borderWidth = 1;
             } else if (chartType === "pie") {
-                d.backgroundColor = labels.map((_: any, j: number) => colors[j % colors.length]);
+                d.backgroundColor = labels.map((_, j) => colors[j % colors.length]);
                 d.borderColor = baseColor;
                 d.borderWidth = 2;
             } else if (chartType === "radar") {
@@ -588,7 +830,7 @@ function renderGraphs(graphs: any[]) {
             return d;
         });
 
-        const config: any = {
+        const config: Record<string, any> = {
             type: chartType,
             data: { labels: chartType === "scatter" ? [] : labels, datasets: chartDatasets },
             options: {
@@ -666,9 +908,7 @@ function updateGraphsDeleteBtn() {
 
 async function loadSavedGraphs() {
     try {
-        const res = await fetch("/api/graphs/session", { credentials: "include" });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session");
         const graphs = data?.data?.graphs || [];
         savedGraphCount = graphs.length;
         if (graphs.length > 0) {
@@ -682,7 +922,7 @@ async function loadSavedGraphs() {
 function deleteAllGraphs() {
     confirmDoubleAction("Delete all saved graphs? This cannot be undone.", async () => {
         try {
-            const res = await fetch("/api/graphs/session/all", { method: "DELETE", credentials: "include" });
+            const res = await fetch("/api/graphs/session/all", { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
             if (!res.ok) return;
             clearGraphs();
             savedGraphCount = 0;
@@ -700,7 +940,7 @@ function clearChat() {
     }
     confirmDoubleAction("Clear the chat history? This hides past conversations for this account.", async () => {
         try {
-            const res = await fetch("/api/chat/clear", { method: "POST", credentials: "include" });
+            const res = await fetch("/api/chat/clear", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
             if (!(window as any).requireAuth(res)) return;
             if (!res.ok) return;
 
@@ -719,13 +959,14 @@ function clearChat() {
 
 async function loadHistory() {
     try {
-        const res = await fetch("/api/chat/history", { credentials: "include" });
-        if (!(window as any).requireAuth(res)) return;
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await fetchJSON<{ data: { history: HistoryEntry[] } }>("/api/chat/history");
         const history = data?.data?.history || [];
         for (const entry of history) {
             renderHistoryEntry(entry);
+        }
+        const last = history[history.length - 1];
+        if (last && last.event_log?.length) {
+            rebuildTrackingWidget(collectTrackingTags(last.event_log));
         }
         scrollToBottom();
         historyLoaded = true;
@@ -759,6 +1000,11 @@ async function sendMessage() {
     loadingRemoved = false;
     stopRequested = false;
     trackingHistory = [];
+    const staleWidget = document.getElementById("tracking_widget");
+    if (staleWidget) {
+        staleWidget.classList.remove("expanded");
+        staleWidget.querySelector(".tracking-history")?.remove();
+    }
     renderLoading();
     stopController = new AbortController();
 
@@ -766,7 +1012,7 @@ async function sendMessage() {
         const res = await fetch("/api/chat", {
             method: "POST",
             credentials: "include",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
             body: JSON.stringify({ message: text, model: selectedModel }),
             signal: stopController.signal,
         });
@@ -791,53 +1037,64 @@ async function sendMessage() {
 
         let buffer = "";
 
+        // F-L4: parse full SSE frames (accumulate multi-line data: blocks, split on blank line).
+        const processSseEvent = (event: ChatStreamEvent) => {
+            if (event.type === "tracking") {
+                removeLoadingOnce();
+                if (event.tag) updateTrackingTag(event.tag);
+            } else if (event.type === "graph") {
+                graphBuffer.push(event.chart_config || (event as ChartConfig));
+            } else if (event.type === "answer") {
+                if (graphBuffer.length > 0) {
+                    renderGraphs(graphBuffer);
+                    graphBuffer = [];
+                }
+                finalizeTrackingTag();
+                const steps = event.meta?.agent_steps || {};
+                if (steps.retrieval) renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
+                if (steps.advisory) renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
+                if (steps.math) renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
+                if (steps.graph) renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
+
+                renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
+                // F-L5: graphs were already rendered live from the SSE graph events — no reload/re-render.
+            } else if (event.type === "done") {
+                finalizeTrackingTag();
+            } else if (event.type === "stopped") {
+                removeLoading();
+                finalizeTrackingTag();
+                renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
+            } else if (event.type === "error") {
+                finalizeTrackingTag();
+                const code = event.code || "";
+                const msg = errorMessages[code] || event.message || "An error occurred.";
+                renderError(msg, code);
+            } else if (event.type === "metadata") {
+                renderMetaFooter(event);
+            }
+        };
+
         while (true) {
             const { done, value } = await reader.read();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
 
-            const lines = buffer.split("\n");
-            buffer = lines.pop() || "";
+            let frameEnd;
+            while ((frameEnd = buffer.indexOf("\n\n")) !== -1) {
+                const frame = buffer.slice(0, frameEnd);
+                buffer = buffer.slice(frameEnd + 2);
 
-            for (const line of lines) {
-                if (!line.startsWith("data: ")) continue;
-                const payload = line.slice(6);
-                try {
-                    const event = JSON.parse(payload);
-
-                    if (event.type === "tracking") {
-                        removeLoadingOnce();
-                        updateTrackingTag(event.tag);
-                    } else if (event.type === "graph") {
-                        graphBuffer.push(event.chart_config || event);
-                    } else if (event.type === "answer") {
-                        if (graphBuffer.length > 0) {
-                            renderGraphs(graphBuffer);
-                            graphBuffer = [];
-                        }
-                        finalizeTrackingTag();
-                        const steps = event.meta?.agent_steps || {};
-                        if (steps.retrieval) renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
-                        if (steps.advisory) renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
-                        if (steps.math) renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
-                        if (steps.graph) renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
-
-                        renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
-                        loadSavedGraphs();
-                    } else if (event.type === "done") {
-                        finalizeTrackingTag();
-                    } else if (event.type === "stopped") {
-                        removeLoading();
-                        finalizeTrackingTag();
-                        renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
-                    } else if (event.type === "error") {
-                        finalizeTrackingTag();
-                        const code = event.code || "";
-                        const msg = errorMessages[code] || event.message || "An error occurred.";
-                        renderError(msg, code);
-                    } else if (event.type === "metadata") {
-                        renderMetaFooter(event);
+                const dataLines: string[] = [];
+                for (const line of frame.split("\n")) {
+                    if (line.startsWith("data:")) {
+                        dataLines.push(line.slice(5).replace(/^ /, ""));
                     }
+                }
+                if (dataLines.length === 0) continue;
+
+                const payload = dataLines.join("\n");
+                try {
+                    processSseEvent(JSON.parse(payload));
                 } catch { /* skip malformed lines */ }
             }
         }
@@ -864,10 +1121,22 @@ async function stopGeneration() {
         const res = await fetch("/api/chat/stop", {
             method: "POST",
             credentials: "include",
+            headers: { "X-CSRF-Token": getCsrfToken() },
         });
         (window as any).requireAuth(res);
     } catch { /* ignore */ }
-    if (stopController) stopController.abort();
+
+    // M23: do NOT abort the stream immediately after /stop resolves. The
+    // server detects the stop via its in-memory flag + stop frames and emits
+    // a `stopped` SSE event, then `metadata`, then `done`; aborting right now
+    // races that and the interaction gets recorded as "(incomplete - client
+    // disconnected)". Instead let the server's stop frame arrive naturally and
+    // only abort as a fallback if the stream is still open after the grace
+    // period (defensive — the server normally closes it well within this).
+    if (stopFallbackTimer !== null) window.clearTimeout(stopFallbackTimer);
+    stopFallbackTimer = window.setTimeout(() => {
+        if (stopController) stopController.abort();
+    }, STOP_FALLBACK_MS);
 }
 
 async function populateModelSelector() {
@@ -875,10 +1144,7 @@ async function populateModelSelector() {
     if (!selector) return;
 
     try {
-        const res = await fetch("/api/models/available", { credentials: "include" });
-        if (!(window as any).requireAuth(res)) return;
-        if (!res.ok) return;
-        const models: { model_id: string; display_name: string }[] = await res.json();
+        const models: { model_id: string; display_name: string }[] = await fetchJSON<{ model_id: string; display_name: string }[]>("/api/models/available");
 
         selector.innerHTML = "";
         for (const m of models) {
@@ -923,18 +1189,22 @@ function init() {
     buildSuggestions();
     loadHistory();
     loadSavedGraphs();
+
+    // F-L6: destroy live Chart.js instances when the page goes away to avoid leaks.
+    window.addEventListener("pagehide", () => {
+        for (const c of charts) {
+            try { c.destroy(); } catch { /* already destroyed */ }
+        }
+        charts = [];
+    });
 }
 
 async function checkDatabases(): Promise<void> {
     try {
-        const res = await fetch("/api/chat/status", { credentials: "include" });
-        if (!(window as any).requireAuth(res)) return;
-        if (!res.ok) {
-            hasDatabases = false;
-            showChatLocked("check", "Unable to verify database status.");
-            return;
-        }
-        const status: { total_count: number; active_count: number; locked: boolean } = await res.json();
+        const status: { total_count: number; active_count: number; locked: boolean } = await fetchJSON<{ total_count: number; active_count: number; locked: boolean }>(
+            "/api/chat/status",
+            { toastErrors: false },
+        );
         hasDatabases = !status.locked;
         if (status.locked) {
             if (status.total_count === 0) {

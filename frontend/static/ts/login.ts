@@ -1,4 +1,4 @@
-import { applyTheme, type User } from "./base.js";
+import { applyTheme, fetchJSON, getCsrfToken, type User } from "./base.js";
 
 interface UserLoginDetails {
   username: string;
@@ -34,8 +34,41 @@ signUpForm?.addEventListener("submit", async (event) => {
 const loginTab = document.querySelector<HTMLDivElement>(".login");
 const signupTab = document.querySelector<HTMLDivElement>(".sign-up");
 
-loginTab?.addEventListener("click", loginCard);
-signupTab?.addEventListener("click", signUpCard);
+// M28: keyboard-accessible tabs — arrow keys move focus between tabs,
+// Enter/Space activate the focused tab (WAI-ARIA tabs pattern).
+function activateTab(tab: "login" | "signup"): void {
+  if (tab === "login") {
+    loginCard();
+    loginTab?.setAttribute("aria-selected", "true");
+    loginTab?.setAttribute("tabindex", "0");
+    signupTab?.setAttribute("aria-selected", "false");
+    signupTab?.setAttribute("tabindex", "-1");
+  } else {
+    signUpCard();
+    signupTab?.setAttribute("aria-selected", "true");
+    signupTab?.setAttribute("tabindex", "0");
+    loginTab?.setAttribute("aria-selected", "false");
+    loginTab?.setAttribute("tabindex", "-1");
+  }
+}
+
+function onTabKeydown(e: KeyboardEvent): void {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+    e.preventDefault();
+    const active = loginTab?.getAttribute("aria-selected") === "true" ? "signup" : "login";
+    activateTab(active);
+    (active === "login" ? loginTab : signupTab)?.focus();
+  } else if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    const isLogin = loginTab?.getAttribute("aria-selected") === "true";
+    activateTab(isLogin ? "login" : "signup");
+  }
+}
+
+loginTab?.addEventListener("click", () => activateTab("login"));
+signupTab?.addEventListener("click", () => activateTab("signup"));
+loginTab?.addEventListener("keydown", onTabKeydown);
+signupTab?.addEventListener("keydown", onTabKeydown);
 
 async function login(): Promise<void> {
   const usernameInput =
@@ -53,16 +86,13 @@ async function login(): Promise<void> {
   formData.append("username", user.username);
   formData.append("password", user.password);
 
-  const response = await fetch("/token", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
-    body: formData,
-  });
-
-  if (response.ok) {
-    const data: ReturnedUserDetails = await response.json();
+  try {
+    const data: ReturnedUserDetails = await fetchJSON<ReturnedUserDetails>("/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: formData,
+      toastErrors: false,
+    });
 
     localStorage.setItem("user", JSON.stringify(data));
 
@@ -74,7 +104,7 @@ async function login(): Promise<void> {
     if (errorElement) errorElement.className = "hidden-message";
 
     if (data.user.role === "superadmin" || data.user.role === "admin") {
-      fetch("/api/tents/check-all", { method: "POST", credentials: "include" }).catch(() => {});
+      fetch("/api/tents/check-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => {});
     }
 
     if (data.user.role === "superadmin") {
@@ -84,13 +114,11 @@ async function login(): Promise<void> {
     } else if (data.user.role === "manager") {
       window.location.href = "/analytics";
     }
-  } else {
-    const error = await response.json();
-
+  } catch (e) {
     const errorElement = document.getElementById("error_message");
 
     if (errorElement != null) {
-      errorElement.textContent = error.detail;
+      errorElement.textContent = (e as Error).message;
       errorElement.className = "error-visible";
     }
   }
@@ -112,15 +140,13 @@ async function signUp(): Promise<void> {
     company_name: companyInput?.value || "",
   };
 
-  const response = await fetch("/api/auth/register", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(user),
-  });
+  try {
+    await fetchJSON("/api/auth/register", {
+      method: "POST",
+      body: user,
+      toastErrors: false,
+    });
 
-  if (response.ok) {
     const message = document.getElementById("error_message");
 
     if (message != null) {
@@ -128,12 +154,11 @@ async function signUp(): Promise<void> {
         "Your Company is Registered Successfully, You can login now!";
       message.className = "success-visible";
     }
-  } else {
-    const error = await response.json();
+  } catch (e) {
     const errorElement = document.getElementById("error_message");
 
     if (errorElement != null) {
-      errorElement.textContent = error.detail;
+      errorElement.textContent = (e as Error).message;
       errorElement.className = "error-visible";
     }
   }

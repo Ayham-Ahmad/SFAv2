@@ -6,7 +6,7 @@ import json
 import sentry_sdk
 from typing import Union, Optional, List, Dict, Any
 
-from ..models import Interaction, ModelConfig
+from ..models import Interaction, ModelConfig, Session, User
 from ...utils import to_dict
 from ...constants import InteractionStatus, LlmUsageOut
 from backend.utils.logger import logging
@@ -152,8 +152,22 @@ class InteractionCRUD:
         return usage_stats
 
     @staticmethod
-    def set_feedback(db: Session, interaction_id: int, feedback: bool) -> Optional[Interaction]:
-        record = db.query(Interaction).filter(Interaction.interaction_id == interaction_id).first()
+    def set_feedback(
+        db: Session,
+        interaction_id: int,
+        feedback: bool,
+        company_id: int,
+    ) -> Optional[Interaction]:
+        record = (
+            db.query(Interaction)
+            .join(Session, Session.session_id == Interaction.session_id)
+            .join(User, User.user_id == Session.user_id)
+            .filter(
+                Interaction.interaction_id == interaction_id,
+                User.company_id == company_id,
+            )
+            .first()
+        )
         if record:
             record.user_feedback = feedback
             db.commit()

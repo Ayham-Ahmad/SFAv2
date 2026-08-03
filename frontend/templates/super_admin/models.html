@@ -7,9 +7,10 @@
 {% endblock %}
 
 {% block main %}
-<div class="container">
+<div class="page-container">
     <div class="header-actions">
         <h2 class="page-title">Models</h2>
+        <span class="page-count" id="models_count"></span>
         <button type="button" class="submit-button" id="add_model_btn">+ Add Model</button>
     </div>
 
@@ -36,7 +37,7 @@
 </div>
 
 <!-- Add/Edit Modal -->
-<div class="modal" id="model_modal" role="dialog" aria-modal="true">
+<div class="modal" id="model_modal" role="dialog" aria-modal="true" aria-labelledby="modal_title">
     <div class="modal-content card">
         <h3 class="card-title" id="modal_title">Add Model</h3>
         <hr>

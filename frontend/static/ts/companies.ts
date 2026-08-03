@@ -1,9 +1,10 @@
-import { showToast, confirmDoubleAction } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, formatDate } from "./base.js";
 import type { CompanyOut } from "./types.js";
 
 const tableBody = document.querySelector<HTMLTableSectionElement>(
   "#companies_table_body",
 );
+const countEl = document.getElementById("companies_count");
 
 loadCompanies();
 
@@ -11,10 +12,11 @@ async function loadCompanies(): Promise<void> {
   if (!tableBody) return;
   tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
 
-  const response = await fetch("/api/super-admin/companies", { credentials: "include" });
-
-  if (response.ok) {
-    const companies: CompanyOut[] = await response.json();
+  try {
+    const companies: CompanyOut[] = await fetchJSON<CompanyOut[]>("/api/super-admin/companies", { toastErrors: false });
+    if (countEl) {
+      countEl.textContent = `${companies.length} compan${companies.length === 1 ? "y" : "ies"}`;
+    }
     tableBody.innerHTML = "";
 
     if (companies.length === 0) {
@@ -25,8 +27,7 @@ async function loadCompanies(): Promise<void> {
     for (const company of companies) {
       const tr = document.createElement("tr");
 
-      const date = new Date(company.company_created_at);
-      const formattedDate = date.toLocaleDateString();
+      const formattedDate = formatDate(company.company_created_at);
 
       const companyName: string =
         company.company_name.length > 20
@@ -35,14 +36,14 @@ async function loadCompanies(): Promise<void> {
 
       tr.innerHTML = `
         <td>${company.company_id}</td>
-        <td title="${company.company_name}">${companyName}</td>
-        <td>${company.plan}</td>
+        <td title="${escapeHtml(company.company_name)}">${escapeHtml(companyName)}</td>
+        <td>${escapeHtml(company.plan)}</td>
         <td>${company.databases_count}</td>
         <td>${company.managers_count}</td>
         <td>${company.total_storage_mb.toFixed(2)}</td>
         <td>${formattedDate}</td>
         <td>
-            <button class="delete-button" data-id="${company.company_id}" data-name="${company.company_name}">Delete</button>
+            <button class="delete-button" data-id="${company.company_id}" data-name="${escapeHtml(company.company_name)}">Delete</button>
         </td>
       `;
 
@@ -64,7 +65,7 @@ async function loadCompanies(): Promise<void> {
         }
       });
     });
-  } else {
+  } catch {
     tableBody.innerHTML =
       "<tr><td colspan='8'>Failed to load companies.</td></tr>";
   }
@@ -74,16 +75,11 @@ async function deleteCompany(
   companyId: number,
   companyName: string,
 ): Promise<void> {
-  const response = await fetch(`/api/super-admin/companies/${companyId}`, {
-    method: "DELETE",
-    credentials: "include",
-  });
-
-  if (response.ok) {
+  try {
+    await fetchJSON(`/api/super-admin/companies/${companyId}`, { method: "DELETE", toastErrors: false });
     showToast(`The company ${companyName} was deleted.`, "success");
     await loadCompanies();
-  } else {
-    const errorData = await response.json();
-    showToast(errorData.detail, "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 }

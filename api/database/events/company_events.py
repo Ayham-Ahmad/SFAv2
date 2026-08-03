@@ -6,6 +6,7 @@ from ..models import User, Company, TentDatabase
 from .modify_events import record_modification, get_current_snapshot
 from ...constants import TableName, ActionType, UserRole
 from ...utils import to_dict
+from backend.utils.encryption import encrypt_secret
 
 
 class CompanyCRUD:
@@ -52,8 +53,14 @@ class CompanyCRUD:
         return db.query(Company).filter(Company.company_name == company_name).first()
 
     @staticmethod
-    def get_all(db: Session) -> List[Company]:
-        return db.query(Company).order_by(Company.company_id).all()
+    def get_all(db: Session, skip: int = 0, limit: int = 500) -> List[Company]:
+        return (
+            db.query(Company)
+            .order_by(Company.company_id)
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
 
     @staticmethod
     def get_companies_summary(db: Session):
@@ -81,6 +88,23 @@ class CompanyCRUD:
                     if key == "settings" and isinstance(value, dict):
                         existing = company_record.settings or {}
                         merged = {**existing, **value}
+
+                        llm_in = value.get("local_llm_config")
+                        if isinstance(llm_in, dict):
+                            llm_merged = dict(merged.get("local_llm_config") or {})
+                            in_key = llm_in.get("api_key")
+                            if in_key == "•••":
+                                stored_key = (existing.get("local_llm_config") or {}).get("api_key")
+                                if stored_key:
+                                    llm_merged["api_key"] = stored_key
+                                else:
+                                    llm_merged.pop("api_key", None)
+                            elif in_key:
+                                llm_merged["api_key"] = encrypt_secret(in_key)
+                            else:
+                                llm_merged.pop("api_key", None)
+                            merged["local_llm_config"] = llm_merged
+
                         setattr(company_record, key, merged)
                     else:
                         setattr(company_record, key, value)

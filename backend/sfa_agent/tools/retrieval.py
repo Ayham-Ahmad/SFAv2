@@ -1,7 +1,10 @@
 import asyncio
+import json
 import pandas as pd
 from ..data_mining_seam import DataMiningClient
 from ..sql_safety.validator import validate_and_fix, SQLRejected
+from .numeric import summarize_numeric
+from .mongo import execute_mongo
 
 ROW_LIMIT = 20
 QUERY_TIMEOUT = 60
@@ -26,14 +29,22 @@ async def execute_retrieval(
         tent_schema = schema_cache.get(tent_id, {})
 
         if isinstance(tent_schema, dict) and tent_schema.get("db_type") == "mongodb":
-            return {
-                "query_index": i,
-                "error": (
-                    f"Tent {tent_id} is a MongoDB source; MongoDB does not speak SQL. "
-                    "Use the run_mongo tool instead."
-                ),
-                "fixes_applied": [],
-            }
+            # MongoDB does not speak SQL, so the "sql" field carries a JSON
+            # Mongo query instead. Auto-dispatch to the Mongo execution path —
+            # run_sql is the single data-access tool regardless of DB type.
+            mongo_query = _parse_mongo_query(i, tent_id, raw_sql)
+            if "error" in mongo_query:
+                return {
+                    "query_index": i,
+                    "error": mongo_query["error"],
+                    "fixes_applied": [],
+                }
+            mongo_results = await execute_mongo(
+                data_mining, [mongo_query["query"]], query_timeout=query_timeout
+            )
+            result = mongo_results[0]
+            result["query_index"] = i
+            return result
 
         try:
             validated = validate_and_fix(
@@ -80,7 +91,7 @@ async def execute_retrieval(
         }
 
         if not df.empty:
-            result["summary"] = _summarize_numeric(df)
+            result["summary"] = summarize_numeric(df)
 
         return result
 
@@ -88,20 +99,38 @@ async def execute_retrieval(
     return await asyncio.gather(*tasks)
 
 
+def _parse_mongo_query(i: int, tent_id: int, raw: str) -> dict:
+    """Parse the run_sql ``sql`` field of a MongoDB tent into a Mongo query.
+
+    Returns ``{"query": {...}}`` on success or ``{"error": str}`` when the
+    field is not valid JSON shaped like the Mongo contract
+    (``collection``/``operation``/``filter``/``limit``).
+    """
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {
+            "error": (
+                f"Tent {tent_id} is a MongoDB source; MongoDB does not speak SQL. "
+                "For a MongoDB tent, the 'sql' field must be a JSON Mongo query like "
+                '{"collection": "...", "operation": "find|count", "filter": {...}, "limit": 20} '
+                f"but got non-JSON: {str(raw)[:100]!r}"
+            )
+        }
+    if not isinstance(parsed, dict):
+        return {
+            "error": (
+                f"Tent {tent_id} is a MongoDB source; the 'sql' field must be a JSON "
+                f"object, got {type(parsed).__name__}."
+            )
+        }
+    query = dict(parsed)
+    query["tent_id"] = tent_id
+    return {"query": query}
+
+
 def _resolve_dialect(tent_id: int, schema_cache: dict) -> str:
     tent_schema = schema_cache.get(tent_id, {})
     if isinstance(tent_schema, dict):
         return tent_schema.get("dialect", "sqlite")
     return "sqlite"
-
-
-def _summarize_numeric(df: pd.DataFrame) -> dict:
-    numeric_cols = df.select_dtypes(include="number").columns.tolist()
-    summary = {}
-    for col in numeric_cols:
-        summary[col] = {
-            "min": float(df[col].min()),
-            "max": float(df[col].max()),
-            "mean": float(df[col].mean()),
-        }
-    return summary

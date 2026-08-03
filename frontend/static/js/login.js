@@ -1,4 +1,4 @@
-import { applyTheme } from "./base.js";
+import { applyTheme, fetchJSON, getCsrfToken } from "./base.js";
 const loginForm = document.querySelector("#login_body");
 loginForm?.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -11,8 +11,41 @@ signUpForm?.addEventListener("submit", async (event) => {
 });
 const loginTab = document.querySelector(".login");
 const signupTab = document.querySelector(".sign-up");
-loginTab?.addEventListener("click", loginCard);
-signupTab?.addEventListener("click", signUpCard);
+// M28: keyboard-accessible tabs — arrow keys move focus between tabs,
+// Enter/Space activate the focused tab (WAI-ARIA tabs pattern).
+function activateTab(tab) {
+    if (tab === "login") {
+        loginCard();
+        loginTab?.setAttribute("aria-selected", "true");
+        loginTab?.setAttribute("tabindex", "0");
+        signupTab?.setAttribute("aria-selected", "false");
+        signupTab?.setAttribute("tabindex", "-1");
+    }
+    else {
+        signUpCard();
+        signupTab?.setAttribute("aria-selected", "true");
+        signupTab?.setAttribute("tabindex", "0");
+        loginTab?.setAttribute("aria-selected", "false");
+        loginTab?.setAttribute("tabindex", "-1");
+    }
+}
+function onTabKeydown(e) {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const active = loginTab?.getAttribute("aria-selected") === "true" ? "signup" : "login";
+        activateTab(active);
+        (active === "login" ? loginTab : signupTab)?.focus();
+    }
+    else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        const isLogin = loginTab?.getAttribute("aria-selected") === "true";
+        activateTab(isLogin ? "login" : "signup");
+    }
+}
+loginTab?.addEventListener("click", () => activateTab("login"));
+signupTab?.addEventListener("click", () => activateTab("signup"));
+loginTab?.addEventListener("keydown", onTabKeydown);
+signupTab?.addEventListener("keydown", onTabKeydown);
 async function login() {
     const usernameInput = document.querySelector("#login_username");
     const passwordInput = document.querySelector("#login_password");
@@ -23,15 +56,13 @@ async function login() {
     const formData = new URLSearchParams();
     formData.append("username", user.username);
     formData.append("password", user.password);
-    const response = await fetch("/token", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: formData,
-    });
-    if (response.ok) {
-        const data = await response.json();
+    try {
+        const data = await fetchJSON("/token", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: formData,
+            toastErrors: false,
+        });
         localStorage.setItem("user", JSON.stringify(data));
         const theme = data.user.ui_prefs?.theme || "auto";
         localStorage.setItem("sfa-theme", theme);
@@ -40,7 +71,7 @@ async function login() {
         if (errorElement)
             errorElement.className = "hidden-message";
         if (data.user.role === "superadmin" || data.user.role === "admin") {
-            fetch("/api/tents/check-all", { method: "POST", credentials: "include" }).catch(() => { });
+            fetch("/api/tents/check-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => { });
         }
         if (data.user.role === "superadmin") {
             window.location.href = "/super-admin/dashboard";
@@ -52,11 +83,10 @@ async function login() {
             window.location.href = "/analytics";
         }
     }
-    else {
-        const error = await response.json();
+    catch (e) {
         const errorElement = document.getElementById("error_message");
         if (errorElement != null) {
-            errorElement.textContent = error.detail;
+            errorElement.textContent = e.message;
             errorElement.className = "error-visible";
         }
     }
@@ -72,14 +102,12 @@ async function signUp() {
         password: passwordInput?.value || "",
         company_name: companyInput?.value || "",
     };
-    const response = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-        },
-        body: JSON.stringify(user),
-    });
-    if (response.ok) {
+    try {
+        await fetchJSON("/api/auth/register", {
+            method: "POST",
+            body: user,
+            toastErrors: false,
+        });
         const message = document.getElementById("error_message");
         if (message != null) {
             message.textContent =
@@ -87,11 +115,10 @@ async function signUp() {
             message.className = "success-visible";
         }
     }
-    else {
-        const error = await response.json();
+    catch (e) {
         const errorElement = document.getElementById("error_message");
         if (errorElement != null) {
-            errorElement.textContent = error.detail;
+            errorElement.textContent = e.message;
             errorElement.className = "error-visible";
         }
     }

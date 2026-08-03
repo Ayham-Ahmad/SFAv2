@@ -1,6 +1,7 @@
 import json
 import time
 import asyncio
+import threading
 import tracemalloc
 from collections import Counter, deque
 from fastapi import APIRouter, Depends, Request, HTTPException
@@ -9,11 +10,11 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from api.deps import get_db, get_current_active_user
-from api.constants import AIModel, UserRole, MODEL_ROLE_TESTING
+from api.constants import UserRole, MODEL_ROLE_TESTING
 from api.database.models import User
 from api.database.database import SessionLocal
 from api.database.schemas import ChatRequest, InteractionCreate, Performance
-from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, NotificationCRUD, TentCRUD
+from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, TentCRUD
 from api.database.events.graphs_events import GraphsCRUD
 from backend.utils.responses import create_response
 from backend.utils.logger import logging
@@ -24,12 +25,42 @@ from backend.sfa_agent.llm_client.models import ModelTier
 from backend.sfa_agent.pipeline import run_pipeline
 from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
+from backend.utils.encryption import decrypt_local_llm_config
 from api.config import settings
+from api.utils.rate_limit import rate_limit_exceeded
 
 logger = logging.getLogger("sfa.chat")
 
 router = APIRouter(prefix="/api/chat", tags=["Chat"])
 templates = Jinja2Templates(directory="frontend/templates")
+
+# Cap concurrent pipelines so a burst of chat requests cannot exhaust the LLM
+# provider quota or the DB connection pool. The semaphore lives on the router
+# so it is shared across requests.
+CHAT_CONCURRENCY_LIMIT = 3
+_chat_semaphore = asyncio.Semaphore(CHAT_CONCURRENCY_LIMIT)
+
+# B-L17: in-memory fallback for the stop signal. The DB flag is the source of
+# truth, but if the stop-flag read ever fails (DB hiccup), this set still
+# reflects a /stop the user sent — so a failing read can never silently mean
+# "not stopped". Cleared at the same point the DB flag is cleared.
+_stop_flags: set[int] = set()
+_stop_flags_lock = threading.Lock()
+
+
+def _remember_stop(session_id: int):
+    with _stop_flags_lock:
+        _stop_flags.add(session_id)
+
+
+def _forget_stop(session_id: int):
+    with _stop_flags_lock:
+        _stop_flags.discard(session_id)
+
+
+def _in_memory_stopped(session_id: int) -> bool:
+    with _stop_flags_lock:
+        return session_id in _stop_flags
 
 
 def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False, candidate_models=None) -> tuple[ModelTier, ModelTier]:
@@ -95,7 +126,7 @@ def _flatten_event(event_name: str, data: dict) -> dict:
         "tool_result": {"type": "tool_result", "tool": data.get("tool", ""), "row_count": data.get("row_count"), "columns": data.get("columns", []), "fixes_applied": data.get("fixes_applied", []), "error": data.get("error")},
         "graph": {"type": "graph", **_build_graph_payload(data)},
         "verifier": {"type": "verifier", **data},
-        "answer": {"type": "answer", "success": True, "message": data.get("text", ""), "citations": data.get("citations", [])},
+        "answer": {"type": "answer", "success": True, "message": data.get("text", ""), "citations": data.get("citations", []), "degraded": data.get("degraded", False)},
         "error": {"type": "error", "code": data.get("code", ""), "message": data.get("message", "")},
         "done": {"type": "done"},
     }
@@ -157,8 +188,20 @@ async def chat_endpoint(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    tracemalloc.start()
+    tracing = False
+    try:
+        tracemalloc.start()
+        tracing = True
+    except RuntimeError:
+        logger.debug("chat.trace | tracemalloc already tracing; skipping per-request trace")
     start_time = time.time()
+
+    if rate_limit_exceeded(
+        f"chat:user:{current_user.user_id}",
+        max_attempts=30,
+        window_seconds=60,
+    ):
+        raise HTTPException(status_code=429, detail="Too many requests. Please slow down.")
 
     company = CompanyCRUD.get_by_id(db, current_user.company_id)
     if not company:
@@ -172,7 +215,9 @@ async def chat_endpoint(
         raise HTTPException(status_code=400, detail="No active databases found. Check your database connections in admin settings.")
 
     plan = company.plan or "free"
-    local_llm_config = (company.settings or {}).get("local_llm_config") if company.settings else None
+    local_llm_config = decrypt_local_llm_config(
+        (company.settings or {}).get("local_llm_config") if company.settings else None
+    )
     local_llm_enabled = bool((local_llm_config or {}).get("enabled", False))
     is_super_admin = current_user.role == UserRole.SUPERADMIN
 
@@ -182,7 +227,10 @@ async def chat_endpoint(
         active_models = ModelConfigCRUD.get_active_for_plan(db, plan)
         cloud_models = [m for m in active_models if m.model_id != LOCAL_MODEL_ID]
     sorted_models = sorted(cloud_models, key=lambda m: m.context_window, reverse=True)
-    fallback_model_ids = [m.model_id for m in sorted_models]
+    # B-L6: testing-role models (e.g. whisper) may serve intent/classification
+    # tiers but must never become the reasoning primary.
+    reasoning_models = [m for m in sorted_models if m.role != MODEL_ROLE_TESTING]
+    fallback_model_ids = [m.model_id for m in reasoning_models]
 
     allowed_ids = list(fallback_model_ids)
     local_available = False
@@ -200,12 +248,13 @@ async def chat_endpoint(
     selected_model = payload.model if payload.model in allowed_ids else None
 
     if not selected_model:
-        selected_model = fallback_model_ids[0] if fallback_model_ids else AIModel.LLAMA_31_8B.value
-        NotificationCRUD.create(
-            db,
-            message=f"Model '{payload.model}' not found in plan '{plan}'. Auto-selected '{selected_model}' instead.",
-            level="warning",
-        )
+        # B-L5: no silent fallback to a deprecated model constant — surface a clear error.
+        if not fallback_model_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="No reasoning-capable models are configured for your plan. Contact your administrator.",
+            )
+        selected_model = fallback_model_ids[0]
 
     use_local = local_available and selected_model == LOCAL_MODEL_ID
 
@@ -214,6 +263,7 @@ async def chat_endpoint(
         session = SessionCRUD.create(db, current_user.user_id)
     else:
         SessionCRUD.check_and_clear_stop_signal(db, session.session_id)
+        _forget_stop(session.session_id)
 
     interaction = InteractionCRUD.create(
         db=db,
@@ -252,16 +302,30 @@ async def chat_endpoint(
         try:
             event_log.append({"type": "user_message", "message": payload.message})
 
-            def _check_stop():
-                # A dedicated short-lived session reads the flag FRESH every
-                # call: the request-scoped `db` caches the Session row in its
-                # identity map, so it would never see the flag the /stop
-                # endpoint's session commits.
-                check_db = SessionLocal()
+            async def _check_stop():
+                # B-L17: in-memory flag first (set by /stop, cheap, never
+                # depends on the DB). Then a dedicated short-lived session reads
+                # the DB flag FRESH every call: the request-scoped `db` caches
+                # the Session row in its identity map, so it would never see the
+                # flag the /stop endpoint's session commits. The sync DB read is
+                # offloaded to a worker thread so the event loop is never
+                # blocked. If the read fails, fall back to the in-memory flag
+                # instead of silently reporting "not stopped".
+                if _in_memory_stopped(session.session_id):
+                    return True
+
+                def _read_stop_flag():
+                    check_db = SessionLocal()
+                    try:
+                        return SessionCRUD.stop_requested(check_db, current_user.user_id)
+                    finally:
+                        check_db.close()
+
                 try:
-                    return SessionCRUD.stop_requested(check_db, current_user.user_id)
-                finally:
-                    check_db.close()
+                    return await asyncio.to_thread(_read_stop_flag)
+                except Exception:
+                    logger.exception("chat.stop_check | session=%s", session.session_id)
+                    return _in_memory_stopped(session.session_id)
 
             last_stop_check = time.monotonic() - 10.0
 
@@ -277,31 +341,33 @@ async def chat_endpoint(
 
             yield "retry: 3000\n\n"
 
-            pipeline_task = asyncio.create_task(
-                run_pipeline(
-                    client=client,
-                    user_query=payload.message,
-                    company_name=company.company_name,
-                    connected_tents=connected_tents,
-                    schema_cache=schema_cache,
-                    data_mining=data_mining,
-                    vector_db=getattr(http_request.app.state, "vector_db", None),
-                    event_bus=event_bus,
-                    session_id=str(session.session_id),
-                    stop_check=_check_stop,
-                    model_factory=model_factory,
+            async with _chat_semaphore:
+                pipeline_task = asyncio.create_task(
+                    run_pipeline(
+                        client=client,
+                        user_query=payload.message,
+                        company_name=company.company_name,
+                        connected_tents=connected_tents,
+                        schema_cache=schema_cache,
+                        data_mining=data_mining,
+                        vector_db=getattr(http_request.app.state, "vector_db", None),
+                        event_bus=event_bus,
+                        session_id=str(session.session_id),
+                        stop_check=_check_stop,
+                        model_factory=model_factory,
+                    )
                 )
-            )
 
             PING_INTERVAL = 2
             live_step_counts: dict[str, int] = {}
             tag_queue: deque[dict] = deque()
+            answer_degraded = False
 
             while True:
                 try:
                     msg = await asyncio.wait_for(event_bus_sub.get(), timeout=PING_INTERVAL)
                 except asyncio.TimeoutError:
-                    if _should_check_stop() and _check_stop():
+                    if _should_check_stop() and await _check_stop():
                         stopped = True
                         break
                     yield ": ping\n\n"
@@ -329,17 +395,20 @@ async def chat_endpoint(
                         live_step_counts["graph"] = live_step_counts.get("graph", 0) + 1
 
                 if ev == "done":
-                    yield f"data: {json.dumps(flat)}\n\n"
+                    # B-L14: don't stream `done` here — the metadata event must
+                    # precede it, so it is buffered and sent after metadata.
                     break
                 elif ev == "answer":
                     flat["meta"] = {"interaction_id": interaction.interaction_id, "agent_steps": live_step_counts}
                     if "citations" in data:
                         flat["meta"]["citations"] = data["citations"]
+                    if data.get("degraded"):
+                        answer_degraded = True
                     yield f"data: {json.dumps(flat)}\n\n"
                 else:
                     yield f"data: {json.dumps(flat)}\n\n"
 
-                if _should_check_stop() and _check_stop():
+                if _should_check_stop() and await _check_stop():
                     stopped = True
                     break
 
@@ -359,7 +428,7 @@ async def chat_endpoint(
             return
         except Exception as e:
             logger.exception("chat.error | session=%s", session.session_id)
-            yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': str(e)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': 'The pipeline failed. Please try again.'})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         finally:
             event_bus.unsubscribe(event_bus_sub)
@@ -376,7 +445,8 @@ async def chat_endpoint(
                 logger.debug("chat.stop | pipeline cancellation error", exc_info=True)
             answer_text = STOPPED_ANSWER
             graph_data = []
-            tracemalloc.stop()
+            if tracing:
+                tracemalloc.stop()
         else:
             answer_text, graph_data = await pipeline_task
             if stopped:
@@ -385,7 +455,6 @@ async def chat_endpoint(
         if stopped:
             event_log.append({"type": STOPPED_EVENT, "message": STOPPED_ANSWER})
             yield f"data: {json.dumps({'type': STOPPED_EVENT, 'message': STOPPED_ANSWER})}\n\n"
-            yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
         model_used_dict, total_calls = client.get_usage_summary()
         for model_id, counts in model_used_dict.items():
@@ -405,8 +474,10 @@ async def chat_endpoint(
                     step_counts["graph"] += 1
 
         response_time = round(time.time() - start_time, 2)
-        _, peak_mem = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+        peak_mem = 0
+        if tracing:
+            _, peak_mem = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
         memory_usage_mb = round(peak_mem / (1024 * 1024), 2)
 
         event_log.append({
@@ -424,7 +495,7 @@ async def chat_endpoint(
         InteractionCRUD.complete_interaction(
             db=db,
             interaction_id=interaction.interaction_id,
-            content={"answer": answer_text, "event_log": event_log},
+            content={"answer": answer_text, "event_log": event_log, "degraded": answer_degraded},
             steps=dict(step_counts),
             model_used=model_used_dict,
             performance_data=Performance(
@@ -437,7 +508,10 @@ async def chat_endpoint(
         dashboard_bus = http_request.app.state.event_bus
         await dashboard_bus.publish("dashboard_update", {})
 
+        # B-L14: metadata must reach the client BEFORE `done`, because clients
+        # treat `done` as the terminal event and ignore anything after it.
         yield f"data: {json.dumps({'type': 'metadata', 'interaction_id': interaction.interaction_id, 'response_time': response_time, 'api_call_count': total_calls, 'model_used': model_used_dict, 'memory_usage_mb': memory_usage_mb})}\n\n"
+        yield f"data: {json.dumps({'type': 'done'})}\n\n"
 
     return StreamingResponse(generate(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"})
 
@@ -450,6 +524,7 @@ async def stop_chat(
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if session:
         SessionCRUD.set_stop_signal(db, session.session_id)
+        _remember_stop(session.session_id)
     return {"success": True, "message": "Stop signal sent."}
 
 
@@ -464,6 +539,7 @@ async def get_chat_history(
             "interaction_id": i.interaction_id,
             "answer":         (i.interaction_content or {}).get("answer", ""),
             "event_log":      (i.interaction_content or {}).get("event_log", []),
+            "degraded":       (i.interaction_content or {}).get("degraded", False),
             "created_at":     i.created_at.isoformat(),
             "status":         i.status,
             "agent_steps":    i.agent_steps or {},
@@ -495,7 +571,7 @@ async def submit_feedback(
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db),
 ):
-    result = InteractionCRUD.set_feedback(db, interaction_id, feedback)
+    result = InteractionCRUD.set_feedback(db, interaction_id, feedback, current_user.company_id)
     if not result:
         raise HTTPException(status_code=404, detail="Interaction not found.")
     return create_response(True, "Feedback recorded.")

@@ -19,24 +19,6 @@
   text-transform: uppercase;
 }
 
-.billing-current-plan.free {
-  background-color: var(--border-default);
-  color: var(--text-muted);
-  border: 1px solid var(--text-muted);
-}
-
-.billing-current-plan.pro {
-  background-color: var(--tier-pro-bg);
-  color: var(--accent-primary);
-  border: 1px solid var(--accent-primary);
-}
-
-.billing-current-plan.ultra {
-  background-color: var(--tier-ultra-bg);
-  color: var(--text-primary);
-  border: 1px solid var(--text-primary);
-}
-
 .billing-toggle {
   display: flex;
   align-items: center;
@@ -313,4 +295,11 @@
 .modal-btn.confirm:hover {
   background-color: var(--negative);
   color: var(--delete-btn-bg);
+}
+
+/* ── Responsive (M26) ──────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .billing-cards {
+    grid-template-columns: 1fr;
+  }
 }

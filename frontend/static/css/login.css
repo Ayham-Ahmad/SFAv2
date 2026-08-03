@@ -31,6 +31,14 @@
 .login,
 .sign-up {
   color: var(--text-primary);
+  cursor: pointer;
+}
+
+.login[aria-selected="true"],
+.sign-up[aria-selected="true"] {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-primary);
 }
 
 .login:hover,
@@ -38,7 +46,6 @@
   color: var(--accent-primary);
   text-decoration: underline;
   text-decoration-color: var(--accent-primary);
-  cursor: pointer;
 }
 
 hr {

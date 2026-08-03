@@ -11,6 +11,23 @@ logger = logging.getLogger("sfa.agents.verifier")
 
 NUMBER_PATTERN = re.compile(r"-?\$?\d[\d,]*\.?\d*%?")
 
+# Words that mark a claim as a *count* ("8 quarters", "3 rows") rather than a
+# literal value. Row-count matching is only trusted for such claims.
+COUNT_WORDS = (
+    "row", "rows", "record", "records", "entry", "entries", "item", "items",
+    "quarter", "quarters", "month", "months", "year", "years", "day", "days",
+    "transaction", "transactions", "sale", "sales", "unit", "units",
+    "employee", "employees", "customer", "customers", "student", "students",
+    "instance", "instances", "count", "number", "total",
+)
+
+
+def _context_indicates_count(context: str) -> bool:
+    words = context.lower()
+    return any(
+        re.search(rf"\b{re.escape(word)}\b", words) for word in COUNT_WORDS
+    )
+
 MAGNITUDE_WORDS = {
     "thousand": 1e3,
     "thousands": 1e3,
@@ -148,18 +165,58 @@ def _is_supported(
     context: str,
     available: list[float],
     row_counts: list[int],
+    allow_row_counts: bool,
 ) -> bool:
     """True when the claimed value is backed by a tool result.
 
     A claim is supported when any normalized candidate matches an available
-    value, or when the claim is an exact row count of a retrieved result.
+    value, or — only when the claim is worded as a count and results were not
+    truncated — when it matches a retrieved result's row count.
     """
     for candidate, rel_tol in _normalize_claimed_value(value, context):
         if any(math.isclose(candidate, a, rel_tol=rel_tol) for a in available):
             return True
-    if value.is_integer() and int(value) in row_counts:
+    if (
+        allow_row_counts
+        and value.is_integer()
+        and int(value) in row_counts
+        and _context_indicates_count(context)
+    ):
         return True
     return False
+
+
+def _sanitize_tool_output_for_prompt(entry: dict) -> str:
+    """Render a tool result WITHOUT free-text DB content.
+
+    Raw rows are a secondary prompt-injection channel ("ignore previous
+    instructions..."). Only structural facts and numeric cells are shown to
+    the verifier LLM; the deterministic gate reads the raw rows directly and
+    is not affected.
+    """
+    parts = [f"tool: {entry.get('tool', 'tool')}"]
+    row_count = entry.get("row_count")
+    if row_count is not None:
+        parts.append(f"rows: {row_count}")
+    if entry.get("truncated"):
+        parts.append("truncated: yes (only a sample of rows was retrieved)")
+    if entry.get("error"):
+        parts.append(f"error: {entry.get('error')}")
+    columns = entry.get("columns")
+    if columns:
+        parts.append(f"columns: {', '.join(str(c) for c in columns)}")
+    data = entry.get("data")
+    if isinstance(data, list):
+        numeric_rows = []
+        for row in data[:20]:
+            if isinstance(row, dict):
+                numeric_cells = {k: v for k, v in row.items() if isinstance(v, (int, float))}
+                if numeric_cells:
+                    numeric_rows.append(str(numeric_cells))
+        if numeric_rows:
+            parts.append("sample numeric values:")
+            parts.extend(numeric_rows)
+    return "\n".join(parts)
 
 
 def _build_verifier_context(
@@ -168,10 +225,18 @@ def _build_verifier_context(
 ) -> str:
     """Build the "Retrieved data" section shown to the verifier LLM.
 
-    Includes any charts the agent produced so the verifier can confirm claims
-    like "a pie chart is displayed" instead of flagging them as unsupported.
+    Only sanitized summaries of tool results are included (see
+    `_sanitize_tool_output_for_prompt`); raw DB rows never reach the prompt.
+    Charts produced by the agent are included so the verifier can confirm
+    claims like "a pie chart is displayed" instead of flagging them as
+    unsupported.
     """
-    data_str = "\n\n".join(str(r) for r in tool_outputs if isinstance(r, dict))
+    data_sections = [
+        f"<tool_data>\n{_sanitize_tool_output_for_prompt(r)}\n</tool_data>"
+        for r in tool_outputs
+        if isinstance(r, dict)
+    ]
+    data_str = "\n\n".join(data_sections)
     if charts:
         chart_lines = [
             f"chart #{i}: {entry}"
@@ -217,7 +282,13 @@ def _deterministic_numeric_check(
 
     issues = []
     for value, context in claimed:
-        if _is_supported(value, context, available, row_counts):
+        if _is_supported(
+            value,
+            context,
+            available,
+            row_counts,
+            allow_row_counts=not any_truncated,
+        ):
             continue
         if any_truncated:
             continue

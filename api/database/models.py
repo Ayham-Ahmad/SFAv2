@@ -64,6 +64,8 @@ class TentDatabase(Base):
     last_ping = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True)
     db_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # Background file-import lifecycle for CSV tents: "" | "converting" | "ready" | "error"
+    db_status = Column(String, default="")
 
     company_id = Column(Integer, ForeignKey("companies.company_id"))
     db_company = relationship("Company", back_populates="tents")
@@ -151,9 +153,7 @@ class ModelConfig(Base):
     plans = Column(JSON, default=list)
     active = Column(Boolean, default=True)
     role = Column(String, default="")
-    is_guard_model = Column(Boolean, default=False)
     is_intent_model = Column(Boolean, default=False)
-    guard_score_threshold = Column(Float, default=0.5)
     added_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     total_tokens_used = Column(Integer, default=0)
     total_api_calls = Column(Integer, default=0)
@@ -166,5 +166,8 @@ class SystemNotification(Base):
     notification_id = Column(Integer, primary_key=True, index=True)
     message = Column(String, nullable=False)
     level = Column(String, default="warning")
+    source = Column(String, nullable=True)
+    details = Column(Text, nullable=True)
+    entity_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     read = Column(Boolean, default=False)

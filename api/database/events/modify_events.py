@@ -33,24 +33,30 @@ def _get_entity(db: Session, entity_id: int, target: str): # ✅
     id_attr = getattr(model, _get_id_column_name(target))
     return db.query(model).filter(id_attr == entity_id).first()
 
+_SENSITIVE_COLUMNS = {"hashed_password", "password", "reset_token", "connection_config"}
+
+
 def get_current_snapshot(entity: Base, exclude_modify_key: bool = True): # ✅
     """
         this function is just to return a snapshot for a row for a current entity status
     """
     if not entity:
         return None
-        
+
     snapshot = {}
     for c in entity.__table__.columns:
         if exclude_modify_key and c.name == 'modify_key':
             continue
-            
+        if c.name in _SENSITIVE_COLUMNS:
+            snapshot[c.name] = "[REDACTED]"
+            continue
+
         value = getattr(entity, c.name)
         if isinstance(value, datetime):
             snapshot[c.name] = value.isoformat()
         else:
             snapshot[c.name] = value
-            
+
     return snapshot
 
 def record_modification(db: Session, target_table: str, entity_id: int, action_type: str, user_id: Optional[int] = None, old_snapshot=None): # ✅

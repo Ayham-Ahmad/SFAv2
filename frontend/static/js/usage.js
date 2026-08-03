@@ -1,4 +1,4 @@
-import { showToast } from "./base.js";
+import { showToast, fetchJSON } from "./base.js";
 const tableBody = document.querySelector("#usage_table_body");
 const totalCostCard = document.querySelector("#total_cost_card");
 const totalTokensCard = document.querySelector("#total_tokens_card");
@@ -9,11 +9,8 @@ async function loadUsage() {
     if (!tableBody)
         return;
     tableBody.innerHTML = "<tr><td colspan='7'>Loading...</td></tr>";
-    const response = await fetch("/api/super-admin/usage/llm", {
-        credentials: "include",
-    });
-    if (response.ok) {
-        const data = await response.json();
+    try {
+        const data = await fetchJSON("/api/super-admin/usage/llm", { toastErrors: false });
         const models = Object.entries(data);
         tableBody.innerHTML = "";
         if (models.length === 0) {
@@ -55,10 +52,10 @@ async function loadUsage() {
         if (totalModelsCard)
             totalModelsCard.textContent = String(models.length);
     }
-    else {
+    catch (e) {
         tableBody.innerHTML =
             "<tr><td colspan='7'>Failed to load usage data.</td></tr>";
-        showToast("Failed to load usage data.", "error");
+        showToast(e.message, "error");
     }
 }
 function formatNumber(n) {

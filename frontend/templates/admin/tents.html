@@ -7,7 +7,7 @@
 {% endblock %}
 
 {% block main %}
-<div class="container">
+<div class="page-container">
     <div class="header-actions">
         <h2 class="page-title">Databases</h2>
         <div class="header-buttons">
@@ -113,18 +113,22 @@
             </div>
 
             <div id="fields_sqlite" class="db-fields" style="display:none">
-                <label for="tent_sqlite_path">File Path</label>
-                <span class="field-hint">Absolute path to the .db file on the server.</span>
-                <input type="text" id="tent_sqlite_path" maxlength="500" placeholder="/path/to/database.db">
+                <label for="tent_sqlite_file">Database File (.db)</label>
+                <span class="field-hint">Upload your SQLite database file. File size is limited by your plan's storage quota.</span>
+                <input type="file" id="tent_sqlite_file" accept=".db,.sqlite,.sqlite3">
+                <input type="hidden" id="tent_sqlite_path">
+                <div id="tent_sqlite_upload_status" class="upload-status"></div>
 
                 <label for="tent_sqlite_timeout">Timeout (sec)</label>
                 <input type="number" id="tent_sqlite_timeout" min="1" max="300" placeholder="30">
             </div>
 
             <div id="fields_csv" class="db-fields" style="display:none">
-                <label for="tent_csv_path">File Path</label>
-                <span class="field-hint">Absolute path to the .csv file on the server.</span>
-                <input type="text" id="tent_csv_path" maxlength="500" placeholder="/path/to/data.csv">
+                <label for="tent_csv_file">CSV File (.csv)</label>
+                <span class="field-hint">Upload your CSV file. File size is limited by your plan's storage quota.</span>
+                <input type="file" id="tent_csv_file" accept=".csv,.txt">
+                <input type="hidden" id="tent_csv_path">
+                <div id="tent_csv_upload_status" class="upload-status"></div>
 
                 <label for="tent_csv_delimiter">Delimiter</label>
                 <span class="field-hint">Single character separator (comma, tab, semicolon).</span>
@@ -148,7 +152,7 @@
             <div class="modal-actions">
                 <button type="button" id="cancel_tent_btn" class="cancel-button">Cancel</button>
                 <button type="button" id="test_tent_btn" class="test-button">Test</button>
-                <button type="submit" class="submit-button">Add</button>
+                <button type="submit" id="add_tent_submit" class="submit-button">Add</button>
             </div>
         </form>
     </div>

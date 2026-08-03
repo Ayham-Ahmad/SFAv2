@@ -1,12 +1,34 @@
 import json
 import base64
+import os
+from typing import Dict, List
+
 from cryptography.fernet import Fernet, InvalidToken
-from typing import Dict
 
 from api.config import settings
 
+
 def _get_encryption_key() -> bytes:
     return settings.DB_ENCRYPTION_KEY.encode()
+
+
+def _get_encryption_keys() -> List[bytes]:
+    """Current key first, then any legacy keys from `DB_ENCRYPTION_KEY_LEGACY`
+    (comma-separated, most recent first).
+
+    B-L7: rotating DB_ENCRYPTION_KEY used to break every stored config and
+    audit snapshot (InvalidToken). Reads now try the current key and then the
+    legacy keys; values written after rotation use the current key only, so
+    data is re-encrypted lazily on the next write.
+    """
+    keys = [_get_encryption_key()]
+    legacy = os.getenv("DB_ENCRYPTION_KEY_LEGACY", "")
+    if legacy:
+        for raw in legacy.split(","):
+            raw = raw.strip()
+            if raw:
+                keys.append(raw.encode())
+    return keys
 
 def validate_encryption_key() -> None:
     raw = settings.DB_ENCRYPTION_KEY
@@ -52,8 +74,33 @@ def encrypt_config(config: Dict) -> str:
 def decrypt_config(encrypted_data: str) -> Dict:
     if not encrypted_data:
         return {}
-    
-    key = _get_encryption_key()
-    f = Fernet(key)
-    decrypted_bytes = f.decrypt(encrypted_data.encode())
-    return json.loads(decrypted_bytes.decode())
+
+    for key in _get_encryption_keys():
+        try:
+            f = Fernet(key)
+            decrypted_bytes = f.decrypt(encrypted_data.encode())
+            return json.loads(decrypted_bytes.decode())
+        except InvalidToken:
+            continue
+        except Exception:
+            continue
+    raise InvalidToken("Could not decrypt with any configured key (current or legacy).")
+
+def encrypt_secret(value: str) -> str:
+    return encrypt_config({"v": value})
+
+def decrypt_secret(encrypted_data: str) -> str:
+    if not encrypted_data:
+        return ""
+    try:
+        data = decrypt_config(encrypted_data)
+    except Exception:
+        return encrypted_data
+    return data.get("v", "") if isinstance(data, dict) else ""
+
+def decrypt_local_llm_config(config: Dict) -> Dict:
+    if not isinstance(config, dict) or not config.get("api_key"):
+        return config
+    decrypted = dict(config)
+    decrypted["api_key"] = decrypt_secret(config["api_key"])
+    return decrypted

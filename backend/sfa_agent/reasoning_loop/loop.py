@@ -1,3 +1,5 @@
+import asyncio
+import inspect
 import json
 import logging
 
@@ -14,7 +16,6 @@ from ..contracts import (
     MathArgs,
     GraphArgs,
     AdvisoryArgs,
-    MongoArgs,
     SelectTentsArgs,
     SelectTablesArgs,
 )
@@ -35,7 +36,6 @@ VALIDATION_MODELS = {
     "calculate": MathArgs,
     "make_chart": GraphArgs,
     "search_knowledge": AdvisoryArgs,
-    "run_mongo": MongoArgs,
     "select_tents": SelectTentsArgs,
     "select_tables": SelectTablesArgs,
 }
@@ -114,7 +114,7 @@ async def run_loop(
     event_bus=None,
     stop_check=None,
     connected_tents: list[dict] | None = None,
-) -> tuple[str, list[dict], bool]:
+) -> tuple[str, list[dict], bool, bool]:
     logger.info("loop.start | complexity=%s", complexity.value)
 
     system_prompt = build_loop_system_prompt(
@@ -148,14 +148,17 @@ async def run_loop(
     while should_continue(state, complexity):
         if stop_check is not None:
             try:
-                if stop_check():
+                result = stop_check()
+                if inspect.isawaitable(result):
+                    result = await result
+                if result:
                     state.stop_requested = True
             except Exception:
-                logger.debug("loop.stop_check | err", exc_info=True)
+                logger.warning("loop.stop_check | err", exc_info=True)
 
         if state.stop_requested:
             logger.info("loop.stop_requested | iter=%d", state.iteration)
-            return STOPPED_ANSWER, state.prior_tool_results, False
+            return STOPPED_ANSWER, state.prior_tool_results, False, state.degraded
 
         state.iteration += 1
         logger.info("loop.iter | %d/%d", state.iteration, ceiling)
@@ -166,12 +169,12 @@ async def run_loop(
         try:
             if state.iteration > soft_point and not state.any_successful_retrieval:
                 response = await _force_tool_call(
-                    client, state.messages, reasoning_effort,
+                    client, state.messages, reasoning_effort, complexity,
                     QUERY_NUDGE,
                 )
             elif state.iteration >= ceiling and complexity != Complexity.LOOKUP:
                 response = await _force_tool_call(
-                    client, state.messages, reasoning_effort,
+                    client, state.messages, reasoning_effort, complexity,
                     "You are running out of iterations. Focus on what you know and conclude.",
                 )
             else:
@@ -197,12 +200,12 @@ async def run_loop(
             })
             if state.llm_error_count >= 3:
                 logger.error("loop.too_many_llm_errors | iter=%d | count=%d", state.iteration, state.llm_error_count)
-                return _fallback_answer(state), state.prior_tool_results, True
+                return _fallback_answer(state), state.prior_tool_results, True, state.degraded
             state.llm_error_count += 1
             continue
         except (HardLLMError, Exception) as e:
             logger.error("loop.fatal | iter=%d | err=%s", state.iteration, e)
-            return _fallback_answer(state), state.prior_tool_results, True
+            return _fallback_answer(state), state.prior_tool_results, True, state.degraded
 
         choice = response.choices[0].message if response.choices else None
         if choice is None:
@@ -280,7 +283,7 @@ async def run_loop(
 
                 state.final_answer = choice.content
                 logger.info("loop.answer | iter=%d | len=%d", state.iteration, len(state.final_answer))
-                return state.final_answer, state.prior_tool_results, False
+                return state.final_answer, state.prior_tool_results, False, state.degraded
 
             state.messages.append({
                 "role": "user",
@@ -295,7 +298,7 @@ async def run_loop(
 
     answer = await _force_final_answer(client, state, reasoning_effort)
     exhausted = answer == _fallback_answer(state) and not state.final_answer
-    return answer, state.prior_tool_results, exhausted
+    return answer, state.prior_tool_results, exhausted, state.degraded
 
 
 def _validate_tool_arguments(tool_name: str, arguments: dict) -> str | None:
@@ -359,7 +362,20 @@ async def _process_tool_calls(
                     error=validation_error,
                 )
             else:
-                result = await tools_manager.execute(call, state.prior_tool_results, complexity)
+                try:
+                    result = await tools_manager.execute(call, state.prior_tool_results, complexity)
+                except asyncio.CancelledError:
+                    raise
+                except (LocalLLMError, HardAccountError):
+                    raise
+                except Exception as e:
+                    logger.warning("loop.tool_crash | tool=%s | err=%s", tool_name, e, exc_info=True)
+                    result = ToolResult(
+                        tool_call_id=tc.id,
+                        name=tool_name,
+                        content="",
+                        error=f"Tool {tool_name} failed during execution.",
+                    )
 
             if event_bus is not None:
                 summary = {"tool": tool_name}
@@ -374,6 +390,9 @@ async def _process_tool_calls(
                 await _emit(event_bus, "tool_result", summary)
 
             guard.record(tool_name, arguments, result.content[:200])
+
+            if result.error:
+                state.tool_errors[result.name] = state.tool_errors.get(result.name, 0) + 1
 
             if result.name == "run_sql":
                 if result.error:
@@ -402,11 +421,14 @@ async def _process_tool_calls(
 
         if result.error is None:
             if result.name == "run_sql":
-                for qr, prov in zip(result.raw_data or [], result.provenance or []):
+                prov_by_index = {p.get("query_index"): p for p in (result.provenance or [])}
+                for qr in (result.raw_data or []):
+                    if "error" in qr:
+                        continue
                     state.prior_tool_results.append({
                         "data": qr.get("data", []),
                         "columns": qr.get("columns", []),
-                        "provenance": prov,
+                        "provenance": prov_by_index.get(qr.get("query_index")),
                         "truncated": bool(qr.get("truncated", False)),
                     })
             elif result.name == "calculate":
@@ -422,12 +444,14 @@ async def _force_tool_call(
     client: LLMClient,
     messages: list[dict],
     reasoning_effort: str,
+    complexity: Complexity,
     instruction: str,
 ):
+    # Advertise only the tools the current complexity is allowed to use (B-L11).
     return await client.complete_with_tools(
         tier=client.reasoning_tier,
         messages=messages + [{"role": "user", "content": instruction}],
-        tools=get_allowed_tools(Complexity.ANALYSIS),
+        tools=get_allowed_tools(complexity),
         reasoning_effort=reasoning_effort,
         include_reasoning=True,
     )
@@ -505,7 +529,6 @@ def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
         "calculate": "Computing values",
         "make_chart": "Generating chart",
         "search_knowledge": "Searching knowledge base",
-        "run_mongo": "Querying MongoDB",
         "select_tents": "Selecting relevant databases",
         "select_tables": "Selecting relevant tables",
     }

@@ -1,8 +1,12 @@
-import { escapeHtml } from "./base.js";
+import { escapeHtml, fetchJSON, getCsrfToken } from "./base.js";
 import type { DashboardStatus } from "./types.js";
 
 const cards: Record<string, HTMLDivElement> = {};
 const prev: Record<string, string> = {};
+const RECONNECT_BASE_MS = 3000;
+const RECONNECT_MAX_MS = 30000;
+let reconnectAttempts = 0;
+let reconnectTimer: number | undefined;
 
 function initCards(): void {
   const ids = ["cost_card", "users_card", "companies_card", "databases_card", "interactions_card"];
@@ -38,12 +42,11 @@ function updateCards(details: DashboardStatus): void {
 }
 
 async function initialFetch(): Promise<void> {
-  const response = await fetch("/api/super-admin/dashboard/stats", {
-    credentials: "include",
-  });
-  if (response.ok) {
-    const details: DashboardStatus = await response.json();
+  try {
+    const details: DashboardStatus = await fetchJSON<DashboardStatus>("/api/super-admin/dashboard/stats");
     updateCards(details);
+  } catch {
+    return;
   }
 }
 
@@ -51,17 +54,22 @@ function connectSSE(): void {
   const source = new EventSource("/api/super-admin/dashboard/stream");
 
   source.onmessage = (event) => {
+    reconnectAttempts = 0;
     try {
       const details: DashboardStatus = JSON.parse(event.data);
       updateCards(details);
+      loadNotifications();
     } catch {
       // skip malformed
     }
   };
 
   source.onerror = () => {
+    // F-L7: exponential backoff (3s → 30s cap), reset on first successful message.
     source.close();
-    setTimeout(connectSSE, 3000);
+    reconnectAttempts += 1;
+    const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, reconnectAttempts - 1), RECONNECT_MAX_MS);
+    reconnectTimer = window.setTimeout(connectSSE, delay);
   };
 }
 
@@ -69,51 +77,154 @@ interface Notification {
   notification_id: number;
   message: string;
   level: string;
+  source?: string | null;
+  details?: string | null;
+  entity_id?: number | null;
   created_at: string;
   read: boolean;
 }
 
-async function loadNotifications(): Promise<void> {
-  const container = document.getElementById("notifications_list");
+const LEVEL_COLORS: Record<string, string> = {
+  warning: "var(--accent-primary)",
+  error: "var(--negative)",
+  info: "var(--text-muted)",
+};
+
+function levelLabel(level: string): string {
+  const label = level || "info";
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+async function loadUnreadBadge(): Promise<void> {
+  const badge = document.getElementById("notif_badge");
   const markAllBtn = document.getElementById("notif_mark_all");
-  if (!container) return;
-
+  if (!badge) return;
   try {
-    const res = await fetch("/api/super-admin/notifications", { credentials: "include" });
-    if (!res.ok) return;
-    const notifications: Notification[] = await res.json();
-
-    if (notifications.length === 0) {
-      container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">No notifications.</div>';
-      return;
-    }
-
-    const hasUnread = notifications.some((n) => !n.read);
-    if (markAllBtn) markAllBtn.style.display = hasUnread ? "" : "none";
-
-    container.innerHTML = "";
-    for (const n of notifications) {
-      const div = document.createElement("div");
-      div.style.cssText = `display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border-default);${n.read ? "opacity:0.6;" : ""}`;
-      const levelColors: Record<string, string> = { warning: "var(--accent-primary)", error: "var(--negative)", info: "var(--text-muted)" };
-      const dot = `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${levelColors[n.level] || "var(--text-muted)"};margin-right:8px;flex-shrink:0;"></span>`;
-      const time = new Date(n.created_at).toLocaleString();
-      div.innerHTML = `<div style="display:flex;align-items:flex-start;gap:4px;flex:1;font-size:13px;">${dot}<div><div>${escapeHtml(n.message)}</div><div style="color:var(--text-muted);font-size:11px;margin-top:2px;">${escapeHtml(time)}</div></div></div>`;
-      container.appendChild(div);
-    }
-
-    if (markAllBtn) {
-      markAllBtn.onclick = async () => {
-        await fetch("/api/super-admin/notifications/read-all", { method: "POST", credentials: "include" });
-        loadNotifications();
-      };
-    }
+    const data = await fetchJSON<{ unread: number }>("/api/super-admin/notifications/count", { toastErrors: false });
+    badge.textContent = String(data.unread || 0);
+    badge.style.display = data.unread > 0 ? "" : "none";
+    if (markAllBtn) markAllBtn.style.display = data.unread > 0 ? "" : "none";
   } catch {
-    container.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Failed to load notifications.</div>';
+    return;
   }
 }
 
+function openNotificationModal(n: Notification): void {
+  const modal = document.getElementById("notif_modal");
+  const title = document.getElementById("notif_modal_title");
+  const body = document.getElementById("notif_modal_body");
+  if (!modal || !body) return;
+  if (title) title.textContent = levelLabel(n.level);
+  const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
+  const time = new Date(n.created_at).toLocaleString();
+  const source = n.source || "system";
+  const details = n.details && n.details.trim() ? n.details : "No additional details.";
+  body.innerHTML = `
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Level</span>
+      <span class="notif-modal-value"><span class="notif-level-dot" style="background:${color};"></span> ${escapeHtml(levelLabel(n.level))}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Source</span>
+      <span class="notif-modal-value">${escapeHtml(source)}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Time</span>
+      <span class="notif-modal-value">${escapeHtml(time)}</span>
+    </div>
+    <div class="notif-modal-row">
+      <span class="notif-modal-label">Message</span>
+      <span class="notif-modal-value">${escapeHtml(n.message)}</span>
+    </div>
+    <div class="notif-modal-details">${escapeHtml(details)}</div>
+  `;
+  modal.style.display = "flex";
+}
+
+function closeNotificationModal(): void {
+  const modal = document.getElementById("notif_modal");
+  if (modal) modal.style.display = "none";
+}
+
+async function loadNotifications(): Promise<void> {
+  const container = document.getElementById("notifications_list");
+  if (!container) return;
+
+  try {
+    const notifications: Notification[] = await fetchJSON<Notification[]>("/api/super-admin/notifications", { toastErrors: false });
+
+    loadUnreadBadge();
+
+    if (notifications.length === 0) {
+      container.innerHTML = '<div class="notif-empty">No notifications.</div>';
+      return;
+    }
+
+    const rows = notifications.map((n) => {
+      const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
+      const time = new Date(n.created_at).toLocaleString();
+      const source = n.source || "system";
+      const readClass = n.read ? "notif-read" : "notif-unread";
+      return `
+        <tr class="${readClass}" data-id="${n.notification_id}">
+          <td><span class="notif-level"><span class="notif-level-dot" style="background:${color};"></span>${escapeHtml(levelLabel(n.level))}</span></td>
+          <td>${escapeHtml(n.message)}</td>
+          <td><span class="notif-source">${escapeHtml(source)}</span></td>
+          <td class="notif-time">${escapeHtml(time)}</td>
+        </tr>
+      `;
+    }).join("");
+
+    container.innerHTML = `
+      <table class="notif-table">
+        <thead>
+          <tr><th>Level</th><th>Message</th><th>Source</th><th>Time</th></tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    `;
+
+    container.querySelectorAll<HTMLTableRowElement>("tbody tr").forEach((row) => {
+      row.addEventListener("click", () => {
+        const id = Number(row.dataset.id);
+        const n = notifications.find((item) => item.notification_id === id);
+        if (!n) return;
+        openNotificationModal(n);
+        if (!n.read) {
+          fetch(`/api/super-admin/notifications/${id}/read`, { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => undefined);
+          loadNotifications();
+        }
+      });
+    });
+  } catch {
+    container.innerHTML = '<div class="notif-empty">Failed to load notifications.</div>';
+  }
+}
+
+function bindMarkAll(): void {
+  const markAllBtn = document.getElementById("notif_mark_all");
+  markAllBtn?.addEventListener("click", async () => {
+    try {
+      await fetch("/api/super-admin/notifications/read-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
+    } catch {
+      return;
+    }
+    loadNotifications();
+  });
+}
+
+function bindModalClose(): void {
+  const closeBtn = document.getElementById("notif_modal_close");
+  const modal = document.getElementById("notif_modal");
+  closeBtn?.addEventListener("click", closeNotificationModal);
+  modal?.addEventListener("click", (e) => {
+    if (e.target === modal) closeNotificationModal();
+  });
+}
+
 initCards();
+bindMarkAll();
+bindModalClose();
 await initialFetch();
 connectSSE();
 loadNotifications();

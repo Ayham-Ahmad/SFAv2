@@ -55,6 +55,7 @@ export interface TentOut {
   is_connected: boolean;
   last_synced: string | null;
   db_created_at: string;
+  db_status: string;
 }
 
 export interface ModelUsage {
@@ -72,6 +73,124 @@ export interface DashboardStatus {
   llm_cost: number;
   active_databases: number;
   total_interactions: number;
+}
+
+// ── Chat stream / analytics payloads ─────────────────────────────────────────
+
+export interface ChartInstance {
+  destroy(): void;
+}
+
+export interface TrackingTag {
+  name: string;
+  label: string;
+}
+
+export interface ChartDataset {
+  label?: string;
+  values: (number | { x: number; y: number })[];
+}
+
+export interface ChartAxisLabels {
+  x?: string;
+  y?: string;
+}
+
+export interface ChartOptions {
+  smooth?: boolean;
+  fill_area?: boolean;
+  show_points?: boolean;
+  horizontal?: boolean;
+  show_donut?: boolean;
+  stacked?: boolean;
+}
+
+export interface ChartProvenance {
+  source_query?: string;
+  source_expression?: string;
+  source_type?: string;
+  tables?: string[];
+  columns?: string[];
+}
+
+export interface ChartConfig {
+  chart_type: string;
+  title?: string;
+  labels?: string[];
+  datasets?: ChartDataset[];
+  axis_labels?: ChartAxisLabels;
+  options?: ChartOptions;
+  provenance?: ChartProvenance;
+}
+
+export interface StepCounts {
+  retrieval?: number;
+  advisory?: number;
+  math?: number;
+  graph?: number;
+}
+
+export interface AnswerMeta {
+  interaction_id?: number;
+  agent_steps?: StepCounts;
+  citations?: string[];
+}
+
+export interface MetaFooter {
+  response_time?: number;
+  api_call_count?: number;
+  memory_usage_mb?: number;
+  model_used?: Record<string, { p_tokens?: number; c_tokens?: number }>;
+}
+
+export interface HistoryEntry {
+  interaction_id?: number;
+  created_at: string;
+  answer?: string;
+  event_log?: ChatStreamEvent[];
+  degraded?: boolean;
+  agent_steps?: StepCounts;
+  model_used?: Record<string, { p_tokens?: number; c_tokens?: number }>;
+  response_time?: number;
+  api_call_count?: number;
+  user_feedback?: boolean;
+}
+
+export interface ChatStreamEvent {
+  type: string;
+  message?: string;
+  code?: string;
+  name?: string;
+  description?: string;
+  query_echo?: string;
+  tent_ids?: number[];
+  tables?: { tables?: string[] }[];
+  steps?: string;
+  thought?: string;
+  tool?: string;
+  friendly?: string;
+  detail?: unknown;
+  row_count?: number | null;
+  columns?: string[];
+  verified?: boolean;
+  title?: string;
+  tag?: TrackingTag;
+  chart_config?: ChartConfig;
+  graphs?: ChartConfig[];
+  meta?: AnswerMeta;
+  citations?: string[];
+  degraded?: boolean;
+  response_time?: number;
+  api_call_count?: number;
+  memory_usage_mb?: number;
+  model_used?: Record<string, { p_tokens?: number; c_tokens?: number }>;
+  chart_type?: string;
+  labels?: string[];
+  datasets?: ChartDataset[];
+  axis_labels?: ChartAxisLabels;
+  options?: ChartOptions;
+  provenance?: ChartProvenance;
+  [key: string]: unknown;
 }
 
 export const MANAGER_LIMITS: Record<string, number> = {

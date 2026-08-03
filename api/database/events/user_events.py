@@ -74,8 +74,14 @@ class UserCRUD:
         return db.query(User).filter(User.reset_token == token).first()
 
     @staticmethod
-    def get_all(db: Session) -> List[User]:
-        return db.query(User).order_by(User.user_id).all()
+    def get_all(db: Session, skip: int = 0, limit: int = 500) -> List[User]:
+        return (
+            db.query(User)
+            .order_by(User.user_id)
+            .offset(skip)
+            .limit(limit)
+            .all()
+        )
 
     @staticmethod
     def get_all_by_company(db: Session, company_id: int, skip: int = 0, limit: int = 50) -> List[User]:

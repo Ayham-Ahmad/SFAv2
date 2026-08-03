@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDate } from "./base.js";
 import type { TentOut, CompanyOut } from "./types.js";
 import { PLAN_LIMITS } from "./types.js";
 
@@ -18,6 +18,8 @@ const cancelBtn =
   document.querySelector<HTMLButtonElement>("#cancel_tent_btn");
 const testBtn =
   document.querySelector<HTMLButtonElement>("#test_tent_btn");
+const submitBtn =
+  document.querySelector<HTMLButtonElement>("#add_tent_submit");
 const typeSelect =
   document.querySelector<HTMLSelectElement>("#tent_db_type");
 
@@ -30,29 +32,35 @@ const editNameInput =
 const cancelEditBtn =
   document.querySelector<HTMLButtonElement>("#cancel_edit_btn");
 let editingTentId: number | null = null;
+let editFocusReturn: HTMLElement | null = null;
 
 function openModal(): void {
-  if (modal) modal.style.display = "flex";
+  showModal(modal);
   showFields(typeSelect?.value || "mysql");
 }
 
 function closeModal(): void {
-  if (modal) modal.style.display = "none";
+  hideModal(modal, addBtn);
   if (form) form.reset();
   showFields("mysql");
 }
 
-function openEditModal(tentId: number, currentName: string): void {
+function openEditModal(tentId: number, currentName: string, returnFocusTo?: HTMLElement): void {
   editingTentId = tentId;
+  editFocusReturn = returnFocusTo || null;
   if (editNameInput) editNameInput.value = currentName;
-  if (editModal) editModal.style.display = "flex";
+  showModal(editModal);
 }
 
 function closeEditModal(): void {
   editingTentId = null;
-  if (editModal) editModal.style.display = "none";
+  hideModal(editModal, editFocusReturn);
+  editFocusReturn = null;
   if (editNameInput) editNameInput.value = "";
 }
+
+bindModalKeydown(modal, closeModal);
+bindModalKeydown(editModal, closeEditModal);
 
 function showFields(type: string): void {
   const allFields = document.querySelectorAll<HTMLElement>(".db-fields");
@@ -66,8 +74,62 @@ typeSelect?.addEventListener("change", () => {
   showFields(typeSelect.value);
 });
 
-function sanitizePath(v: string): string {
-  return v.trim().replace(/^["']|["']$/g, "");
+async function uploadTentFile(file: File, dbType: string): Promise<{ path: string; size_mb: number }> {
+  const form = new FormData();
+  form.append("file", file);
+  const result = await fetchJSON<{ success: boolean; data?: { path: string; size_mb: number }; message?: string }>(
+    `/api/tents/upload?db_type=${encodeURIComponent(dbType)}`,
+    { method: "POST", body: form, toastErrors: false },
+  );
+  if (!result.success || !result.data?.path) {
+    throw new Error(result.message || "Upload failed.");
+  }
+  return result.data;
+}
+
+function bindFileUpload(inputId: string, statusId: string, hiddenId: string, dbType: string): void {
+  const input = document.getElementById(inputId) as HTMLInputElement | null;
+  const status = document.getElementById(statusId) as HTMLElement | null;
+  const hidden = document.getElementById(hiddenId) as HTMLInputElement | null;
+  if (!input) return;
+
+  input.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+
+    if (hidden) hidden.value = "";
+    if (status) {
+      status.textContent = "Uploading...";
+      status.className = "upload-status uploading";
+    }
+    input.disabled = true;
+
+    try {
+      const data = await uploadTentFile(file, dbType);
+      if (hidden) hidden.value = data.path;
+      if (status) {
+        status.textContent = `Uploaded: ${file.name} (${data.size_mb} MB)`;
+        status.className = "upload-status ok";
+      }
+    } catch (e) {
+      if (status) {
+        status.textContent = "";
+        status.className = "upload-status";
+      }
+      showToast((e as Error).message, "error");
+      input.value = "";
+    } finally {
+      input.disabled = false;
+    }
+  });
+}
+
+bindFileUpload("tent_sqlite_file", "tent_sqlite_upload_status", "tent_sqlite_path", "sqlite");
+bindFileUpload("tent_csv_file", "tent_csv_upload_status", "tent_csv_path", "csv");
+
+function uploadedPathFor(dbType: string): string {
+  const id = dbType === "sqlite" ? "tent_sqlite_path" : "tent_csv_path";
+  return (document.getElementById(id) as HTMLInputElement)?.value?.trim() || "";
 }
 
 function buildConnectionConfig(): Record<string, unknown> {
@@ -98,14 +160,14 @@ function buildConnectionConfig(): Record<string, unknown> {
 
   if (type === "sqlite") {
     return {
-      PATH: sanitizePath((document.getElementById("tent_sqlite_path") as HTMLInputElement)?.value || ""),
+      PATH: uploadedPathFor("sqlite"),
       TIMEOUT: parseInt((document.getElementById("tent_sqlite_timeout") as HTMLInputElement)?.value.trim() || "30", 10),
     };
   }
 
   if (type === "csv") {
     return {
-      PATH: sanitizePath((document.getElementById("tent_csv_path") as HTMLInputElement)?.value || ""),
+      PATH: uploadedPathFor("csv"),
       DELIMITER: (document.getElementById("tent_csv_delimiter") as HTMLInputElement)?.value || ",",
       ENCODING: (document.getElementById("tent_csv_encoding") as HTMLInputElement)?.value.trim() || "utf-8",
     };
@@ -130,6 +192,13 @@ function getFormData(): { db_name: string; db_type: string; connection_config: R
     return null;
   }
 
+  if (dbType === "sqlite" || dbType === "csv") {
+    if (!uploadedPathFor(dbType)) {
+      showToast("Please upload your database file first.", "error");
+      return null;
+    }
+  }
+
   return { db_name: dbName, db_type: dbType, connection_config: buildConnectionConfig() };
 }
 
@@ -141,20 +210,17 @@ testBtn?.addEventListener("click", async () => {
   testBtn.disabled = true;
 
   try {
-    const res = await fetch("/api/tents/test", {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(data),
-    });
-    const result = await res.json();
+    const result = await fetchJSON<{ success?: boolean; message?: string }>(
+      "/api/tents/test",
+      { method: "POST", body: data, toastErrors: false },
+    );
     if (result.success) {
       showToast(result.message || "Connection successful.", "success");
     } else {
       showToast(result.message || "Connection failed.", "error");
     }
-  } catch {
-    showToast("Network error. Could not reach server.", "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 
   testBtn.textContent = "Test";
@@ -166,21 +232,35 @@ async function handleSubmit(e: Event): Promise<void> {
   const data = getFormData();
   if (!data) return;
 
-  const res = await fetch("/api/tents/", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data),
-  });
+  const isCsv = data.db_type === "csv";
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Adding...";
+  }
 
-  if (res.ok) {
-    showToast("Database added.", "success");
+  try {
+    const created = await fetchJSON<TentOut>("/api/tents/", { method: "POST", body: data, toastErrors: false });
+    // CSV conversion runs in the background, so the modal closes right away
+    // and the new row shows "Converting..." until the import finishes.
     closeModal();
+    if (isCsv) {
+      if (created?.db_status === "converting") {
+        showToast(`CSV "${data.db_name}" is being converted to SQLite in the background — you'll see it in the table when it's ready.`, "info");
+      } else {
+        showToast("CSV converted to SQLite and is ready to use.", "success");
+      }
+    } else {
+      showToast("Database added.", "success");
+    }
     await loadCompany();
     loadTents();
-  } else {
-    const err = await res.json();
-    showToast(err.detail || "Failed to add database.", "error");
+  } catch (e) {
+    showToast((e as Error).message, "error");
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Add";
+    }
   }
 }
 
@@ -198,21 +278,16 @@ refreshAllBtn?.addEventListener("click", async () => {
   });
 
   try {
-    const res = await fetch("/api/tents/check-all", {
-      method: "POST",
-      credentials: "include",
-    });
-    if (res.ok) {
-      const data: { results: Array<{ db_id: number; is_connected: boolean }>; summary: string } = await res.json();
-      for (const r of data.results) {
-        updateConnStatus(r.db_id, r.is_connected);
-      }
-      showToast(data.summary, "success");
-    } else {
-      showToast("Failed to refresh connections.", "error");
+    const data: { results: Array<{ db_id: number; is_connected: boolean }>; summary: string } = await fetchJSON(
+      "/api/tents/check-all",
+      { method: "POST", toastErrors: false },
+    );
+    for (const r of data.results) {
+      updateConnStatus(r.db_id, r.is_connected);
     }
-  } catch {
-    showToast("Network error refreshing connections.", "error");
+    showToast(data.summary, "success");
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 
   refreshAllBtn.disabled = false;
@@ -237,35 +312,21 @@ editForm?.addEventListener("submit", async (e) => {
   const name = editNameInput?.value?.trim();
   if (!id || !name) return;
   try {
-    const res = await fetch(`/api/tents/${id}`, {
-      method: "PATCH",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ db_name: name }),
-    });
-    if (res.ok) {
-      showToast("Database renamed.", "success");
-      closeEditModal();
-      updateRowName(id, name);
-    } else {
-      const err = await res.json();
-      showToast(err.detail || "Failed to rename database.", "error");
-    }
-  } catch {
-    showToast("Network error renaming database.", "error");
+    await fetchJSON(`/api/tents/${id}`, { method: "PATCH", body: { db_name: name }, toastErrors: false });
+    showToast("Database renamed.", "success");
+    closeEditModal();
+    updateRowName(id, name);
+  } catch (e) {
+    showToast((e as Error).message, "error");
   }
 });
 
 async function loadCompany(): Promise<void> {
-  const response = await fetch("/api/admin/company", {
-    credentials: "include",
-  });
-  if (response.ok) {
-    const company: CompanyOut = await response.json();
-    databasesLimit = PLAN_LIMITS[company.plan]?.dbs ?? 1;
-    databasesCount = company.databases_count;
-    updateAddButton();
-  }
+  const company = await fetchCompany<CompanyOut>();
+  if (!company) return;
+  databasesLimit = PLAN_LIMITS[company.plan]?.dbs ?? 1;
+  databasesCount = company.databases_count;
+  updateAddButton();
 }
 
 function updateAddButton(): void {
@@ -282,85 +343,132 @@ function updateAddButton(): void {
   }
 }
 
-async function loadTents(): Promise<void> {
+async function loadTents(silent = false): Promise<void> {
   if (!tableBody) return;
   tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
 
-  const response = await fetch("/api/tents/", {
-    credentials: "include",
-  });
+  try {
+    const tents: TentOut[] = await fetchJSON<TentOut[]>("/api/tents/", { toastErrors: false });
+    renderTents(tents);
+  } catch (e) {
+    tableBody.innerHTML =
+      "<tr><td colspan='8'>Failed to load databases.</td></tr>";
+    if (!silent) showToast((e as Error).message, "error");
+  }
+}
 
-  if (response.ok) {
-    const tents: TentOut[] = await response.json();
-    tents.sort((a, b) => a.db_id - b.db_id);
-    tableBody.innerHTML = "";
+let conversionPollId: number | null = null;
 
-    if (tents.length === 0) {
-      tableBody.innerHTML =
-        "<tr><td colspan='8'>No databases found.</td></tr>";
-      return;
+function hasConverting(tents: TentOut[]): boolean {
+  return tents.some((t) => t.db_status === "converting");
+}
+
+function stopConversionPoll(): void {
+  if (conversionPollId !== null) {
+    window.clearTimeout(conversionPollId);
+    conversionPollId = null;
+  }
+}
+
+function startConversionPoll(): void {
+  stopConversionPoll();
+  conversionPollId = window.setTimeout(async () => {
+    try {
+      const tents: TentOut[] = await fetchJSON<TentOut[]>("/api/tents/", { toastErrors: false });
+      renderTents(tents);
+    } catch {
+      stopConversionPoll();
     }
+  }, 3000);
+}
 
-    for (let i = 0; i < tents.length; i++) {
-      const tent = tents[i];
-      const tr = document.createElement("tr");
+function renderTents(tents: TentOut[]): void {
+  if (!tableBody) return;
+  tents.sort((a, b) => a.db_id - b.db_id);
+  tableBody.innerHTML = "";
 
-      const lastSynced = tent.last_synced
-        ? new Date(tent.last_synced).toLocaleDateString()
-        : "Never";
+  if (tents.length === 0) {
+    tableBody.innerHTML =
+      "<tr><td colspan='8'>No databases found.</td></tr>";
+    return;
+  }
 
-      const createdDate = new Date(tent.db_created_at);
-      const formattedCreated = createdDate.toLocaleDateString();
+  for (let i = 0; i < tents.length; i++) {
+    const tent = tents[i];
+    const tr = document.createElement("tr");
 
-      const dbName: string =
-        tent.db_name.length > 40
-          ? tent.db_name.slice(0, 40) + "..."
-          : tent.db_name;
+    const lastSynced = formatDate(tent.last_synced);
 
-      const canToggle = tent.is_connected;
-      const statusCell = `<div class="status-toggle">
-           <span class="status-label ${tent.is_active ? "active" : "inactive"}">${tent.is_active ? "Active" : "Inactive"}</span>
-           <button class="toggle-switch ${tent.is_active ? "active" : ""}" data-id="${tent.db_id}" data-active="${tent.is_active}" ${canToggle ? "" : "disabled title=\"Cannot activate — database is unreachable\""}>
-             <span class="toggle-knob"></span>
-           </button>
+    const formattedCreated = formatDate(tent.db_created_at);
+
+    const dbName: string =
+      tent.db_name.length > 40
+        ? tent.db_name.slice(0, 40) + "..."
+        : tent.db_name;
+
+    const converting = tent.db_status === "converting";
+    const failed = tent.db_status === "error";
+
+    let statusCell: string;
+    if (converting) {
+      statusCell = `<div class="status-toggle">
+           <span class="status-label converting">Converting...</span>
          </div>`;
-
-      const dotClass = tent.is_connected ? "connected" : "disconnected";
-      const dotTip = tent.is_connected ? "Connected" : "Disconnected";
-      const connectedDot = `<span class="conn-dot ${dotClass}" data-db="${tent.db_id}" data-tip="${dotTip}"></span>`;
-
-      const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${tent.db_name}" title="Edit name">&#9998;</button>`;
-      const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" title="Refresh schema">↻</button>`;
-      const deleteBtn = `<button class="action-btn delete-btn" data-id="${tent.db_id}" title="Delete">&#128465;</button>`;
-
-      tr.innerHTML = `
-        <td>${i + 1}</td>
-        <td title="${tent.db_name}">${dbName}</td>
-        <td>${tent.db_type}</td>
-        <td>${statusCell}</td>
-        <td style="text-align:center">${connectedDot}</td>
-        <td>${lastSynced}</td>
-        <td>${formattedCreated}</td>
-        <td class="actions-cell">${editBtn}${refreshBtn}${deleteBtn}</td>
-      `;
-      tableBody.appendChild(tr);
+    } else if (failed) {
+      statusCell = `<div class="status-toggle">
+           <span class="status-label error">Failed</span>
+         </div>`;
+    } else {
+      const canToggle = tent.is_connected;
+      statusCell = `<button class="toggle-btn" data-id="${tent.db_id}" data-active="${tent.is_active}" ${canToggle ? "" : "disabled title=\"Cannot activate — database is unreachable\""}>
+           <span class="status-label ${tent.is_active ? "active" : "inactive"}">${tent.is_active ? "Active" : "Inactive"}</span>
+         </button>`;
     }
+
+    const dotClass = converting
+      ? "loading"
+      : tent.is_connected
+        ? "connected"
+        : "disconnected";
+    const dotTip = converting
+      ? "Converting..."
+      : tent.is_connected
+        ? "Connected"
+        : "Disconnected";
+    const connectedDot = `<span class="conn-dot ${dotClass}" data-db="${tent.db_id}" data-tip="${dotTip}"></span>`;
+
+    const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${escapeHtml(tent.db_name)}" title="Edit name" ${converting ? "disabled" : ""}>&#9998;</button>`;
+    const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" title="Refresh schema" ${converting || failed ? "disabled" : ""}>↻</button>`;
+    const isFileTent = tent.db_type === "sqlite" || tent.db_type === "csv";
+    const updateBtn = isFileTent && !converting
+      ? `<button class="action-btn update-file-btn" data-id="${tent.db_id}" data-type="${tent.db_type}" title="Update file">&#11014;</button>`
+      : "";
+    const deleteBtn = `<button class="action-btn delete-btn" data-id="${tent.db_id}" title="${converting ? "Delete (cancel)" : "Delete"}">&#128465;</button>`;
+
+    tr.innerHTML = `
+      <td>${i + 1}</td>
+      <td title="${escapeHtml(tent.db_name)}">${escapeHtml(dbName)}</td>
+      <td>${escapeHtml(tent.db_type)}</td>
+      <td>${statusCell}</td>
+      <td style="text-align:center">${connectedDot}</td>
+      <td>${lastSynced}</td>
+      <td>${formattedCreated}</td>
+      <td class="actions-cell">${editBtn}${refreshBtn}${updateBtn}${deleteBtn}</td>
+    `;
+    tableBody.appendChild(tr);
+  }
 
     tableBody.querySelectorAll(".delete-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const tentId = Number((btn as HTMLElement).dataset.id);
         confirmDoubleAction("Remove this database?", async () => {
-          const res = await fetch(`/api/tents/${tentId}`, {
-            method: "DELETE",
-            credentials: "include",
-          });
-          if (res.ok) {
+          try {
+            await fetchJSON(`/api/tents/${tentId}`, { method: "DELETE", toastErrors: false });
             showToast("Database removed.", "success");
             await loadCompany();
             loadTents();
-          } else {
-            const data = await res.json();
-            showToast(data.detail || "Failed to remove database.", "error");
+          } catch (e) {
+            showToast((e as Error).message, "error");
           }
         });
       });
@@ -372,18 +480,10 @@ async function loadTents(): Promise<void> {
         btn.textContent = "⟳";
         btn.disabled = true;
         try {
-          const res = await fetch(`/api/tents/${id}/refresh-schema`, {
-            method: "POST",
-            credentials: "include",
-          });
-          if (res.ok) {
-            showToast("Schema refreshed successfully.", "success");
-          } else {
-            const data = await res.json();
-            showToast(data.detail || "Failed to refresh schema.", "error");
-          }
-        } catch {
-          showToast("Network error refreshing schema.", "error");
+          await fetchJSON(`/api/tents/${id}/refresh-schema`, { method: "POST", toastErrors: false });
+          showToast("Schema refreshed successfully.", "success");
+        } catch (e) {
+          showToast((e as Error).message, "error");
         } finally {
           btn.textContent = "↻";
           btn.disabled = false;
@@ -391,73 +491,77 @@ async function loadTents(): Promise<void> {
       });
     });
 
+    tableBody.querySelectorAll<HTMLButtonElement>(".update-file-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tentId = Number((btn as HTMLElement).dataset.id);
+
+        const fileInput = document.createElement("input");
+        fileInput.type = "file";
+        fileInput.accept = ".db,.sqlite,.sqlite3,.csv,.txt";
+        fileInput.style.display = "none";
+        document.body.appendChild(fileInput);
+
+        fileInput.addEventListener("change", async () => {
+          const file = fileInput.files?.[0];
+          fileInput.remove();
+          if (!file) return;
+
+          btn.textContent = "...";
+          btn.disabled = true;
+          try {
+            const form = new FormData();
+            form.append("file", file);
+            await fetchJSON(`/api/tents/${tentId}/replace-file`, { method: "POST", body: form, toastErrors: false });
+            showToast("Database file updated successfully.", "success");
+            await loadCompany();
+            loadTents();
+          } catch (e) {
+            showToast((e as Error).message, "error");
+          } finally {
+            btn.textContent = "\u2191";
+            btn.disabled = false;
+          }
+        });
+
+        fileInput.click();
+      });
+    });
+
     tableBody.querySelectorAll<HTMLButtonElement>(".edit-name-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const id = Number((btn as HTMLElement).dataset.id);
         const name = (btn as HTMLElement).dataset.name || "";
-        openEditModal(id, name);
+        openEditModal(id, name, btn as HTMLElement);
       });
     });
 
-    tableBody.querySelectorAll<HTMLButtonElement>(".toggle-switch").forEach((btn) => {
+    tableBody.querySelectorAll<HTMLButtonElement>(".toggle-btn").forEach((btn) => {
       btn.addEventListener("click", async () => {
         if (btn.disabled) return;
         const tentId = Number(btn.dataset.id);
         const isActive = btn.dataset.active === "true";
-
-        if (isActive) {
-          confirmDoubleAction("Deactivate this database?", async () => {
-            const res = await fetch(`/api/tents/${tentId}`, {
-              method: "PATCH",
-              credentials: "include",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ is_active: false }),
-            });
-            if (res.ok) {
-              showToast("Database deactivated.", "success");
-              updateRowToggle(tentId, false);
-              await loadCompany();
-            } else {
-              const data = await res.json();
-              showToast(data.detail || "Failed to deactivate database.", "error");
-            }
-          }, "Deactivate");
-        } else {
-          const res = await fetch(`/api/tents/${tentId}`, {
-            method: "PATCH",
-            credentials: "include",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ is_active: true }),
-          });
-          if (res.ok) {
-            showToast("Database activated.", "success");
-            updateRowToggle(tentId, true);
-            await loadCompany();
-          } else {
-            const data = await res.json();
-            showToast(data.detail || "Failed to activate database.", "error");
-          }
+        try {
+          await fetchJSON(`/api/tents/${tentId}`, { method: "PATCH", body: { is_active: !isActive }, toastErrors: false });
+          showToast(isActive ? "Database deactivated." : "Database activated.", "success");
+          updateRowToggle(tentId, !isActive);
+          await loadCompany();
+        } catch (e) {
+          showToast((e as Error).message, "error");
         }
       });
     });
 
-  } else {
-    tableBody.innerHTML =
-      "<tr><td colspan='8'>Failed to load databases.</td></tr>";
-    showToast("Failed to load databases.", "error");
-  }
+    if (hasConverting(tents)) startConversionPoll();
 }
 
 async function checkConnections(dbIds: number[]): Promise<void> {
   for (const dbId of dbIds) {
     try {
-      const res = await fetch(`/api/tents/${dbId}/check`, {
-        credentials: "include",
-      });
-      if (res.ok) {
-        const result: { db_id: number; is_connected: boolean } = await res.json();
-        updateConnStatus(result.db_id, result.is_connected);
-      }
+      const result: { db_id: number; is_connected: boolean } = await fetchJSON<{ db_id: number; is_connected: boolean }>(
+        `/api/tents/${dbId}/check`,
+        { toastErrors: false },
+      );
+      updateConnStatus(result.db_id, result.is_connected);
     } catch {
       updateConnStatus(dbId, false);
     }
@@ -471,7 +575,7 @@ function updateConnStatus(dbId: number, connected: boolean): void {
     dot.dataset.tip = connected ? "Connected" : "Disconnected";
   }
 
-  const toggle = document.querySelector<HTMLButtonElement>(`.toggle-switch[data-id="${dbId}"]`);
+  const toggle = document.querySelector<HTMLButtonElement>(`.toggle-btn[data-id="${dbId}"]`);
   if (toggle) {
     const canToggle = connected;
     toggle.disabled = !canToggle;
@@ -504,12 +608,11 @@ function updateRowName(tentId: number, newName: string): void {
 }
 
 function updateRowToggle(tentId: number, active: boolean): void {
-  const btn = document.querySelector<HTMLButtonElement>(`.toggle-switch[data-id="${tentId}"]`);
+  const btn = document.querySelector<HTMLButtonElement>(`.toggle-btn[data-id="${tentId}"]`);
   if (!btn) return;
   btn.dataset.active = String(active);
-  btn.classList.toggle("active", active);
 
-  const label = btn.parentElement?.querySelector(".status-label");
+  const label = btn.querySelector(".status-label");
   if (label) {
     label.textContent = active ? "Active" : "Inactive";
     label.className = `status-label ${active ? "active" : "inactive"}`;

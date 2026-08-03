@@ -4,6 +4,7 @@ from typing import Dict, Any
 
 from .base import BaseDataManager
 from ..utils.responses import create_response
+from api.config import settings
 
 
 class MySQLManager(BaseDataManager):
@@ -131,14 +132,21 @@ class MySQLManager(BaseDataManager):
             cursor = self.conn.cursor(dictionary=True)
             cursor.execute(query)
 
-            rows = cursor.fetchall()
+            rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
+            truncated = len(rows) > settings.ROW_LIMIT
+            rows = rows[:settings.ROW_LIMIT]
             cursor.close()
 
             columns = list(rows[0].keys()) if rows else []
 
             return create_response(
                 success=True,
-                data={"columns": columns, "rows": rows, "row_count": len(rows)},
+                data={
+                    "columns": columns,
+                    "rows": rows,
+                    "row_count": len(rows),
+                    "truncated": truncated,
+                },
             )
         except Error as e:
             return create_response(

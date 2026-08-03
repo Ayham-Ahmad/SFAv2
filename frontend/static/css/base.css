@@ -34,8 +34,12 @@
   --positive-rgb: 107, 143, 113;
   --negative: #B06456;
   --negative-rgb: 176, 100, 86;
+  --warning: #B8860B;
   --shadow-default: rgba(39, 43, 54, 0.06);
   --overlay-bg: rgba(0, 0, 0, 0.5);
+  --scrollbar-thumb: rgba(89, 93, 102, 0.4);
+  --scrollbar-thumb-hover: rgba(89, 93, 102, 0.6);
+  --scrollbar-track: rgba(89, 93, 102, 0.12);
 }
 
 /* ── Dark theme ── */
@@ -71,8 +75,12 @@
   --positive-rgb: 134, 172, 140;
   --negative: #C98072;
   --negative-rgb: 201, 128, 114;
+  --warning: #D9A03E;
   --shadow-default: rgba(0, 0, 0, 0.35);
   --overlay-bg: rgba(0, 0, 0, 0.7);
+  --scrollbar-thumb: rgba(215, 215, 214, 0.35);
+  --scrollbar-thumb-hover: rgba(215, 215, 214, 0.45);
+  --scrollbar-track: rgba(215, 215, 214, 0.1);
 }
 
 /* ── Derived semantic (shared) ── */
@@ -95,10 +103,63 @@
   /* Fonts */
   --font-body: -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "IBM Plex Mono", Menlo, monospace;
+
+  /* Layout */
+  --nav-width: 220px;
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* ── Scrollbars (uniform in both themes) ───────────────────────────────── */
+/* Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+/* WebKit / Blink */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ── Keyboard focus indicator (WCAG 2.4.7) ─────────────────────────────────── */
+/* Visible for keyboard users on links, buttons, toggles and any other
+   interactive element that would otherwise lose its native outline. */
+:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Inputs/textarea/select already paint their own focus ring via box-shadow
+   (below), so suppress the generic outline to avoid a double indicator. */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
 }
 
 html,
@@ -222,13 +283,13 @@ h1, h2, h3, h4, h5, h6 {
   position: fixed;
   top: 0;
   left: 0;
-  width: 20%;
+  width: var(--nav-width);
   height: 100vh;
   border: solid var(--border-default) 2px;
   border-radius: 0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 12px;
   padding: 10px;
   background-color: var(--bg-surface);
 }
@@ -240,13 +301,20 @@ h1, h2, h3, h4, h5, h6 {
   gap: 10px;
   color: var(--accent-primary);
   font-weight: bold;
-  font-size: 1.2rem;
+  font-size: 1.1rem;
   border-bottom: 1px solid var(--border-default);
-  padding-bottom: 15px;
+  padding-bottom: 10px;
 }
 
 .logo-link {
   flex-shrink: 0;
+}
+
+.nav-logo-img {
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
 }
 
 .nav-header-text {
@@ -254,10 +322,6 @@ h1, h2, h3, h4, h5, h6 {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-}
-
-.nav-logo-img {
-  border-radius: 50%;
 }
 
 .username-tag {
@@ -269,7 +333,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .company-tag {
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -279,14 +343,14 @@ h1, h2, h3, h4, h5, h6 {
 .nav-body {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 10px;
   flex: 1;
 }
 
 #dynamic_nav {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 10px;
 }
 
 .nav-section-label {
@@ -302,7 +366,7 @@ h1, h2, h3, h4, h5, h6 {
 .nav-body a {
   color: var(--text-primary);
   text-decoration: none;
-  font-size: 1.1rem;
+  font-size: 1.05rem;
 }
 
 .nav-body a:hover {
@@ -313,14 +377,14 @@ h1, h2, h3, h4, h5, h6 {
 
 .nav-footer {
   border-top: 1px solid var(--border-default);
-  padding-top: 15px;
+  padding-top: 10px;
   margin-top: auto;
 }
 
 .nav-footer a {
   color: var(--negative);
   text-decoration: none;
-  font-size: 1.1rem;
+  font-size: 0.95rem;
   cursor: pointer;
 }
 
@@ -330,7 +394,7 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .wrapper {
-  margin-left: 20%;
+  margin-left: var(--nav-width);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -383,6 +447,10 @@ h1, h2, h3, h4, h5, h6 {
 
 .toast.error {
   border-left: 5px solid var(--negative);
+}
+
+.toast.info {
+  border-left: 5px solid var(--warning);
 }
 
 .modal {
@@ -449,7 +517,25 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--bg-base);
 }
 
-.container {
+.plan-badge.free {
+  background-color: var(--border-default);
+  color: var(--text-muted);
+  border: 1px solid var(--text-muted);
+}
+
+.plan-badge.pro {
+  background-color: var(--tier-pro-bg);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
+}
+
+.plan-badge.ultra {
+  background-color: var(--tier-ultra-bg);
+  color: var(--text-primary);
+  border: 1px solid var(--text-primary);
+}
+
+.page-container {
   margin: 10px;
   max-width: calc(100% - 20px);
   padding: 20px;
@@ -469,12 +555,23 @@ h1, h2, h3, h4, h5, h6 {
 .header-actions {
   display: flex;
   align-items: center;
+  gap: 12px;
   margin-bottom: 20px;
 }
 
 .page-title {
   color: var(--accent-primary);
   margin: 0;
+}
+
+.page-count {
+  font-size: 0.9rem;
+  color: var(--text-dim);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  padding: 3px 12px;
+  white-space: nowrap;
 }
 
 .simple-table {
@@ -539,6 +636,20 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--negative);
 }
 
+.status-label.converting {
+  color: var(--warning);
+  animation: sfa-pulse 1.6s ease-in-out infinite;
+}
+
+.status-label.error {
+  color: var(--negative);
+}
+
+@keyframes sfa-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
 .toggle-switch {
   width: 36px;
   height: 20px;
@@ -575,6 +686,26 @@ h1, h2, h3, h4, h5, h6 {
   opacity: 0.85;
 }
 
+.toggle-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 1px 3px;
+}
+
+.toggle-btn .status-label {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .db-fields {
   display: none;
 }
@@ -589,4 +720,22 @@ h1, h2, h3, h4, h5, h6 {
   display: block;
   margin-top: 2px;
   margin-bottom: 4px;
+}
+
+/* ── Required-field markers ────────────────────────────────────────────── */
+/* Explicit marker (kept in sync with forms that use <span class="required">). */
+.required {
+  color: var(--negative);
+  margin-left: 2px;
+}
+
+/* Auto marker: any label followed by a required input/select/textarea gets a
+   red asterisk. Labels that already carry an explicit <span class="required">
+   are skipped to avoid double markers. */
+label:has(~ input[required]):not(:has(> .required))::after,
+label:has(~ select[required]):not(:has(> .required))::after,
+label:has(~ textarea[required]):not(:has(> .required))::after {
+  content: " *";
+  color: var(--negative);
+  margin-left: 1px;
 }

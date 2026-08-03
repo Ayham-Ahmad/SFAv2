@@ -205,24 +205,6 @@
   text-transform: uppercase;
 }
 
-.company-details .company-plan.free {
-  background-color: var(--border-default);
-  color: var(--text-muted);
-  border: 1px solid var(--text-muted);
-}
-
-.company-details .company-plan.pro {
-  background-color: var(--tier-pro-bg);
-  color: var(--accent-primary);
-  border: 1px solid var(--accent-primary);
-}
-
-.company-details .company-plan.ultra {
-  background-color: var(--tier-ultra-bg);
-  color: var(--text-primary);
-  border: 1px solid var(--text-primary);
-}
-
 .company-details .company-stat {
   font-size: 0.8rem;
   color: var(--text-muted);
@@ -286,4 +268,17 @@ input[readonly] {
   font-size: 1.5rem;
   display: block;
   margin-bottom: 4px;
+}
+
+/* ── Responsive (M26) ──────────────────────────────────────────────────────── */
+@media (max-width: 900px) {
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .profile-readonly-grid {
+    grid-template-columns: 1fr;
+  }
 }
