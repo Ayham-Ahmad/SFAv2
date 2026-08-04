@@ -75,8 +75,12 @@ GRAPH_TOOL = {
         "name": "make_chart",
         "description": (
             "Generate a chart from a previous run_sql result. "
+            "Always include a `description`: a 1-2 sentence non-technical caption "
+            "a reader without SQL knowledge can understand (e.g. what the chart "
+            "shows and the takeaway).\n"
             "Parameter guide per chart_type:\n"
-            "  bar, line, area, scatter → requires x_column + y_column\n"
+            "  bar, line, area, scatter → requires x_column + y_column "
+            "(pass value_columns[] instead of y_column for multiple series)\n"
             "  pie → requires label_column + value_column\n"
             "  radar → requires label_column + value_columns[]\n"
             "All types accept optional: title, x_label, y_label.\n"
@@ -94,6 +98,7 @@ GRAPH_TOOL = {
                     "enum": ["bar", "line", "pie", "area", "scatter", "radar"],
                 },
                 "title": {"type": "string"},
+                "description": {"type": "string"},
                 "x_column": {"type": "string"},
                 "y_column": {"type": "string"},
                 "x_label": {"type": "string"},
@@ -110,7 +115,7 @@ GRAPH_TOOL = {
                 "horizontal": {"type": ["boolean", "string"]},
                 "show_donut": {"type": ["boolean", "string"]},
             },
-            "required": ["source_query_index", "chart_type"],
+            "required": ["source_query_index", "chart_type", "description"],
             "additionalProperties": False,
         },
     },

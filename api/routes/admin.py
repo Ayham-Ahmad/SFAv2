@@ -216,6 +216,8 @@ async def create_company_tent(
                     source="plan",
                     details=str(e),
                     entity_id=company.company_id,
+                    scope="user",
+                    recipient_id=current_user.user_id,
                 )
         raise HTTPException(status_code=403, detail=str(e))
 
@@ -246,14 +248,6 @@ async def get_tent_schema(
     if not result["success"]:
         sentry_sdk.set_context("database", {"id": db_id, "type": tent.db_type})
         sentry_sdk.capture_message(f"Schema retrieval failed: {result['message']}", level="error")
-        NotificationCRUD.create_with_dedup(
-            db,
-            message=f"Database '{tent.db_name}' is not reachable.",
-            level="error",
-            source="tent",
-            details=result.get("message") or "Schema retrieval failed.",
-            entity_id=db_id,
-        )
         raise HTTPException(status_code=400, detail=result["message"])
     return result
 

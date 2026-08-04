@@ -11,14 +11,27 @@
     <script>!function(){var t=localStorage.getItem("sfa-theme");if(t==="dark"||t==="light")document.documentElement.setAttribute("data-theme",t);else document.documentElement.setAttribute("data-theme",window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")}();</script>
 </head>
 
-<body>
+<body class="nav-collapsed">
     <div class="layout">
         <nav class="nav" id="nav">
             <div class="nav-header">
-                <a id="home_link" class="logo-link" href="/analytics">
-                    <img src="/static/images/SFA_logo.png" alt="SFA Logo" width="30" height="30"
-                        class="nav-logo-img" id="nav_logo_img">
-                </a>
+                <div class="notif-bell-wrap logo-bell-wrap">
+                    <button type="button" class="notif-bell logo-bell" id="notif_bell" data-label="Notifications" aria-label="Notifications" aria-expanded="false">
+                        <img src="/static/images/SFA_logo.png" alt="SFA Logo" width="30" height="30"
+                            class="nav-logo-img" id="nav_logo_img">
+                        <span class="notif-bell-badge" id="notif_bell_badge" style="display:none;">0</span>
+                    </button>
+                    <div class="notif-bell-dropdown" id="notif_bell_dropdown" style="display:none;">
+                        <div class="notif-bell-head">
+                            <span>Notifications</span>
+                            <span class="notif-bell-actions">
+                                <button type="button" class="notif-bell-markall" id="notif_bell_mark_all">Mark all read</button>
+                                <button type="button" class="notif-bell-markall" id="notif_bell_clear_all">Clear all</button>
+                            </span>
+                        </div>
+                        <div class="notif-bell-list" id="notif_bell_list"></div>
+                    </div>
+                </div>
                 <div class="nav-header-text">
                     <div class="username-tag" id="username_tag">noName</div>
                     <div class="company-tag" id="company_tag"></div>
@@ -28,7 +41,10 @@
                 <div id="dynamic_nav"></div>
             </div>
             <div class="nav-footer">
-                <a id="logout_btn" href="/logout">Logout</a>
+                <a id="logout_btn" href="/logout" data-label="Logout">
+                    <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+                    <span class="nav-label">Logout</span>
+                </a>
             </div>
         </nav>
         <div class="wrapper">
@@ -37,7 +53,8 @@
             </main>
 
             <footer class="footer">
-                @2026
+                <span>@2026</span>
+                <a href="/profile#contact_card" class="footer-link">Contact Us</a>
             </footer>
         </div>
     </div>
@@ -78,6 +95,7 @@
     </noscript>
 
     <script type="module" src="/static/js/base.js"></script>
+    <script type="module" src="/static/js/notifications.js"></script>
     {% block script %}{% endblock %}
 </body>
 

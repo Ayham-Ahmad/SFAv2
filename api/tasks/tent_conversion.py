@@ -241,6 +241,8 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
                 source="csv_import",
                 details=result.get("message") or "Import failed.",
                 entity_id=tent.db_id,
+                scope="user" if actor_id else "all",
+                recipient_id=actor_id if actor_id else None,
             )
             return
 
@@ -266,6 +268,8 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
                     source="csv_import",
                     details=err,
                     entity_id=tent.db_id,
+                    scope="user" if actor_id else "all",
+                    recipient_id=actor_id if actor_id else None,
                 )
                 return
 

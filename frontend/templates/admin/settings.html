@@ -114,6 +114,34 @@
                 </select>
             </div>
             <div class="form-group" data-graph-for="!pie">
+                <label for="graph_y2_columns">Secondary Y Columns</label>
+                <input type="text" id="graph_y2_columns" name="graph_y2_columns" placeholder="e.g. growth_pct, margin" maxlength="200">
+                <span class="field-hint">Comma-separated. Plotted on a right-hand axis.</span>
+            </div>
+            <div class="form-group" data-graph-for="!pie" id="graph_y2_format_group">
+                <label for="graph_y2_format">Secondary Y Format</label>
+                <select id="graph_y2_format" name="graph_y2_format">
+                    <option value="text">Text</option>
+                    <option value="currency">Currency</option>
+                    <option value="percent" selected>Percent</option>
+                    <option value="number">Number</option>
+                </select>
+            </div>
+            <div class="form-group" data-graph-for="!pie !scatter">
+                <label for="graph_x2_column">Secondary X Column</label>
+                <input type="text" id="graph_x2_column" name="graph_x2_column" placeholder="e.g. fiscal_year" maxlength="100">
+                <span class="field-hint">Plotted on a top twin axis.</span>
+            </div>
+            <div class="form-group" data-graph-for="!pie !scatter" id="graph_x2_format_group">
+                <label for="graph_x2_format">Secondary X Format</label>
+                <select id="graph_x2_format" name="graph_x2_format">
+                    <option value="text">Text</option>
+                    <option value="currency">Currency</option>
+                    <option value="percent">Percent</option>
+                    <option value="number">Number</option>
+                </select>
+            </div>
+            <div class="form-group" data-graph-for="!pie">
                 <label for="graph_range_mode">Data Range</label>
                 <select id="graph_range_mode" name="graph_range_mode">
                     <option value="all">All</option>

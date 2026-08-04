@@ -29,7 +29,6 @@ uranus-fintech-palette.html
 quiet-luxury-light-dark-tokens.html
 llm-server/
 
-# # Local runtime databases must never be committed
-# api/database/data/*.db
-# api/database/data/*.sqlite
-backend/data/
+logs/
+*.log
+*.db

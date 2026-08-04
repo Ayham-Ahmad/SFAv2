@@ -11,6 +11,9 @@ SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {c
 ## Available data
 {schema_context}
 
+## Available databases
+{available_tents}
+
 ## Plan (suggested — you may deviate if the data leads you elsewhere)
 {plan_steps}
 
@@ -31,8 +34,17 @@ def build_loop_system_prompt(
     plan_steps: str = "",
     complexity: str = "ANALYSIS",
     dialect_notes: str = "",
+    available_tents: list[int] | None = None,
 ) -> str:
     dialect_block = f"## Dialect notes\n{dialect_notes}" if dialect_notes else ""
+    if available_tents:
+        tents_block = (
+            "The only database IDs you may pass as tent_id to run_sql are: "
+            f"{', '.join(str(t) for t in available_tents)}. "
+            "Never invent or reuse a tent_id that is not listed here."
+        )
+    else:
+        tents_block = "(no databases available — call select_tents to select one)"
     return SYSTEM_PROMPT_TEMPLATE.format(
         company_name=company_name,
         DATA_INTEGRITY_OATH=DATA_INTEGRITY_OATH,
@@ -42,7 +54,8 @@ def build_loop_system_prompt(
         dialect_notes=dialect_block,
         LOOP_RULES=LOOP_RULES,
         PRESENTATION_NOTE=PRESENTATION_NOTE,
-        few_shot=_get_few_shot(complexity),
+        available_tents=tents_block,
+        few_shot=_get_few_shot(complexity, available_tents),
     )
 
 
@@ -95,9 +108,11 @@ Tool: [returns chart config]
 Assistant: Here is the analysis with supporting data and charts."""
 
 
-def _get_few_shot(complexity: str) -> str:
+def _get_few_shot(complexity: str, available_tents: list[int] | None = None) -> str:
+    example_tent = available_tents[0] if available_tents else 1
+    example = f"tent_id={example_tent}"
     if complexity == "LOOKUP":
-        return LOOKUP_EXAMPLE
+        return LOOKUP_EXAMPLE.replace("tent_id=1", example)
     elif complexity == "COMPUTATION":
-        return COMPUTATION_EXAMPLE
-    return ANALYSIS_EXAMPLE
+        return COMPUTATION_EXAMPLE.replace("tent_id=1", example)
+    return ANALYSIS_EXAMPLE.replace("tent_id=1", example)

@@ -56,25 +56,11 @@ if (storedData && storedData.user) {
     if (usernameElement) {
         usernameElement.textContent = data.username || "";
     }
-    const linkElement = document.querySelector("#home_link");
-    if (linkElement) {
-        let link = "none";
-        if (data.role === "superadmin") {
-            link = "/super-admin/dashboard";
-        }
-        else if (data.role === "admin") {
-            link = "/admin/settings";
-        }
-        else if (data.role === "manager") {
-            link = "/analytics";
-        }
-        initializeNav();
-        linkElement.href = link;
-        if (data.company_name) {
-            const companyTag = document.getElementById("company_tag");
-            if (companyTag) {
-                companyTag.textContent = data.company_name;
-            }
+    initializeNav();
+    if (data.company_name) {
+        const companyTag = document.getElementById("company_tag");
+        if (companyTag) {
+            companyTag.textContent = data.company_name;
         }
     }
 }
@@ -372,7 +358,83 @@ export function formatDate(iso) {
         return "Never";
     return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
+/** Date cell with a hover tooltip: the date, and the exact time (hh:mm:ss) below it. */
+export function formatDateCell(iso) {
+    if (!iso)
+        return "Never";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime()))
+        return "Never";
+    const date = formatDate(iso);
+    const pad = (n) => String(n).padStart(2, "0");
+    const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `<span class="dt-cell" data-date="${date}" data-time="${time}">${date}</span>`;
+}
+/**
+ * Global styled tooltip for `data-tooltip` elements (replaces the unstylable
+ * native `title` tooltip so every tooltip shares the theme). One floating
+ * element, positioned by event delegation on mouseover/mouseout.
+ */
+function initGlobalTooltip() {
+    let tooltip = document.getElementById("sfa_tooltip");
+    if (!tooltip) {
+        tooltip = document.createElement("div");
+        tooltip.id = "sfa_tooltip";
+        tooltip.className = "tooltip-global";
+        document.body.appendChild(tooltip);
+    }
+    let host = null;
+    const show = (el, text) => {
+        tooltip.textContent = text;
+        tooltip.style.visibility = "visible";
+        tooltip.style.opacity = "0";
+        const r = el.getBoundingClientRect();
+        const tw = tooltip.offsetWidth;
+        const th = tooltip.offsetHeight;
+        let left = r.left + r.width / 2 - tw / 2;
+        left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+        let top = r.top - th - 8;
+        if (top < 8)
+            top = r.bottom + 8;
+        tooltip.style.left = `${left}px`;
+        tooltip.style.top = `${top}px`;
+        tooltip.style.opacity = "1";
+    };
+    const hide = () => {
+        host = null;
+        tooltip.style.opacity = "0";
+        tooltip.style.visibility = "hidden";
+    };
+    document.addEventListener("mouseover", (e) => {
+        const target = e.target;
+        const el = target.closest("[data-tooltip]");
+        if (!el)
+            return;
+        const text = el.getAttribute("data-tooltip") || "";
+        if (!text)
+            return;
+        if (host !== el)
+            show(el, text);
+        host = el;
+    });
+    document.addEventListener("mouseout", (e) => {
+        const target = e.target;
+        const related = e.relatedTarget;
+        if (related && target.contains(related))
+            return;
+        hide();
+    });
+}
+/**
+ * The sidebar is permanently collapsed to an icon-only rail (user decision:
+ * no expand/collapse interaction, no toggle arrow).
+ */
+function initNavCollapse() {
+    document.body.classList.add("nav-collapsed");
+}
 applyTheme();
+initGlobalTooltip();
+initNavCollapse();
 window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
     const saved = localStorage.getItem("sfa-theme");
     if (!saved || saved === "auto")

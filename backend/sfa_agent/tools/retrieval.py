@@ -6,7 +6,7 @@ from ..sql_safety.validator import validate_and_fix, SQLRejected
 from .numeric import summarize_numeric
 from .mongo import execute_mongo
 
-ROW_LIMIT = 20
+ROW_LIMIT = 100
 QUERY_TIMEOUT = 60
 
 async def execute_retrieval(
@@ -24,6 +24,24 @@ async def execute_retrieval(
     async def run_one(i: int, q: dict) -> dict:
         tent_id = q["tent_id"]
         raw_sql = q["sql"]
+        # Bound the query to the tents the pipeline actually selected. Without
+        # this gate a hallucinated tent_id (e.g. 1 instead of the real 4) sails
+        # through the allowlist lookup — allowed_tables.get() returns None for
+        # an unselected tent, which means "no restriction" — and only dies at
+        # the DB ownership check with a confusing error. Reject it here with
+        # the valid IDs listed so the model can self-correct.
+        if allowed_tables and tent_id not in allowed_tables:
+            valid = sorted(allowed_tables)
+            return {
+                "query_index": i,
+                "error": (
+                    f"Query rejected: tent {tent_id} is not one of the selected "
+                    f"databases. Available database IDs: {valid}. "
+                    "Re-run run_sql with one of these tent_ids (or call "
+                    "select_tents to select a different database)."
+                ),
+                "fixes_applied": [],
+            }
         dialect = _resolve_dialect(tent_id, schema_cache)
         table_allowlist = allowed_tables.get(tent_id)
         tent_schema = schema_cache.get(tent_id, {})

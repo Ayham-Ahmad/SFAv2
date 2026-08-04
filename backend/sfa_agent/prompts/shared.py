@@ -12,6 +12,8 @@ SQL_GUIDANCE = """## SQL guidance
 
 LOOP_RULES = """## Rules
 - Do not call make_chart before a run_sql result exists in this conversation.
+- Every make_chart call MUST include a `description`: a 1-2 sentence caption a
+  non-technical reader can understand (what the chart shows and the takeaway).
 - Do not call search_knowledge for simple numeric lookups.
 - If a tool result contains an "error" field, read it and adjust your next
   call — do not repeat the exact same call.

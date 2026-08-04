@@ -160,8 +160,6 @@ async def build_event_stream(
                 return
             if event == "step":
                 yield f"event: step\ndata: {json.dumps({'stage': data.get('stage', ''), 'label': data.get('label', '')})}\n\n"
-            elif event == "thought":
-                yield f"event: thought\ndata: {json.dumps({'iteration': data.get('iteration', 0), 'text': data.get('text', '')})}\n\n"
             elif event == "graph":
                 yield f"event: graph\ndata: {json.dumps(data.get('chart_config', {}))}\n\n"
             elif event == "error":

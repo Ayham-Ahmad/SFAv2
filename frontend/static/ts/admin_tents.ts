@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell } from "./base.js";
 import type { TentOut, CompanyOut } from "./types.js";
 import { PLAN_LIMITS } from "./types.js";
 
@@ -199,6 +199,31 @@ function getFormData(): { db_name: string; db_type: string; connection_config: R
     }
   }
 
+  if (dbType === "mysql" || dbType === "postgresql") {
+    const prefix = dbType === "mysql" ? "tent_" : "tent_pg_";
+    const get = (id: string) => (document.getElementById(id) as HTMLInputElement)?.value?.trim() ?? "";
+    const missing: string[] = [];
+    if (!get(`${prefix}host`)) missing.push("Server Host");
+    if (!get(`${prefix}database`)) missing.push("Database Schema");
+    if (!get(`${prefix}user`)) missing.push("Username");
+    if (!get(`${prefix}password`)) missing.push("Password");
+    if (missing.length > 0) {
+      showToast(`${dbType === "mysql" ? "MySQL" : "PostgreSQL"}: missing required field${missing.length > 1 ? "s" : ""} — ${missing.join(", ")}.`, "error");
+      return null;
+    }
+  }
+
+  if (dbType === "mongodb") {
+    const get = (id: string) => (document.getElementById(id) as HTMLInputElement)?.value?.trim() ?? "";
+    const missing: string[] = [];
+    if (!get("tent_mongo_uri")) missing.push("Connection URI");
+    if (!get("tent_mongo_database")) missing.push("Database Name");
+    if (missing.length > 0) {
+      showToast(`MongoDB: missing required field${missing.length > 1 ? "s" : ""} — ${missing.join(", ")}.`, "error");
+      return null;
+    }
+  }
+
   return { db_name: dbName, db_type: dbType, connection_config: buildConnectionConfig() };
 }
 
@@ -389,7 +414,7 @@ function renderTents(tents: TentOut[]): void {
 
   if (tents.length === 0) {
     tableBody.innerHTML =
-      "<tr><td colspan='8'>No databases found.</td></tr>";
+      "<tr><td colspan='9'>No databases found.</td></tr>";
     return;
   }
 
@@ -397,9 +422,9 @@ function renderTents(tents: TentOut[]): void {
     const tent = tents[i];
     const tr = document.createElement("tr");
 
-    const lastSynced = formatDate(tent.last_synced);
-
-    const formattedCreated = formatDate(tent.db_created_at);
+    const lastSynced = formatDateCell(tent.last_synced);
+    const lastPing = formatDateCell(tent.last_ping);
+    const formattedCreated = formatDateCell(tent.db_created_at);
 
     const dbName: string =
       tent.db_name.length > 40
@@ -437,20 +462,21 @@ function renderTents(tents: TentOut[]): void {
         : "Disconnected";
     const connectedDot = `<span class="conn-dot ${dotClass}" data-db="${tent.db_id}" data-tip="${dotTip}"></span>`;
 
-    const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${escapeHtml(tent.db_name)}" title="Edit name" ${converting ? "disabled" : ""}>&#9998;</button>`;
-    const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" title="Refresh schema" ${converting || failed ? "disabled" : ""}>↻</button>`;
+    const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${escapeHtml(tent.db_name)}" data-tooltip="Edit name" ${converting ? "disabled" : ""}>&#9998;</button>`;
+    const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" data-tooltip="Refresh schema" ${converting || failed ? "disabled" : ""}>↻</button>`;
     const isFileTent = tent.db_type === "sqlite" || tent.db_type === "csv";
     const updateBtn = isFileTent && !converting
-      ? `<button class="action-btn update-file-btn" data-id="${tent.db_id}" data-type="${tent.db_type}" title="Update file">&#11014;</button>`
+      ? `<button class="action-btn update-file-btn" data-id="${tent.db_id}" data-type="${tent.db_type}" data-tooltip="Update file">&#11014;</button>`
       : "";
-    const deleteBtn = `<button class="action-btn delete-btn" data-id="${tent.db_id}" title="${converting ? "Delete (cancel)" : "Delete"}">&#128465;</button>`;
+    const deleteBtn = `<button class="action-btn delete-btn" data-id="${tent.db_id}" data-tooltip="${converting ? "Delete (cancel)" : "Delete"}">&#128465;</button>`;
 
     tr.innerHTML = `
       <td>${i + 1}</td>
-      <td title="${escapeHtml(tent.db_name)}">${escapeHtml(dbName)}</td>
+      <td data-tooltip="${escapeHtml(tent.db_name)}">${escapeHtml(dbName)}</td>
       <td>${escapeHtml(tent.db_type)}</td>
       <td>${statusCell}</td>
       <td style="text-align:center">${connectedDot}</td>
+      <td>${lastPing}</td>
       <td>${lastSynced}</td>
       <td>${formattedCreated}</td>
       <td class="actions-cell">${editBtn}${refreshBtn}${updateBtn}${deleteBtn}</td>

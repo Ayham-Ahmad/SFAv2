@@ -5,6 +5,8 @@ import weakref
 from typing import Dict, Any, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 
+from sqlalchemy.orm import object_session
+
 logger = logging.getLogger(__name__)
 
 from ..data_mining.sqlite_manager import SQLiteManager
@@ -243,7 +245,6 @@ class MultiTenantDBManager:
             )
             if schema and schema.get("success"):
                 tent.last_synced = datetime.now(timezone.utc)
-                tent.last_ping  = datetime.now(timezone.utc)
             return schema
         except asyncio.TimeoutError:
             await MultiTenantDBManager.disconnect_tent(tent.db_id)
@@ -265,6 +266,13 @@ class MultiTenantDBManager:
         manager = await MultiTenantDBManager.get_manager_for_tent(tent)
         if not manager:
             return MultiTenantDBManager._connection_failed(tent.db_type)
+        tent.last_ping = datetime.now(timezone.utc)
+        try:
+            ping_session = object_session(tent)
+            if ping_session is not None:
+                ping_session.commit()
+        except Exception:
+            logger.exception("tenant_manager.last_ping_commit | tent=%s", tent.db_id)
         try:
             async with MultiTenantDBManager._get_tent_lock(tent.db_id):
                 query_task = asyncio.ensure_future(

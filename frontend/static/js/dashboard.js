@@ -1,4 +1,4 @@
-import { escapeHtml, fetchJSON, getCsrfToken } from "./base.js";
+import { escapeHtml, fetchJSON, getCsrfToken, confirmDoubleAction, formatDateCell } from "./base.js";
 const cards = {};
 const prev = {};
 const RECONNECT_BASE_MS = 3000;
@@ -76,6 +76,36 @@ function levelLabel(level) {
     const label = level || "info";
     return label.charAt(0).toUpperCase() + label.slice(1);
 }
+const SOURCE_LABELS = {
+    contact: "Contact message",
+    announcement: "Announcement",
+    reply: "Reply",
+    read_receipt: "Read receipt",
+};
+function sourceLabel(source) {
+    if (!source)
+        return "System";
+    return SOURCE_LABELS[source] || source.charAt(0).toUpperCase() + source.slice(1);
+}
+function sourcePill(n) {
+    const label = n.source === "contact"
+        ? (n.sender_username || "Contact")
+        : sourceLabel(n.source);
+    return `<span class="notif-source" title="${escapeHtml(label)}">${escapeHtml(label)}</span>`;
+}
+function messageSubject(n) {
+    const msg = n.message || "";
+    if (n.source === "contact") {
+        return msg.replace(/^\[[^\]]*\]\s*/, "");
+    }
+    return msg;
+}
+function fullMessage(n) {
+    if (n.details && n.details.trim()) {
+        return n.details.replace(/\n*From:.*$/g, "").trim();
+    }
+    return n.message || "";
+}
 async function loadUnreadBadge() {
     const badge = document.getElementById("notif_badge");
     const markAllBtn = document.getElementById("notif_mark_all");
@@ -101,8 +131,8 @@ function openNotificationModal(n) {
     if (title)
         title.textContent = levelLabel(n.level);
     const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
-    const time = new Date(n.created_at).toLocaleString();
-    const source = n.source || "system";
+    const time = formatDateCell(n.created_at);
+    const source = sourceLabel(n.source);
     const details = n.details && n.details.trim() ? n.details : "No additional details.";
     body.innerHTML = `
     <div class="notif-modal-row">
@@ -115,7 +145,7 @@ function openNotificationModal(n) {
     </div>
     <div class="notif-modal-row">
       <span class="notif-modal-label">Time</span>
-      <span class="notif-modal-value">${escapeHtml(time)}</span>
+      <span class="notif-modal-value">${time}</span>
     </div>
     <div class="notif-modal-row">
       <span class="notif-modal-label">Message</span>
@@ -123,7 +153,56 @@ function openNotificationModal(n) {
     </div>
     <div class="notif-modal-details">${escapeHtml(details)}</div>
   `;
+    const threadWrap = document.getElementById("notif_thread");
+    if (threadWrap) {
+        const isContact = n.source === "contact";
+        threadWrap.style.display = isContact ? "" : "none";
+        if (isContact)
+            loadThread(n.notification_id);
+    }
     modal.style.display = "flex";
+}
+async function loadThread(notificationId) {
+    const list = document.getElementById("notif_thread_list");
+    const input = document.getElementById("notif_reply_input");
+    const sendBtn = document.getElementById("notif_reply_btn");
+    if (!list || !input || !sendBtn)
+        return;
+    input.value = "";
+    try {
+        const thread = await fetchJSON(`/api/super-admin/notifications/${notificationId}/thread`, { toastErrors: false });
+        list.innerHTML = thread.map((m) => {
+            const isUser = m.source === "contact";
+            return `
+        <div class="notif-thread-row ${isUser ? "from-user" : "from-team"}">
+          <span class="notif-thread-who">${isUser ? "User" : "Team"}</span>
+          <span class="notif-thread-text">${escapeHtml(m.message)}</span>
+          <span class="notif-thread-time">${escapeHtml(new Date(m.created_at).toLocaleString())}</span>
+        </div>
+      `;
+        }).join("");
+        sendBtn.onclick = async () => {
+            const message = input.value.trim();
+            if (!message)
+                return;
+            try {
+                const headers = { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() };
+                await fetch(`/api/super-admin/notifications/${notificationId}/reply`, {
+                    method: "POST",
+                    credentials: "include",
+                    headers,
+                    body: JSON.stringify({ message }),
+                });
+                loadThread(notificationId);
+            }
+            catch {
+                return;
+            }
+        };
+    }
+    catch {
+        list.innerHTML = '<div class="notif-bell-empty">Failed to load thread.</div>';
+    }
 }
 function closeNotificationModal() {
     const modal = document.getElementById("notif_modal");
@@ -139,24 +218,38 @@ async function loadNotifications() {
         loadUnreadBadge();
         if (notifications.length === 0) {
             container.innerHTML = '<div class="notif-empty">No notifications.</div>';
+            const clearAllBtn = document.getElementById("notif_clear_all");
+            if (clearAllBtn)
+                clearAllBtn.style.display = "none";
             return;
         }
+        const clearAllBtn = document.getElementById("notif_clear_all");
+        if (clearAllBtn)
+            clearAllBtn.style.display = "";
         const rows = notifications.map((n) => {
             const color = LEVEL_COLORS[n.level] || "var(--text-muted)";
-            const time = new Date(n.created_at).toLocaleString();
-            const source = n.source || "system";
+            const time = formatDateCell(n.created_at);
             const readClass = n.read ? "notif-read" : "notif-unread";
             return `
         <tr class="${readClass}" data-id="${n.notification_id}">
           <td><span class="notif-level"><span class="notif-level-dot" style="background:${color};"></span>${escapeHtml(levelLabel(n.level))}</span></td>
-          <td>${escapeHtml(n.message)}</td>
-          <td><span class="notif-source">${escapeHtml(source)}</span></td>
-          <td class="notif-time">${escapeHtml(time)}</td>
+          <td>
+            <div class="notif-msg-subject">${escapeHtml(messageSubject(n))}</div>
+            <div class="notif-msg-full">${escapeHtml(fullMessage(n))}</div>
+          </td>
+          <td>${sourcePill(n)}</td>
+          <td class="notif-time">${time}</td>
         </tr>
       `;
         }).join("");
         container.innerHTML = `
       <table class="notif-table">
+        <colgroup>
+          <col style="width:100px">
+          <col>
+          <col style="width:150px">
+          <col style="width:130px">
+        </colgroup>
         <thead>
           <tr><th>Level</th><th>Message</th><th>Source</th><th>Time</th></tr>
         </thead>
@@ -193,6 +286,20 @@ function bindMarkAll() {
         loadNotifications();
     });
 }
+function bindClearAll() {
+    const clearAllBtn = document.getElementById("notif_clear_all");
+    clearAllBtn?.addEventListener("click", () => {
+        confirmDoubleAction("Delete ALL notifications permanently? This cannot be undone.", async () => {
+            try {
+                await fetch("/api/super-admin/notifications", { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
+            }
+            catch {
+                return;
+            }
+            loadNotifications();
+        }, "Clear all", false);
+    });
+}
 function bindModalClose() {
     const closeBtn = document.getElementById("notif_modal_close");
     const modal = document.getElementById("notif_modal");
@@ -204,6 +311,7 @@ function bindModalClose() {
 }
 initCards();
 bindMarkAll();
+bindClearAll();
 bindModalClose();
 await initialFetch();
 connectSSE();

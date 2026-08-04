@@ -171,3 +171,23 @@ class SystemNotification(Base):
     entity_id = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     read = Column(Boolean, default=False)
+    # Notification routing (feature: contact + messaging + announcements).
+    # "all"  → every user's bell + super-admin dashboard (system events, announcements)
+    # "admin"→ super-admin dashboard only, private (contact messages)
+    # "user" → a single recipient's bell (replies / read receipts)
+    scope = Column(String, default="all")
+    recipient_id = Column(Integer, nullable=True)
+    thread_id = Column(String, nullable=True)
+    read_at = Column(DateTime, nullable=True)
+
+
+class NotificationRead(Base):
+    __tablename__ = "notification_reads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    notification_id = Column(Integer, index=True)
+    user_id = Column(Integer, index=True)
+    read_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # True = the user dismissed it from their bell window ("clear all").
+    # Reading (mark-read / mark-all-read) keeps it visible; dismissing hides it.
+    dismissed = Column(Boolean, default=False)

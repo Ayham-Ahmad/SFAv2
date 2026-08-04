@@ -12,6 +12,7 @@ class TentOut(BaseSchema):
     is_connected: bool = False
     cached_schema: Optional[Dict[str, Any]] = None
     last_synced: Optional[datetime] = None
+    last_ping: Optional[datetime] = None
     db_created_at: datetime
     db_status: str = ""
 

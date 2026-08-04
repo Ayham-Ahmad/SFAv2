@@ -45,6 +45,9 @@ def execute_graph(
     label_column: str = "",
     value_column: str = "",
     value_columns: list[str] | None = None,
+    y2_columns: list[str] | None = None,
+    x2_column: str = "",
+    description: str = "",
     show_points: bool = False,
     smooth: bool = False,
     fill_area: bool = False,
@@ -75,7 +78,19 @@ def execute_graph(
         return {"error": f"Unsupported chart type: {chart_type}"}
 
     if chart_type in ("bar", "line", "area", "scatter"):
-        missing = _missing_columns(prior, [x_column, y_column])
+        if not x_column:
+            return {"error": "Cannot chart: x_column is required."}
+        cols = [c for c in (value_columns or []) if c]
+        if not cols:
+            cols = [y_column] if y_column else []
+        if not cols:
+            return {
+                "error": (
+                    "Cannot chart: a y_column (or value_columns[] for multiple "
+                    "series) is required for line/bar/area/scatter charts."
+                )
+            }
+        missing = _missing_columns(prior, [x_column] + cols)
         if missing:
             return {
                 "error": (
@@ -84,13 +99,63 @@ def execute_graph(
                     f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
                 )
             }
-        axis_labels = {"x": x_label or x_column, "y": y_label or y_column}
+        y2_set = set(c for c in (y2_columns or []) if c) if chart_type != "scatter" else set()
+        y2_in_cols = y2_set & set(cols)
+        missing_y2 = _missing_columns(prior, list(y2_in_cols))
+        if missing_y2:
+            return {
+                "error": (
+                    "Cannot chart: secondary y column(s) not found — "
+                    f"missing {', '.join(missing_y2)}. "
+                    f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+                )
+            }
+        x2 = ""
+        if x2_column and chart_type != "scatter":
+            x2_missing = _missing_columns(prior, [x2_column])
+            if x2_missing:
+                return {
+                    "error": (
+                        "Cannot chart: secondary x column not found — "
+                        f"missing {x2_column}. "
+                        f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+                    )
+                }
+            x2 = x2_column
+        y_axis = y_label or (cols[0] if len(cols) == 1 else " | ".join(cols))
+        axis_labels = {"x": x_label or x_column, "y": y_axis}
+        if y2_in_cols:
+            axis_labels["y2"] = " | ".join(sorted(y2_in_cols))
+        if x2:
+            axis_labels["x2"] = x_label or x2
         if chart_type == "scatter":
             labels = []
-            datasets = [{"label": y_label or y_column, "values": [{"x": row.get(x_column, 0), "y": row.get(y_column, 0)} for row in raw]}]
+            datasets = [
+                {"label": col, "axis": "y2" if col in y2_set else "y",
+                 "values": [{"x": row.get(x_column, 0), "y": row.get(col, 0)} for row in raw]}
+                for col in cols
+            ]
         else:
-            labels = [str(row.get(x_column, "")) for row in raw]
-            datasets = [{"label": y_label or y_column, "values": [row.get(y_column, 0) for row in raw]}]
+            labels = []
+            series_values = [[] for _ in cols]
+            for row in raw:
+                lbl = str(row.get(x_column, ""))
+                vals = [row.get(col, 0) for col in cols]
+                if labels and lbl == labels[-1] and vals == [sv[-1] for sv in series_values]:
+                    continue
+                labels.append(lbl)
+                for i, v in enumerate(vals):
+                    series_values[i].append(v)
+            if x2:
+                labels2 = [str(row.get(x2, "")) for row in raw]
+                if len(labels2) != len(labels):
+                    labels2 = labels2[:len(labels)]
+                axis_labels["x2_labels"] = labels2
+            datasets = [
+                {"label": col, "axis": "y2" if col in y2_set else "y",
+                 "values": series_values[i]}
+                for i, col in enumerate(cols)
+            ]
 
     elif chart_type == "pie":
         missing = _missing_columns(prior, [label_column, value_column])
@@ -138,9 +203,18 @@ def execute_graph(
     if chart_type == "pie":
         options["show_donut"] = show_donut
 
+    if not description:
+        # Fallback caption so the chart card never renders blank, even if the
+        # model did not supply one (the registry marks it required, but a
+        # strict tool can still return an empty string). Only explicit title /
+        # axis labels are used — never raw column names.
+        caption_parts = [part for part in (title, x_label, y_label) if part]
+        description = " · ".join(caption_parts) or f"{chart_type} chart"
+
     return {
         "chart_type": chart_type,
         "title": title,
+        "description": description,
         "labels": labels,
         "datasets": datasets,
         "axis_labels": axis_labels,

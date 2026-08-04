@@ -85,28 +85,12 @@ if (storedData && storedData.user) {
     usernameElement.textContent = data.username || "";
   }
 
-  const linkElement = document.querySelector<HTMLAnchorElement>("#home_link");
+  initializeNav();
 
-  if (linkElement) {
-    let link: string = "none";
-
-    if (data.role === "superadmin") {
-      link = "/super-admin/dashboard";
-    } else if (data.role === "admin") {
-      link = "/admin/settings";
-    } else if (data.role === "manager") {
-      link = "/analytics";
-    }
-
-    initializeNav();
-
-    linkElement.href = link;
-
-    if (data.company_name) {
-      const companyTag = document.getElementById("company_tag");
-      if (companyTag) {
-        companyTag.textContent = data.company_name;
-      }
+  if (data.company_name) {
+    const companyTag = document.getElementById("company_tag");
+    if (companyTag) {
+      companyTag.textContent = data.company_name;
     }
   }
 }
@@ -118,7 +102,7 @@ document.getElementById("logout_btn")?.addEventListener("click", async (e) => {
   window.location.href = "/login";
 });
 
-export function showToast(message: string, type: "success" | "error" | "info"): void {
+export function showToast(message: string, type: "success" | "error" | "info" | "warning"): void {
   const toast = document.getElementById("toast_notification");
   const toastMessage = document.getElementById("toast_message");
 
@@ -440,7 +424,84 @@ export function formatDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
 }
 
+/** Date cell with a hover tooltip: the date, and the exact time (hh:mm:ss) below it. */
+export function formatDateCell(iso: string | null | undefined): string {
+  if (!iso) return "Never";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Never";
+  const date = formatDate(iso);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `<span class="dt-cell" data-date="${date}" data-time="${time}">${date}</span>`;
+}
+
+/**
+ * Global styled tooltip for `data-tooltip` elements (replaces the unstylable
+ * native `title` tooltip so every tooltip shares the theme). One floating
+ * element, positioned by event delegation on mouseover/mouseout.
+ */
+function initGlobalTooltip() {
+  let tooltip = document.getElementById("sfa_tooltip");
+  if (!tooltip) {
+    tooltip = document.createElement("div");
+    tooltip.id = "sfa_tooltip";
+    tooltip.className = "tooltip-global";
+    document.body.appendChild(tooltip);
+  }
+
+  let host: HTMLElement | null = null;
+
+  const show = (el: HTMLElement, text: string) => {
+    tooltip!.textContent = text;
+    tooltip!.style.visibility = "visible";
+    tooltip!.style.opacity = "0";
+    const r = el.getBoundingClientRect();
+    const tw = tooltip!.offsetWidth;
+    const th = tooltip!.offsetHeight;
+    let left = r.left + r.width / 2 - tw / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - tw - 8));
+    let top = r.top - th - 8;
+    if (top < 8) top = r.bottom + 8;
+    tooltip!.style.left = `${left}px`;
+    tooltip!.style.top = `${top}px`;
+    tooltip!.style.opacity = "1";
+  };
+
+  const hide = () => {
+    host = null;
+    tooltip!.style.opacity = "0";
+    tooltip!.style.visibility = "hidden";
+  };
+
+  document.addEventListener("mouseover", (e) => {
+    const target = e.target as HTMLElement;
+    const el = target.closest("[data-tooltip]") as HTMLElement | null;
+    if (!el) return;
+    const text = el.getAttribute("data-tooltip") || "";
+    if (!text) return;
+    if (host !== el) show(el, text);
+    host = el;
+  });
+
+  document.addEventListener("mouseout", (e) => {
+    const target = e.target as HTMLElement;
+    const related = (e as MouseEvent).relatedTarget as Node | null;
+    if (related && target.contains(related)) return;
+    hide();
+  });
+}
+
+/**
+ * The sidebar is permanently collapsed to an icon-only rail (user decision:
+ * no expand/collapse interaction, no toggle arrow).
+ */
+function initNavCollapse(): void {
+  document.body.classList.add("nav-collapsed");
+}
+
 applyTheme();
+initGlobalTooltip();
+initNavCollapse();
 
 window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
   const saved = localStorage.getItem("sfa-theme");

@@ -2,10 +2,11 @@
     display: flex;
     height: calc(100vh - 80px);
     overflow: hidden;
+    --chat-panel-pct: 60%;
 }
 
 .chat-panel {
-    flex: 0 0 60%;
+    flex: 0 0 var(--chat-panel-pct);
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -13,8 +14,39 @@
     background: var(--bg-content);
 }
 
+.panel-splitter {
+    flex: 0 0 6px;
+    cursor: col-resize;
+    background: var(--bg-surface-raised);
+    border-left: 1px solid var(--border-default);
+    border-right: 1px solid var(--border-default);
+    transition: background-color 0.15s;
+    touch-action: none;
+    user-select: none;
+}
+
+.panel-splitter:hover,
+.panel-splitter.dragging {
+    background: var(--accent-primary);
+}
+
+.panel-splitter::after {
+    content: "";
+    display: block;
+    width: 2px;
+    height: 40px;
+    margin: calc(50% - 20px) auto 0 auto;
+    background: var(--border-strong);
+    border-radius: 2px;
+}
+
+.panel-splitter:hover::after,
+.panel-splitter.dragging::after {
+    background: var(--bg-base);
+}
+
 .graphs-panel {
-    flex: 0 0 40%;
+    flex: 0 0 calc(100% - var(--chat-panel-pct) - 6px);
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -219,56 +251,12 @@
 .step-verifier { background: var(--bg-surface); color: var(--text-primary); }
 .step-error { background: var(--negative); color: var(--text-primary); }
 .step-system { background: var(--warm-neutral); color: var(--text-primary); }
-.step-thought { background: var(--bg-surface-raised); color: var(--text-secondary); }
-
-.thought-block {
-    display: flex;
-    gap: 10px;
-    margin-bottom: 4px;
-    align-items: flex-start;
-    opacity: 0.7;
-}
-
-.thought-content {
-    flex: 1;
-    min-width: 0;
-}
-
-.thought-text {
-    color: var(--text-muted);
-    font-size: 11px;
-    font-style: italic;
-    line-height: 1.4;
-    padding-top: 1px;
-}
-
-.thought-expand {
-    font-size: 9px;
-    color: var(--text-dim);
-    margin-left: 4px;
-    flex-shrink: 0;
-    padding-top: 2px;
-}
-
-.thought-full {
-    color: var(--text-muted);
-    font-size: 11px;
-    font-style: italic;
-    line-height: 1.4;
-    padding-top: 4px;
-    white-space: pre-wrap;
-}
 
 .step-content {
     color: var(--text-secondary);
     font-size: 12px;
     line-height: 1.5;
     padding-top: 1px;
-}
-
-.step-content.thought {
-    color: var(--text-muted);
-    font-style: italic;
 }
 
 .step-content.action {
@@ -638,11 +626,42 @@
     flex-shrink: 0;
 }
 
+.graph-card-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
 .graph-card-title {
     font-size: 13px;
     font-weight: 600;
     color: var(--accent-primary);
-    margin-bottom: 12px;
+    margin-bottom: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.graph-card-delete {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    line-height: 18px;
+    text-align: center;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.graph-card-delete:hover {
+    color: var(--danger, #e03);
+    border-color: var(--danger, #e03);
 }
 
 .graph-card canvas {
@@ -832,6 +851,10 @@
         height: 60vh;
         border-right: none;
         border-bottom: 1px solid var(--border-default);
+    }
+
+    .panel-splitter {
+        display: none;
     }
 
     .graphs-panel {

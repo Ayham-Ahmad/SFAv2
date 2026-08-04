@@ -20,6 +20,7 @@ class GraphArgs(BaseModel):
     source_query_index: int
     chart_type: str
     title: str = ""
+    description: str = ""
     x_column: str = ""
     y_column: str = ""
     x_label: str = ""

@@ -29,12 +29,26 @@ from ..contracts.tools import (
     ToolCall,
     ToolResult,
 )
-from ..exceptions import AgentError, HardAccountError, HardModelError, LocalLLMError
+from ..exceptions import (
+    AgentError,
+    BudgetExhaustedError,
+    HardAccountError,
+    HardModelError,
+    LocalLLMError,
+)
 from ..llm_client.client import (
     LOCAL_MODEL_ID,
     REASONING_EFFORT_MAP,
     REASONING_MODELS,
     _classify_error,
+)
+from ..llm_client.ratelimit import (
+    RATE_LIMIT_SKIP_RETRY_SECONDS,
+    budget_error_message,
+    budget_exhausted,
+    is_rate_limited,
+    mark_rate_limited,
+    rate_limit_remaining,
 )
 from ..metrics import metrics
 from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
@@ -48,6 +62,13 @@ logger = logging.getLogger("sfa.loop")
 
 MAX_VERIFICATION_RETRIES = 2
 MAX_CORRECTIONS = 3
+
+# An empty completion that consumed at least this many completion tokens is
+# treated as a wasted expensive generation: we advance to the next model
+# instead of burning a correction round on it. Cheap empty completions (missing
+# usage, sub-threshold tokens) stay correctable so Round 7's retry behavior is
+# preserved for cheap glitches.
+EMPTY_ADVANCE_COMPLETION_TOKENS = 1500
 
 QUERY_NUDGE = (
     "You have not queried any data yet. Call run_sql to retrieve data, or if "
@@ -68,7 +89,14 @@ EMPTY_ANSWER = (
     "complete answer or call a tool to get more data."
 )
 CORRECTION_FEEDBACK = (
-    "Your last response could not be processed: {error}. Correct the error and try again."
+    "Your last response could not be processed: {error}. "
+    "Correct the error and try again. If you were emitting a tool call, "
+    "re-emit it as valid JSON that exactly matches the tool's input schema."
+)
+EMPTY_CORRECTION_FEEDBACK = (
+    "Your last response could not be processed: it came back empty with no "
+    "tool call and no text. Retry by emitting a valid tool call or a complete "
+    "final answer."
 )
 
 
@@ -221,6 +249,7 @@ class TieredModelMiddleware(AgentMiddleware):
         self._corrections = 0
         self._client = client
         self._calls = 0
+        self._budget_hit = False
 
     def _record(self, model_id: str, *, success: bool, prompt_tokens: int = 0,
                 completion_tokens: int = 0, duration: float = 0.0,
@@ -255,7 +284,7 @@ class TieredModelMiddleware(AgentMiddleware):
             self._calls += 1
             try:
                 result = await handler(req)
-                p_t, c_t = _message_tokens(result)
+                p_t, c_t = _message_tokens(_response_message(result))
                 self._record(
                     model_id,
                     success=True,
@@ -276,49 +305,87 @@ class TieredModelMiddleware(AgentMiddleware):
                 raise
 
         for model_id in self.tier.chain:
-            request_ = request.override(model=self._model_for(model_id))
-            try:
-                return await invoke(model_id, request_)
-            except (HardAccountError, LocalLLMError):
-                raise
-            except HardModelError:
-                logger.warning("loop.agent.tier | model=%s | advancing | err=HardModelError", model_id)
+            if is_rate_limited(model_id):
+                logger.info(
+                    "loop.agent.tier | model=%s | rate_limited_skip | remaining=%.0fs",
+                    model_id, rate_limit_remaining(model_id),
+                )
                 continue
-            except Exception as e:
-                if self.tier.primary == LOCAL_MODEL_ID:
-                    raise LocalLLMError(str(e)) from e
-                category = _classify_error(e, origin="response")
-                if category == "TRANSIENT":
-                    try:
+            request_ = request.override(model=self._model_for(model_id))
+            messages = list(request.messages)
+            while True:
+                try:
+                    result = await invoke(model_id, request_.override(messages=messages))
+                except (HardAccountError, LocalLLMError):
+                    raise
+                except HardModelError:
+                    logger.warning("loop.agent.tier | model=%s | advancing | err=HardModelError", model_id)
+                    break
+                except Exception as e:
+                    if self.tier.primary == LOCAL_MODEL_ID:
+                        raise LocalLLMError(str(e)) from e
+                    if budget_exhausted(str(e)):
+                        self._budget_hit = True
+                        self.ctx.model_exhausted = True
+                        logger.error(
+                            "loop.agent.tier | model=%s | budget_exhausted | err=%s",
+                            model_id, e,
+                        )
+                        raise BudgetExhaustedError(budget_error_message()) from e
+                    category = _classify_error(e, origin="response")
+                    if category == "HARD_ACCOUNT":
+                        raise HardAccountError(str(e)) from e
+                    if category == "TRANSIENT":
+                        window = mark_rate_limited(model_id, str(e))
+                        if window is not None and window > RATE_LIMIT_SKIP_RETRY_SECONDS:
+                            logger.warning(
+                                "loop.agent.tier | model=%s | rate_limit_cooldown=%.0fs | advancing | err=%s",
+                                model_id, window, e,
+                            )
+                            break
                         await asyncio.sleep(0.5)
-                        return await invoke(model_id, request_)
-                    except Exception as e2:
-                        if isinstance(e2, (HardAccountError, LocalLLMError)):
+                        try:
+                            result = await invoke(model_id, request_.override(messages=messages))
+                        except (HardAccountError, LocalLLMError):
                             raise
-                        if isinstance(e2, HardModelError):
-                            continue
-                        category = _classify_error(e2, origin="response")
-                        if category in ("HARD_ACCOUNT", "AGENT_CORRECTABLE"):
-                            continue
+                        except HardModelError:
+                            break
+                        except Exception as e2:
+                            if self.tier.primary == LOCAL_MODEL_ID:
+                                raise LocalLLMError(str(e2)) from e2
+                            if _classify_error(e2, origin="response") == "HARD_ACCOUNT":
+                                raise HardAccountError(str(e2)) from e2
+                            logger.warning("loop.agent.tier | model=%s | advancing | err=%s", model_id, e2)
+                            break
+                    elif category == "AGENT_CORRECTABLE" and self._corrections < MAX_CORRECTIONS:
+                        self._corrections += 1
+                        logger.warning(
+                            "loop.agent.correctable | model=%s | round=%d | err=%s",
+                            model_id, self._corrections, e,
+                        )
+                        messages = [*messages, HumanMessage(content=CORRECTION_FEEDBACK.format(error=e))]
                         continue
-                if category == "HARD_ACCOUNT":
-                    raise HardAccountError(str(e)) from e
-                if category == "AGENT_CORRECTABLE" and self._corrections < MAX_CORRECTIONS:
+                    else:
+                        logger.warning("loop.agent.tier | model=%s | advancing | err=%s", model_id, e)
+                        break
+                # A "successful" but empty completion is also unusable: feed it
+                # back as another correction round instead of silently ending.
+                if not _message_has_usable_output(result) and self._corrections < MAX_CORRECTIONS:
+                    _, completion_tokens = _message_tokens(_response_message(result))
+                    if completion_tokens >= EMPTY_ADVANCE_COMPLETION_TOKENS:
+                        logger.warning(
+                            "loop.agent.empty_advance | model=%s | completion_tokens=%d | advancing to next model",
+                            model_id, completion_tokens,
+                        )
+                        break
                     self._corrections += 1
                     logger.warning(
-                        "loop.agent.correctable | model=%s | round=%d | err=%s",
-                        model_id, self._corrections, e,
+                        "loop.agent.correctable | model=%s | round=%d | err=empty completion",
+                        model_id, self._corrections,
                     )
-                    fixed = request.override(
-                        model=self._model_for(model_id),
-                        messages=[
-                            *request.messages,
-                            HumanMessage(content=CORRECTION_FEEDBACK.format(error=e)),
-                        ],
-                    )
-                    return await invoke(model_id, fixed)
-                logger.warning("loop.agent.tier | model=%s | advancing | err=%s", model_id, e)
-                continue
+                    messages = [*messages, HumanMessage(content=EMPTY_CORRECTION_FEEDBACK)]
+                    continue
+                return result
 
         self.ctx.model_exhausted = True
         raise AgentError(f"All models in tier exhausted (primary={self.tier.primary})")
@@ -346,16 +413,9 @@ class VerificationExitGateMiddleware(AgentMiddleware):
         if last_ai is None or last_ai.tool_calls:
             return {"jump_to": None}
 
-        reasoning_text = _extract_reasoning(last_ai.content)
-        if reasoning_text and ctx.event_bus is not None:
-            await _emit(ctx.event_bus, "thought", {
-                "iteration": _count_ai_messages(messages),
-                "text": reasoning_text,
-            })
-
         text = _content_text(last_ai.content).strip()
         if not text:
-            return {"jump_to": None}
+            return {"jump_to": "model", "messages": [HumanMessage(content=EMPTY_ANSWER)]}
 
         if not ctx.any_successful_retrieval:
             return {"jump_to": "model", "messages": [HumanMessage(content=STRUCTURAL_BLOCK)]}
@@ -420,7 +480,7 @@ def _make_tools(ctx: RunContext) -> list:
 
     @tool
     async def run_sql(queries: list[RetrievalQuery]) -> str:
-        """Execute one or more read-only queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the query text. For a MongoDB tent (db: mongodb) MongoDB does not speak SQL: put a JSON Mongo query in 'sql' instead, e.g. {"collection": "...", "operation": "find|count", "filter": {...}, "limit": 20}."""
+        """Execute one or more read-only queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the query text. Results are capped at 100 rows; if truncated, re-query with OFFSET to fetch the next page. For a MongoDB tent (db: mongodb) MongoDB does not speak SQL: put a JSON Mongo query in 'sql' instead, e.g. {"collection": "...", "operation": "find|count", "filter": {...}, "limit": 100}."""
         arguments = {"queries": [q.model_dump() for q in queries]}
         await _emit_tool_call(ctx, "run_sql", arguments)
         result = await _execute_tool(ctx, "run_sql", arguments)
@@ -452,6 +512,9 @@ def _make_tools(ctx: RunContext) -> list:
         label_column: str = "",
         value_column: str = "",
         value_columns: list[str] | None = None,
+        y2_columns: list[str] | None = None,
+        x2_column: str = "",
+        description: str = "",
         show_points: bool = False,
         smooth: bool = False,
         fill_area: bool = False,
@@ -459,7 +522,7 @@ def _make_tools(ctx: RunContext) -> list:
         horizontal: bool = False,
         show_donut: bool = False,
     ) -> str:
-        """Generate a chart from a previous run_sql result. Parameter guide per chart_type: bar/line/area/scatter require x_column + y_column; pie requires label_column + value_column; radar requires label_column + value_columns[]. All types accept optional title, x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut."""
+        """Generate a chart from a previous run_sql result. Supported chart_type values: bar, line, area, scatter, pie, radar. Per-type required inputs: bar/line/area/scatter require x_column + y_column (use value_columns[] instead of y_column for multi-series); pie requires label_column + value_column; radar requires label_column + value_columns[]. All types require description: a 1-2 sentence non-technical caption (what the chart shows and the takeaway) shown under the title. All types accept title (chart heading), x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut. Multi-axis: y2_columns[] lists columns to plot on a secondary right y-axis (bar/line/area/scatter); x2_column names a second x column plotted on a top twin x-axis (bar/line/area only)."""
         arguments = {
             "source_query_index": source_query_index,
             "chart_type": chart_type,
@@ -471,6 +534,9 @@ def _make_tools(ctx: RunContext) -> list:
             "label_column": label_column,
             "value_column": value_column,
             "value_columns": value_columns or [],
+            "y2_columns": y2_columns or [],
+            "x2_column": x2_column,
+            "description": description,
             "show_points": show_points,
             "smooth": smooth,
             "fill_area": fill_area,
@@ -690,6 +756,7 @@ async def run_reasoning_agent(
         plan_steps=plan or "",
         complexity=complexity.value,
         dialect_notes=build_dialect_notes(schema_cache),
+        available_tents=sorted((allowed_tables or {}).keys()),
     )
 
     tier = client.reasoning_tier
@@ -711,7 +778,7 @@ async def run_reasoning_agent(
 
     try:
         result = await agent.ainvoke({"messages": [HumanMessage(content=user_query)]})
-    except (HardAccountError, LocalLLMError):
+    except (HardAccountError, LocalLLMError, BudgetExhaustedError):
         raise
     except (AgentError, HardModelError, Exception) as e:
         logger.error("loop.agent.fatal | err=%s", e)
@@ -777,6 +844,33 @@ def _message_tokens(message) -> tuple[int, int]:
         if isinstance(p, int) and isinstance(c, int):
             return p, c
     return 0, 0
+
+
+def _response_message(result):
+    """Unwrap a langchain ModelResponse wrapper into the underlying message.
+
+    create_agent's model node returns a ModelResponse whose ``result`` holds the
+    actual message (a single-element list), not a BaseMessage directly. Token
+    usage and output checks must look inside it.
+    """
+    if not hasattr(result, "result"):
+        return result
+    inner = result.result
+    if isinstance(inner, list):
+        return inner[0] if inner else result
+    return inner if inner is not None else result
+
+
+def _message_has_usable_output(result) -> bool:
+    """A model message is usable if it carries a tool call, any answer text,
+    or a reasoning trace. A completely empty completion is not."""
+    message = _response_message(result)
+    if getattr(message, "tool_calls", None):
+        return True
+    content = getattr(message, "content", "")
+    if _content_text(content).strip():
+        return True
+    return _extract_reasoning(content) is not None
 
 
 def _content_text(content) -> str:

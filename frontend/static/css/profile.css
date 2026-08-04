@@ -282,3 +282,9 @@ input[readonly] {
     grid-template-columns: 1fr;
   }
 }
+
+#contact_message {
+  resize: none;
+  height: 120px;
+  overflow-y: auto;
+}

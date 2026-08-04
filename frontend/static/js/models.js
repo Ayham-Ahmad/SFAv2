@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, getCsrfToken, showModal, hideModal, bindModalKeydown, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, getCsrfToken, showModal, hideModal, bindModalKeydown, formatDateCell } from "./base.js";
 const MODEL_ROLE_TESTING = "testing";
 const tableBody = document.querySelector("#models_table_body");
 const countEl = document.getElementById("models_count");
@@ -37,24 +37,24 @@ async function loadModels() {
         }
         for (const m of models) {
             const tr = document.createElement("tr");
-            const date = formatDate(m.added_at);
+            const date = formatDateCell(m.added_at);
             const status = m.active
                 ? '<span class="status-label active">Active</span>'
                 : '<span class="status-label inactive">Inactive</span>';
             const plans = Array.isArray(m.plans) && m.plans.length > 0
-                ? m.plans.map((p) => `<span class="plan-badge ${p}" title="${escapeHtml(p)}">${PLAN_LABELS[p] || escapeHtml(p)}</span>`).join(" ")
+                ? m.plans.map((p) => `<span class="plan-badge ${p}" data-tooltip="${escapeHtml(p)}">${PLAN_LABELS[p] || escapeHtml(p)}</span>`).join(" ")
                 : "-";
             const shortId = m.model_id.length > 30 ? m.model_id.slice(0, 30) + "..." : m.model_id;
             const roles = [];
             if (m.is_intent_model)
-                roles.push('<span class="role-badge role-intent" title="Intent Model">I</span>');
+                roles.push('<span class="role-badge role-intent" data-tooltip="Intent Model">I</span>');
             if (m.role === MODEL_ROLE_TESTING)
-                roles.push('<span class="role-badge role-testing" title="Testing Model">T</span>');
+                roles.push('<span class="role-badge role-testing" data-tooltip="Testing Model">T</span>');
             const roleCell = roles.length > 0 ? roles.join("") : "-";
             tr.innerHTML = `
-        <td title="${escapeHtml(m.model_id)}"><code>${escapeHtml(shortId)}</code></td>
+        <td data-tooltip="${escapeHtml(m.model_id)}"><code>${escapeHtml(shortId)}</code></td>
         <td class="role-cell-col">${roleCell}</td>
-        <td title="${escapeHtml(m.display_name)}">${escapeHtml(m.display_name)}</td>
+        <td data-tooltip="${escapeHtml(m.display_name)}">${escapeHtml(m.display_name)}</td>
         <td>$${m.input_price.toFixed(6).replace(/\.?0+$/, "")}</td>
         <td>$${m.output_price.toFixed(6).replace(/\.?0+$/, "")}</td>
         <td>${formatContextWindow(m.context_window)}</td>
@@ -62,8 +62,8 @@ async function loadModels() {
         <td><button class="toggle-btn" data-id="${m.model_config_id}" data-active="${m.active}">${status}</button></td>
         <td>${date}</td>
         <td class="actions-cell">
-            <button class="action-btn edit-btn" data-id="${m.model_config_id}" title="Edit">&#9998;</button>
-            <button class="action-btn delete-btn" data-id="${m.model_config_id}" data-name="${escapeHtml(m.display_name)}" title="Delete">&#128465;</button>
+            <button class="action-btn edit-btn" data-id="${m.model_config_id}" data-tooltip="Edit">&#9998;</button>
+            <button class="action-btn delete-btn" data-id="${m.model_config_id}" data-name="${escapeHtml(m.display_name)}" data-tooltip="Delete">&#128465;</button>
         </td>
       `;
             tableBody.appendChild(tr);

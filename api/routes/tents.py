@@ -250,6 +250,8 @@ async def create_tent(
                     source="plan",
                     details=str(e),
                     entity_id=company.company_id,
+                    scope="user",
+                    recipient_id=current_user.user_id,
                 )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except Exception as e:
@@ -289,6 +291,7 @@ async def get_tent_schema(
     result = await MultiTenantDBManager.get_schema_for_tent(tent)
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result["message"])
+    db.commit()
 
     return result
 
@@ -309,14 +312,6 @@ async def refresh_tent_schema(
     if not schema_response.get("success"):
         tent.is_connected = False
         tent.is_active = False
-        NotificationCRUD.create_with_dedup(
-            db,
-            message=f"Database '{tent.db_name}' failed schema refresh and was deactivated.",
-            level="error",
-            source="tent",
-            details=schema_response.get("message", "Schema refresh failed."),
-            entity_id=db_id,
-        )
         db.commit()
         raise HTTPException(status_code=400, detail=schema_response.get("message", "Schema refresh failed."))
 
@@ -350,16 +345,6 @@ async def check_tent_connection(
         tent.is_active = False
         db.commit()
 
-    if not is_connected:
-        NotificationCRUD.create_with_dedup(
-            db,
-            message=f"Database '{tent.db_name}' is not reachable.",
-            level="error",
-            source="tent",
-            details="Connection check failed.",
-            entity_id=tent.db_id,
-        )
-
     return {"db_id": db_id, "is_connected": is_connected}
 
 
@@ -380,28 +365,11 @@ async def check_all_connections(
                 tent.is_connected = is_connected
             if not is_connected and tent.is_active:
                 tent.is_active = False
-            if not is_connected:
-                NotificationCRUD.create_with_dedup(
-                    db,
-                    message=f"Database '{tent.db_name}' is not reachable.",
-                    level="error",
-                    source="tent",
-                    details="Connection check failed.",
-                    entity_id=tent.db_id,
-                )
             return {"db_id": tent.db_id, "db_name": tent.db_name, "is_connected": is_connected}
         except Exception:
             if tent.is_active:
                 tent.is_active = False
             tent.is_connected = False
-            NotificationCRUD.create_with_dedup(
-                db,
-                message=f"Database '{tent.db_name}' is not reachable.",
-                level="error",
-                source="tent",
-                details="Connection check raised an error.",
-                entity_id=tent.db_id,
-            )
             return {"db_id": tent.db_id, "db_name": tent.db_name, "is_connected": False}
 
     results = await asyncio.gather(*[check_one(t) for t in tents], return_exceptions=True)
@@ -455,6 +423,7 @@ async def execute_query(
     ):
         raise HTTPException(status_code=400, detail="This query operator is not allowed.")
     result = await MultiTenantDBManager.execute_query_for_tent(tent, request.query)
+    db.commit()
     if not result["success"]:
         raise HTTPException(status_code=400, detail=result.get("message", "Query failed."))
     return result

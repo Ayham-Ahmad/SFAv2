@@ -22,11 +22,12 @@
         <div id="avatar_display" class="avatar-circle">
           <span id="avatar_initials" class="avatar-initials"></span>
         </div>
-        <label for="avatar_input" class="avatar-upload-btn" title="Upload avatar">
+        <label for="avatar_input" class="avatar-upload-btn" data-tooltip="Upload avatar">
           &#128247;
         </label>
         <input type="file" id="avatar_input" accept="image/jpeg,image/png,image/webp" hidden>
-        <button type="button" id="avatar_remove_btn" class="avatar-remove-btn" style="display:none" title="Remove avatar">&times;</button>
+        <button type="button" id="avatar_remove_btn" class="avatar-remove-btn" style="display:none"
+          data-tooltip="Remove avatar">&times;</button>
       </div>
       <h3 id="profile_display_name" class="avatar-name"></h3>
       <span id="profile_display_role" class="avatar-role badge"></span>
@@ -36,11 +37,12 @@
     <div id="company_card" class="profile-company-card card" style="display:none">
       <div class="company-logo-wrapper">
         <img id="company_logo_display" class="company-logo-img" src="/static/images/SFA_logo.png" alt="Company Logo">
-        <label for="logo_input" class="company-logo-upload" id="logo_input_label" title="Upload logo">
+        <label for="logo_input" class="company-logo-upload" id="logo_input_label" data-tooltip="Upload logo">
           &#128247;
         </label>
         <input type="file" id="logo_input" accept="image/jpeg,image/png,image/webp,image/svg+xml" hidden>
-        <button type="button" id="logo_remove_btn" class="company-logo-remove" style="display:none" title="Remove logo">&times;</button>
+        <button type="button" id="logo_remove_btn" class="company-logo-remove" style="display:none"
+          data-tooltip="Remove logo">&times;</button>
       </div>
       <div id="company_info" class="company-details"></div>
     </div>
@@ -63,7 +65,8 @@
             <input type="text" id="profile_username" required>
           </div>
           <div class="form-group">
-            <label for="profile_email">Email <span class="field-hint field-hint-inline">(contact admin to change)</span></label>
+            <label for="profile_email">Email <span class="field-hint field-hint-inline">(contact admin to
+                change)</span></label>
             <input type="email" id="profile_email" readonly>
           </div>
         </div>
@@ -117,6 +120,42 @@
       <h3 class="settings-card-title">Appearance</h3>
       <hr>
       <div class="theme-options" id="theme_options"></div>
+    </div>
+
+    <!-- Contact Us -->
+    <div class="settings-card" id="contact_card">
+      <div class="settings-card-header">
+        <h3 class="settings-card-title">Contact Us</h3>
+      </div>
+      <hr>
+      <form id="contact_form">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="contact_category">Category</label>
+            <select id="contact_category" required>
+              <option value="">Select a category</option>
+              <option value="bug">Bug Report</option>
+              <option value="feature">Feature Request</option>
+              <option value="question">Question</option>
+              <option value="feedback">Feedback</option>
+              <option value="message">Message to Engineering</option>
+              <option value="nothing">Just Chatting</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="contact_subject">Subject</label>
+            <input type="text" id="contact_subject" maxlength="200" required placeholder="Brief summary">
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="contact_message">Message</label>
+          <textarea id="contact_message" rows="5" maxlength="2000" required
+            placeholder="Describe your issue, idea, or question..."></textarea>
+        </div>
+        <div class="settings-card-footer">
+          <button type="submit" class="settings-save">Send Message</button>
+        </div>
+      </form>
     </div>
 
   </div>

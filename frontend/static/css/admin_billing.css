@@ -222,7 +222,7 @@
 
 .billing-cancel-btn:hover {
   background-color: var(--negative);
-  color: var(--delete-btn-bg);
+  color: var(--bg-void);
 }
 
 .billing-cancel-section.hidden {
@@ -294,7 +294,7 @@
 
 .modal-btn.confirm:hover {
   background-color: var(--negative);
-  color: var(--delete-btn-bg);
+  color: var(--bg-void);
 }
 
 /* ── Responsive (M26) ──────────────────────────────────────────────────────── */

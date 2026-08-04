@@ -14,6 +14,7 @@ def _build_graph_payload(g) -> dict:
         "graph_id": g.graph_id,
         "chart_type": (g.graph_config or {}).get("chart_type", "bar"),
         "title": (g.graph_config or {}).get("title", ""),
+        "description": (g.graph_config or {}).get("description", ""),
         "labels": (g.graph_config or {}).get("labels", []),
         "datasets": (g.graph_config or {}).get("datasets", []),
         "axis_labels": (g.graph_config or {}).get("axis_labels", {}),

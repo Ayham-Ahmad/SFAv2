@@ -40,6 +40,10 @@
   --scrollbar-thumb: rgba(89, 93, 102, 0.4);
   --scrollbar-thumb-hover: rgba(89, 93, 102, 0.6);
   --scrollbar-track: rgba(89, 93, 102, 0.12);
+  --tooltip-bg: #272B36;
+  --tooltip-color: #F1F1F0;
+  --tooltip-border: transparent;
+  --tooltip-shadow: rgba(39, 43, 54, 0.25);
 }
 
 /* ── Dark theme ── */
@@ -81,6 +85,10 @@
   --scrollbar-thumb: rgba(215, 215, 214, 0.35);
   --scrollbar-thumb-hover: rgba(215, 215, 214, 0.45);
   --scrollbar-track: rgba(215, 215, 214, 0.1);
+  --tooltip-bg: #3F4550;
+  --tooltip-color: #E4E5E7;
+  --tooltip-border: #595D66;
+  --tooltip-shadow: rgba(0, 0, 0, 0.4);
 }
 
 /* ── Derived semantic (shared) ── */
@@ -106,6 +114,7 @@
 
   /* Layout */
   --nav-width: 220px;
+  --nav-width-collapsed: 64px;
 }
 
 * {
@@ -292,6 +301,12 @@ h1, h2, h3, h4, h5, h6 {
   gap: 12px;
   padding: 10px;
   background-color: var(--bg-surface);
+  transition: width 0.2s ease;
+  z-index: 100;
+}
+
+body.nav-collapsed {
+  --nav-width: var(--nav-width-collapsed);
 }
 
 .nav-header {
@@ -304,10 +319,15 @@ h1, h2, h3, h4, h5, h6 {
   font-size: 1.1rem;
   border-bottom: 1px solid var(--border-default);
   padding-bottom: 10px;
+  transition: justify-content 0.2s ease;
 }
 
-.logo-link {
-  flex-shrink: 0;
+body.nav-collapsed .nav-header {
+  justify-content: center;
+}
+
+body.nav-collapsed .nav-header-text {
+  display: none;
 }
 
 .nav-logo-img {
@@ -363,29 +383,96 @@ h1, h2, h3, h4, h5, h6 {
   margin-top: 5px;
 }
 
-.nav-body a {
+.nav-body a,
+.nav-footer a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 4px;
   color: var(--text-primary);
   text-decoration: none;
   font-size: 1.05rem;
+  white-space: nowrap;
 }
 
-.nav-body a:hover {
+.nav-body a {
+  position: relative;
+}
+
+.nav-body a:hover,
+.nav-footer a:hover {
   color: var(--accent-primary);
   text-decoration: underline;
   text-decoration-color: var(--accent-primary);
+  background-color: var(--bg-hover);
+}
+
+.nav-icon {
+  display: none;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+/* Collapsed: icon-only rail. Hide labels and section headers, show icons. */
+body.nav-collapsed .nav-section-label,
+body.nav-collapsed .nav-label {
+  display: none;
+}
+
+body.nav-collapsed .nav-icon {
+  display: block;
+}
+
+body.nav-collapsed .nav-body a,
+body.nav-collapsed .nav-footer a {
+  justify-content: center;
+  gap: 0;
+  padding: 8px 0;
+}
+
+/* Hover label for each collapsed icon (themed tooltip, right of the icon). */
+body.nav-collapsed .nav-body a::after,
+body.nav-collapsed .nav-footer a::after {
+  content: attr(data-label);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-color);
+  border: 1px solid var(--tooltip-border);
+  border-radius: 5px;
+  box-shadow: 0 2px 8px var(--tooltip-shadow);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+  z-index: 30;
+}
+
+body.nav-collapsed .nav-body a:hover::after,
+body.nav-collapsed .nav-footer a:hover::after {
+  opacity: 1;
 }
 
 .nav-footer {
   border-top: 1px solid var(--border-default);
   padding-top: 10px;
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .nav-footer a {
   color: var(--negative);
-  text-decoration: none;
   font-size: 0.95rem;
   cursor: pointer;
+  position: relative;
 }
 
 .nav-footer a:hover {
@@ -393,11 +480,207 @@ h1, h2, h3, h4, h5, h6 {
   text-decoration-color: var(--negative);
 }
 
+/* Bell: very first element of the sidebar (above the logo/header), opens a dropdown to the right. */
+.notif-bell-wrap {
+  position: relative;
+}
+
+.nav .notif-bell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 1.05rem;
+  white-space: nowrap;
+  cursor: pointer;
+  position: relative;
+}
+
+.nav .notif-bell:hover {
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-decoration-color: var(--accent-primary);
+  background-color: var(--bg-hover);
+}
+
+/* Logo-as-bell: the nav logo itself toggles the notifications dropdown. */
+.nav .notif-bell.logo-bell {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  line-height: 0;
+  box-shadow: 0 0 0 2px var(--border-strong);
+}
+
+.nav .notif-bell.logo-bell:hover {
+  background: transparent;
+  text-decoration: none;
+  box-shadow: 0 0 0 3px var(--accent-primary);
+}
+
+/* Dark theme: swapped — accent ring always, bright ring on hover. */
+[data-theme="dark"] .nav .notif-bell.logo-bell {
+  box-shadow: 0 0 0 2px var(--accent-primary);
+}
+
+[data-theme="dark"] .nav .notif-bell.logo-bell:hover {
+  box-shadow: 0 0 0 3px var(--border-strong);
+}
+
+.nav .notif-bell.logo-bell .nav-logo-img {
+  display: block;
+}
+
+/* Collapsed rail: icon-only, centered, with the same hover tooltip as nav links. */
+body.nav-collapsed .nav .notif-bell {
+  justify-content: center;
+  gap: 0;
+  padding: 8px 0;
+}
+
+body.nav-collapsed .nav .notif-bell::after {
+  content: attr(data-label);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-color);
+  border: 1px solid var(--tooltip-border);
+  border-radius: 5px;
+  box-shadow: 0 2px 8px var(--tooltip-shadow);
+  padding: 6px 10px;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+  z-index: 30;
+}
+
+body.nav-collapsed .nav .notif-bell:hover::after {
+  opacity: 1;
+}
+
+.notif-bell-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--negative);
+  box-shadow: 0 0 0 2px var(--bg-surface);
+}
+
+.notif-bell-dropdown {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  width: 340px;
+  max-height: 480px;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-surface-raised);
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--tooltip-shadow);
+  z-index: 40;
+}
+
+.notif-bell-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-default);
+  font-weight: bold;
+  font-size: 0.8rem;
+}
+
+.notif-bell-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.notif-bell-markall {
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+
+.notif-bell-markall:hover {
+  text-decoration: underline;
+}
+
+.notif-bell-list {
+  overflow-y: auto;
+  padding: 4px 0;
+  max-height: 172px;
+}
+
+.notif-bell-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.notif-bell-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.notif-bell-item.unread {
+  border-left-color: var(--accent-primary);
+  font-weight: bold;
+}
+
+.notif-bell-item .nb-title {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.notif-bell-item .nb-time {
+  font-size: 0.65rem;
+  color: var(--text-dim);
+}
+
+.notif-bell-item .nb-details {
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  line-height: 1.3;
+  white-space: pre-wrap;
+}
+
+.notif-bell-empty {
+  padding: 12px 12px;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
 .wrapper {
   margin-left: var(--nav-width);
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  transition: margin-left 0.2s ease;
 }
 
 .main {
@@ -414,6 +697,21 @@ h1, h2, h3, h4, h5, h6 {
   color: var(--text-primary);
   padding: 20px;
   border-top: 1px solid var(--border-default);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.footer-link {
+  color: var(--accent-primary);
+  text-decoration: none;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
+.footer-link:hover {
+  opacity: 1;
+  text-decoration: underline;
 }
 
 .toast {
@@ -450,6 +748,10 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 .toast.info {
+  border-left: 5px solid var(--text-muted);
+}
+
+.toast.warning {
   border-left: 5px solid var(--warning);
 }
 
@@ -473,6 +775,17 @@ h1, h2, h3, h4, h5, h6 {
   background-color: var(--bg-surface);
   border: 1px solid var(--border-default);
   border-radius: 10px;
+}
+
+/* Keep the shared confirm modal unscathed by page-specific `.card` overrides
+   (dashboard.css sets `.card { height:100%; font-size:26px }`, which would
+   stretch this modal to full height and inflate its text). */
+#global_confirm_modal .modal-content {
+  height: auto;
+  min-height: 0;
+  font-size: 14px;
+  align-items: flex-start;
+  justify-content: flex-start;
 }
 
 .modal-actions {
@@ -574,6 +887,10 @@ h1, h2, h3, h4, h5, h6 {
   white-space: nowrap;
 }
 
+.header-actions .page-count {
+  margin-left: auto;
+}
+
 .simple-table {
   width: 100%;
   border-collapse: collapse;
@@ -597,6 +914,56 @@ h1, h2, h3, h4, h5, h6 {
   background-color: var(--bg-hover);
 }
 
+.dt-cell {
+  position: relative;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.dt-cell::after {
+  content: attr(data-date) " \00b7 " attr(data-time);
+  position: absolute;
+  bottom: 130%;
+  left: 50%;
+  transform: translateX(-50%);
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-color);
+  border: 1px solid var(--tooltip-border);
+  border-radius: 5px;
+  box-shadow: 0 2px 8px var(--tooltip-shadow);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  text-align: center;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+  z-index: 20;
+}
+
+.dt-cell:hover::after {
+  opacity: 1;
+}
+
+.tooltip-global {
+  position: fixed;
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-color);
+  border: 1px solid var(--tooltip-border);
+  border-radius: 5px;
+  box-shadow: 0 2px 8px var(--tooltip-shadow);
+  padding: 4px 8px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.2s;
+  z-index: 10001;
+}
+
 .delete-button {
   padding: 5px 10px;
   background-color: var(--delete-btn-bg);
@@ -610,7 +977,7 @@ h1, h2, h3, h4, h5, h6 {
 
 .delete-button:hover {
   background-color: var(--negative);
-  color: var(--delete-btn-bg);
+  color: var(--bg-void);
 }
 
 .modal-actions .delete-button {
@@ -720,6 +1087,13 @@ h1, h2, h3, h4, h5, h6 {
   display: block;
   margin-top: 2px;
   margin-bottom: 4px;
+}
+
+/* Optional-field hint: marks a field that has a sane default and can be skipped. */
+.opt-hint {
+  font-size: 0.7rem;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 /* ── Required-field markers ────────────────────────────────────────────── */

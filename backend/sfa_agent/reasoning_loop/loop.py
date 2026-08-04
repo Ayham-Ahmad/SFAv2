@@ -5,7 +5,13 @@ import logging
 
 from pydantic import ValidationError
 
-from ..exceptions import LocalLLMError, AgentCorrectableError, HardLLMError, HardAccountError
+from ..exceptions import (
+    LocalLLMError,
+    AgentCorrectableError,
+    HardLLMError,
+    HardAccountError,
+    BudgetExhaustedError,
+)
 from ..llm_client import LLMClient
 from ..llm_client.client import REASONING_EFFORT_MAP
 from ..tools import ToolsManager, get_allowed_tools
@@ -123,6 +129,7 @@ async def run_loop(
         plan_steps=plan or "",
         complexity=complexity.value,
         dialect_notes=build_dialect_notes(schema_cache),
+        available_tents=sorted((allowed_tables or {}).keys()),
     )
 
     tools_manager = ToolsManager(
@@ -189,6 +196,8 @@ async def run_loop(
             raise
         except HardAccountError:
             raise
+        except BudgetExhaustedError:
+            raise
         except AgentCorrectableError as e:
             logger.warning("loop.llm_error | iter=%d | err=%s", state.iteration, e)
             state.messages.append({
@@ -211,10 +220,6 @@ async def run_loop(
         if choice is None:
             logger.warning("loop.empty_response | iter=%d", state.iteration)
             continue
-
-        reasoning_text = _extract_reasoning(choice)
-        if reasoning_text and event_bus is not None:
-            await _emit(event_bus, "thought", {"iteration": state.iteration, "text": reasoning_text})
 
         assistant_msg = {"role": "assistant"}
         if choice.content:
@@ -479,6 +484,8 @@ async def _force_final_answer(
         choice = response.choices[0].message if response.choices else None
         if choice and choice.content:
             return choice.content
+    except BudgetExhaustedError:
+        raise
     except Exception as e:
         logger.error("loop.force_answer | err=%s", e)
 

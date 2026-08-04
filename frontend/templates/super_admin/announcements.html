@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block title %}Announcements - SFA{% endblock %}
+
+{% block sheet %}
+<link rel="stylesheet" href="/static/css/announcements.css">
+{% endblock %}
+
+{% block main %}
+<div class="page-container">
+    <div class="header-actions">
+        <h2 class="page-title">Announcements</h2>
+        <button type="button" class="submit-button" id="new_announcement_btn">+ New Announcement</button>
+    </div>
+
+    <div class="card mt-20" style="overflow-x: auto;">
+        <table class="simple-table" id="announcements_table">
+            <colgroup>
+                <col class="col-level">
+                <col class="col-message">
+                <col class="col-details">
+                <col class="col-posted">
+                <col class="col-actions">
+            </colgroup>
+            <thead>
+                <tr>
+                    <th>Level</th>
+                    <th>Message</th>
+                    <th>Details</th>
+                    <th>Posted</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="announcements_table_body">
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- New Announcement Modal -->
+<div class="modal" id="announcement_modal" role="dialog" aria-modal="true" aria-labelledby="announcement_modal_title">
+    <div class="modal-content card">
+        <h3 class="card-title" id="announcement_modal_title">New Announcement</h3>
+        <hr>
+        <form id="announcement_form">
+            <div class="form-group">
+                <label for="field_announcement_message">Message <span class="required">*</span></label>
+                <textarea id="field_announcement_message" name="message" rows="3" maxlength="500" required
+                    placeholder="Broadcast to all users"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="field_announcement_details">Details (optional)</label>
+                <textarea id="field_announcement_details" name="details" rows="2" maxlength="2000"
+                    placeholder="Additional context"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="field_announcement_level">Level</label>
+                <select id="field_announcement_level" name="level">
+                    <option value="info" selected>Info</option>
+                    <option value="warning">Warning</option>
+                    <option value="error">Error</option>
+                </select>
+            </div>
+            <div class="modal-actions">
+                <button type="button" class="cancel-button" id="announcement_modal_cancel">Cancel</button>
+                <button type="submit" class="submit-button">Post</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block script %}
+<script type="module" src="/static/js/announcements.js"></script>
+{% endblock %}

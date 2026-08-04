@@ -15,6 +15,7 @@ from api.routes.tents       import router as tents_router
 from api.routes.users       import router as users_router
 from api.routes.admin       import router as admin_router
 from api.routes.super_admin import router as super_admin_router
+from api.routes.notifications import router as notifications_router
 from api.routes.chat        import router as chat_router
 from api.routes.graphs      import router as graphs_router
 from api.routes.pages       import router as pages_router
@@ -47,6 +48,13 @@ _GRAPH_MIGRATIONS = {
         ("source", "source VARCHAR(50)"),
         ("details", "details TEXT"),
         ("entity_id", "entity_id INTEGER"),
+        ("scope", "scope VARCHAR(10) DEFAULT 'all'"),
+        ("recipient_id", "recipient_id INTEGER"),
+        ("thread_id", "thread_id VARCHAR(50)"),
+        ("read_at", "read_at DATETIME"),
+    ],
+    "notification_reads": [
+        ("dismissed", "dismissed BOOLEAN DEFAULT 0"),
     ],
 }
 
@@ -201,6 +209,7 @@ app.include_router(tents_router)
 app.include_router(users_router)
 app.include_router(admin_router)
 app.include_router(super_admin_router)
+app.include_router(notifications_router)
 app.include_router(chat_router)
 app.include_router(graphs_router)
 app.include_router(pages_router)

@@ -20,7 +20,7 @@ from backend.utils.responses import create_response
 from backend.utils.logger import logging
 from backend.agent_adapter import AgentDataMining, build_schema_cache
 from backend.sfa_agent.llm_client import LLMClient
-from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
+from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID, QWN_MODELS
 from backend.sfa_agent.llm_client.models import ModelTier
 from backend.sfa_agent.pipeline import run_pipeline
 from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
@@ -80,7 +80,18 @@ def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False
     intent_rec = ModelConfigCRUD.get_intent_model(db)
     if not intent_rec:
         raise RuntimeError("No intent model configured. Set one via admin settings.")
-    class_tier = ModelTier(primary=intent_rec.model_id)
+    # Classification runs structured output (response_format=json_schema).
+    # qwen and local-llm do not support that, and the intent model itself is
+    # the primary — so fallbacks are the other structured-capable active
+    # models. Without fallbacks a single invalid JSON from the intent model
+    # exhausted the whole classification tier.
+    structured_fallbacks = [
+        m for m in reasoning_ids
+        if m != intent_rec.model_id
+        and m not in QWN_MODELS
+        and m != LOCAL_MODEL_ID
+    ]
+    class_tier = ModelTier(primary=intent_rec.model_id, fallbacks=structured_fallbacks)
 
     return reasoning_tier, class_tier
 
@@ -104,14 +115,43 @@ def _build_graph_payload(chart_data: dict) -> dict:
     provenance = dict(chart_data.get("provenance") or {})
     provenance.pop("tent_id", None)
     return {
+        "graph_id": chart_data.get("graph_id"),
         "chart_type": chart_data.get("chart_type", "bar"),
         "title": chart_data.get("title", ""),
+        "description": chart_data.get("description", ""),
         "labels": chart_data.get("labels", []),
         "datasets": chart_data.get("datasets", []),
         "axis_labels": chart_data.get("axis_labels", {}),
         "options": chart_data.get("options", {}),
         "provenance": provenance,
     }
+
+
+def _graph_signature(chart_data: dict) -> str:
+    """Stable identity of a chart's visual content, used to drop duplicate
+    graphs the agent emits in one interaction (B-L20)."""
+    try:
+        return json.dumps(
+            {
+                "chart_type": chart_data.get("chart_type", ""),
+                "title": chart_data.get("title", ""),
+                "labels": chart_data.get("labels", []),
+                "datasets": chart_data.get("datasets", []),
+            },
+            sort_keys=True,
+            default=str,
+        )
+    except (TypeError, ValueError):
+        return str(chart_data)
+
+
+def _graph_is_empty(chart_data: dict) -> bool:
+    """A chart with no datasets renders as a blank card — drop it before it
+    reaches the client or the saved-graphs table (B-L20)."""
+    datasets = chart_data.get("datasets") or []
+    if not datasets:
+        return True
+    return all(not (ds.get("values") or []) for ds in datasets)
 
 
 def _flatten_event(event_name: str, data: dict) -> dict:
@@ -121,7 +161,6 @@ def _flatten_event(event_name: str, data: dict) -> dict:
         "tents": {"type": "tents", **data},
         "tables": {"type": "tables", **data},
         "plan": {"type": "plan", **data},
-        "thought": {"type": "thought", "thought": data.get("text", "")},
         "tool_call": {"type": "tool_call", "tool": data.get("tool", ""), "friendly": data.get("friendly", ""), "detail": data.get("detail", {})},
         "tool_result": {"type": "tool_result", "tool": data.get("tool", ""), "row_count": data.get("row_count"), "columns": data.get("columns", []), "fixes_applied": data.get("fixes_applied", []), "error": data.get("error")},
         "graph": {"type": "graph", **_build_graph_payload(data)},
@@ -150,8 +189,6 @@ def _build_tracking_tag(event_name: str, data: dict, flat: dict) -> dict | None:
         return {"name": "TABLES", "label": f"Identified {count} table{'s' if count != 1 else ''}"}
     if event_name == "plan":
         return {"name": "PLAN", "label": "Creating analysis plan"}
-    if event_name == "thought":
-        return {"name": "THOUGHT", "label": "Thinking"}
     if event_name == "tool_call":
         name = str(data.get("tool", "")).upper()
         return {"name": name, "label": data.get("friendly", "") or name}
@@ -361,6 +398,7 @@ async def chat_endpoint(
             PING_INTERVAL = 2
             live_step_counts: dict[str, int] = {}
             tag_queue: deque[dict] = deque()
+            seen_graph_signatures: set[str] = set()
             answer_degraded = False
 
             while True:
@@ -375,6 +413,16 @@ async def chat_endpoint(
 
                 ev = msg["event"]
                 data = msg.get("data", {})
+                if ev == "graph":
+                    if _graph_is_empty(data):
+                        continue
+                    signature = _graph_signature(data)
+                    if signature in seen_graph_signatures:
+                        continue
+                    seen_graph_signatures.add(signature)
+                    saved = GraphsCRUD.create(db, data, current_user.user_id, session.session_id)
+                    if saved is not None:
+                        data["graph_id"] = saved.graph_id
                 flat = _flatten_event(ev, data)
                 event_log.append(flat)
 
@@ -489,7 +537,14 @@ async def chat_endpoint(
             "memory_usage_mb": memory_usage_mb,
         })
 
+        saved_graph_signatures: set[str] = set()
         for graph_config in (graph_data or []):
+            if _graph_is_empty(graph_config):
+                continue
+            signature = _graph_signature(graph_config)
+            if signature in seen_graph_signatures or signature in saved_graph_signatures:
+                continue
+            saved_graph_signatures.add(signature)
             GraphsCRUD.create(db, graph_config, current_user.user_id, session.session_id)
 
         InteractionCRUD.complete_interaction(

@@ -167,6 +167,16 @@
   font-weight: bold;
 }
 
+.limit-value.limit-over {
+  color: var(--negative);
+}
+
+.limit-value.limit-over::after {
+  content: " (over limit)";
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .allowed-models {
   margin-top: 15px;
   display: flex;

@@ -4,7 +4,7 @@ import json
 from backend.data_mining.mongo_safety import mongo_filter_error
 from .numeric import summarize_numeric
 
-ROW_LIMIT = 20
+ROW_LIMIT = 100
 QUERY_TIMEOUT = 60
 
 _SUPPORTED_OPERATIONS = ("find", "count")

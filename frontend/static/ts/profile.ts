@@ -1,4 +1,4 @@
-import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, fetchCompany, formatDate } from "./base.js";
+import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, fetchCompany, formatDateCell } from "./base.js";
 
 interface UserProfile {
   user_id: number;
@@ -51,8 +51,8 @@ async function loadProfile(): Promise<void> {
   document.getElementById("profile_username")!.setAttribute("value", user.username);
   document.getElementById("profile_email")!.setAttribute("value", user.email);
   document.getElementById("profile_role")!.textContent = user.role;
-  document.getElementById("profile_created")!.textContent = formatDate(user.user_created_at);
-  document.getElementById("profile_last_login")!.textContent = formatDate(user.last_login);
+  document.getElementById("profile_created")!.innerHTML = formatDateCell(user.user_created_at);
+  document.getElementById("profile_last_login")!.innerHTML = formatDateCell(user.last_login);
   document.getElementById("profile_display_name")!.textContent = user.username;
   document.getElementById("profile_display_role")!.textContent = user.role;
 
@@ -217,6 +217,32 @@ async function handleProfileSubmit(e: Event): Promise<void> {
   showToast("Profile updated", "success");
 }
 
+async function handleContactSubmit(e: Event): Promise<void> {
+  e.preventDefault();
+  const category = (document.getElementById("contact_category") as HTMLSelectElement).value;
+  const subject = (document.getElementById("contact_subject") as HTMLInputElement).value.trim();
+  const message = (document.getElementById("contact_message") as HTMLTextAreaElement).value.trim();
+
+  if (!category || !subject || !message) {
+    showToast("Please fill in all contact fields", "error");
+    return;
+  }
+
+  try {
+    await fetchJSON("/api/contact", {
+      method: "POST",
+      body: { category, subject, message },
+      toastErrors: false,
+    });
+  } catch (err) {
+    showToast((err as Error).message, "error");
+    return;
+  }
+
+  (document.getElementById("contact_form") as HTMLFormElement).reset();
+  showToast("Message sent successfully. Our team will contact you ASAP.", "success");
+}
+
 async function handlePasswordSubmit(e: Event): Promise<void> {
   e.preventDefault();
   const current = (document.getElementById("current_password") as HTMLInputElement).value;
@@ -250,6 +276,7 @@ async function init(): Promise<void> {
 
   document.getElementById("profile_form")!.addEventListener("submit", handleProfileSubmit);
   document.getElementById("password_form")!.addEventListener("submit", handlePasswordSubmit);
+  document.getElementById("contact_form")!.addEventListener("submit", handleContactSubmit);
 
   const usernameInput = document.getElementById("profile_username") as HTMLInputElement;
   usernameInput.addEventListener("blur", async () => {

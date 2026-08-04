@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell } from "./base.js";
 import { MANAGER_LIMITS } from "./types.js";
 let currentUserId = 0;
 let managersLimit = 2;
@@ -66,15 +66,15 @@ async function loadUsers() {
         for (let i = 0; i < users.length; i++) {
             const user = users[i];
             const tr = document.createElement("tr");
-            const formattedCreated = formatDate(user.user_created_at);
-            const lastLogin = formatDate(user.last_login);
+            const formattedCreated = formatDateCell(user.user_created_at);
+            const lastLogin = formatDateCell(user.last_login);
             const isSelf = user.user_id === currentUserId;
             const deleteBtn = isSelf
                 ? '<span style="color:var(--text-muted)">—</span>'
                 : `<button class="delete-button" data-id="${user.user_id}">Delete</button>`;
             const statusCell = isSelf
                 ? `<span class="status-label active">Active</span>`
-                : `<button class="toggle-btn" data-id="${user.user_id}" data-active="${user.is_active}" title="${user.is_active ? "Click to deactivate" : "Click to activate"}">
+                : `<button class="toggle-btn" data-id="${user.user_id}" data-active="${user.is_active}" data-tooltip="${user.is_active ? "Click to deactivate" : "Click to activate"}">
              <span class="status-label ${user.is_active ? "active" : "inactive"}">${user.is_active ? "Active" : "Inactive"}</span>
            </button>`;
             const username = user.username.length > 20
@@ -88,8 +88,8 @@ async function loadUsers() {
                 : `<span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background-color:var(--accent-primary);color:var(--bg-base);font-weight:bold;font-size:12px;">${getInitials(user.username)}</span>`;
             tr.innerHTML = `
         <td>${avatarHtml}</td>
-        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
-        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td data-tooltip="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td data-tooltip="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
         <td>${escapeHtml(user.role)}</td>
         <td>${statusCell}</td>
         <td>${lastLogin}</td>

@@ -1,0 +1,62 @@
+/* Announcements page: add-announcement modal + per-row delete. */
+
+.cell-truncate {
+  display: block;
+  max-width: 170px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.cell-truncate-details {
+  max-width: 190px;
+}
+
+#announcements_table {
+  table-layout: fixed;
+}
+
+#announcements_table .col-level { width: 90px; }
+#announcements_table .col-message { width: 180px; }
+#announcements_table .col-details { width: 200px; }
+#announcements_table .col-posted { width: 140px; }
+#announcements_table .col-actions { width: 90px; }
+
+#announcement_modal .modal-content form textarea {
+  width: 100%;
+  height: 90px;
+  resize: none;
+  padding: 8px 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background-color: var(--bg-base);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+#announcement_modal .modal-content form textarea#field_announcement_details {
+  height: 70px;
+}
+
+.announcement-actions {
+  white-space: nowrap;
+}
+
+.announcement-delete {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: bold;
+  color: var(--negative);
+  background-color: var(--bg-base);
+  border: 1px solid var(--negative);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s;
+}
+
+.announcement-delete:hover {
+  background-color: var(--negative);
+  color: var(--bg-base);
+}

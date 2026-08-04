@@ -40,6 +40,12 @@ class HardModelError(HardLLMError):
     well succeed — must advance the chain instead of aborting it (Error #11)."""
 
 
+class BudgetExhaustedError(AgentError):
+    """Raised when the provider reports daily token-budget exhaustion (Groq's
+    "tokens per day" 429). Per-account, so the tier chain is aborted and the
+    user gets a friendly, actionable message instead of a generic failure."""
+
+
 class SQLRejectedError(Exception):
     def __init__(self, reason: str):
         self.reason = reason

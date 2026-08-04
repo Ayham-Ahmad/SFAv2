@@ -1,4 +1,4 @@
-import { showToast, escapeHtml, fetchJSON, formatDate } from "./base.js";
+import { showToast, escapeHtml, fetchJSON, formatDateCell } from "./base.js";
 import type { UserOut } from "./types.js";
 
 const tableBody =
@@ -26,9 +26,9 @@ async function loadUsers(): Promise<void> {
     for (const user of users) {
       const tr = document.createElement("tr");
 
-      const formattedCreated = formatDate(user.user_created_at);
+      const formattedCreated = formatDateCell(user.user_created_at);
 
-      const lastLogin = formatDate(user.last_login);
+      const lastLogin = formatDateCell(user.last_login);
 
       const status = user.is_active
         ? '<span class="status-label active">Active</span>'
@@ -43,8 +43,8 @@ async function loadUsers(): Promise<void> {
 
       tr.innerHTML = `
         <td>${user.user_id}</td>
-        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
-        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td data-tooltip="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td data-tooltip="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
         <td>${escapeHtml(user.role)}</td>
         <td>${user.company_id ?? "-"}</td>
         <td>${status}</td>

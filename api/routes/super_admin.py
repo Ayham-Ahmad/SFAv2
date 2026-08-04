@@ -276,7 +276,28 @@ async def list_notifications(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
 ):
-    return NotificationCRUD.get_all(db, unread_only=unread_only)
+    rows = NotificationCRUD.get_all(db, unread_only=unread_only, user_id=current_user.user_id)
+    sender_ids = {r.entity_id for r in rows if r.source == "contact" and r.entity_id}
+    sender_names: dict = {}
+    if sender_ids:
+        users = db.query(User).filter(User.user_id.in_(sender_ids)).all()
+        sender_names = {u.user_id: u.username for u in users}
+    return [
+        {
+            "notification_id": r.notification_id,
+            "message": r.message,
+            "level": r.level,
+            "source": r.source,
+            "details": r.details,
+            "entity_id": r.entity_id,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "read": r.read,
+            "scope": r.scope,
+            "recipient_id": r.recipient_id,
+            "sender_username": sender_names.get(r.entity_id),
+        }
+        for r in rows
+    ]
 
 
 @router.get("/notifications/count")
@@ -284,7 +305,7 @@ async def notification_count(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
 ):
-    return {"unread": NotificationCRUD.get_unread_count(db)}
+    return {"unread": NotificationCRUD.get_unread_count(db, user_id=current_user.user_id)}
 
 
 @router.get("/notifications/{notification_id}")
@@ -318,3 +339,100 @@ async def mark_all_notifications_read(
 ):
     NotificationCRUD.mark_all_read(db)
     return create_response(True, "All notifications marked as read.")
+
+
+@router.delete("/notifications")
+async def clear_all_notifications(
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    NotificationCRUD.clear_all(db, user_id=current_user.user_id)
+    return create_response(True, "All notifications cleared.")
+
+
+@router.post("/notifications/{notification_id}/reply")
+async def reply_to_notification(
+    notification_id: int,
+    payload: dict,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    """Reply to a contact message. The reply is delivered to the user's bell."""
+    message = (payload.get("message") or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Reply message is required.")
+    record = NotificationCRUD.get(db, notification_id)
+    if not record or record.source != "contact":
+        raise HTTPException(status_code=404, detail="Contact message not found.")
+    if not record.recipient_id or not record.thread_id:
+        raise HTTPException(status_code=400, detail="Contact message has no thread.")
+    reply = NotificationCRUD.create(
+        db,
+        message=f"[Reply] {message}",
+        level="info",
+        source="reply",
+        details=f"Re: {record.message}",
+        entity_id=notification_id,
+        scope="user",
+        recipient_id=record.recipient_id,
+        thread_id=record.thread_id,
+    )
+    return reply
+
+
+@router.get("/notifications/{notification_id}/thread")
+async def get_notification_thread(
+    notification_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    record = NotificationCRUD.get(db, notification_id)
+    if not record or not record.thread_id:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return NotificationCRUD.get_thread(db, record.thread_id)
+
+
+@router.get("/announcements")
+async def list_announcements(
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    return NotificationCRUD.get_announcements(db)
+
+
+@router.post("/announcements")
+async def create_announcement(
+    payload: dict,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    """Post an announcement visible in every user's bell."""
+    message = (payload.get("message") or "").strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Announcement message is required.")
+    level = payload.get("level") or "info"
+    if level not in ("info", "warning", "error"):
+        level = "info"
+    announcement = NotificationCRUD.create(
+        db,
+        message=message,
+        level=level,
+        source="announcement",
+        details=payload.get("details") or "",
+        scope="all",
+    )
+    return announcement
+
+
+@router.delete("/announcements/{notification_id}")
+async def delete_announcement(
+    notification_id: int,
+    current_user: User = Depends(check_super_admin_access),
+    db: Session = Depends(get_db),
+):
+    """Delete one announcement from every user's bell."""
+    record = NotificationCRUD.get(db, notification_id)
+    if not record or record.source != "announcement":
+        raise HTTPException(status_code=404, detail="Announcement not found.")
+    NotificationCRUD.delete(db, notification_id)
+    return create_response(True, "Announcement deleted.")

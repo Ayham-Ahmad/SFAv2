@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, formatDateCell } from "./base.js";
 import type { CompanyOut } from "./types.js";
 
 const tableBody = document.querySelector<HTMLTableSectionElement>(
@@ -27,7 +27,7 @@ async function loadCompanies(): Promise<void> {
     for (const company of companies) {
       const tr = document.createElement("tr");
 
-      const formattedDate = formatDate(company.company_created_at);
+      const formattedDate = formatDateCell(company.company_created_at);
 
       const companyName: string =
         company.company_name.length > 20
@@ -36,7 +36,7 @@ async function loadCompanies(): Promise<void> {
 
       tr.innerHTML = `
         <td>${company.company_id}</td>
-        <td title="${escapeHtml(company.company_name)}">${escapeHtml(companyName)}</td>
+        <td data-tooltip="${escapeHtml(company.company_name)}">${escapeHtml(companyName)}</td>
         <td>${escapeHtml(company.plan)}</td>
         <td>${company.databases_count}</td>
         <td>${company.managers_count}</td>

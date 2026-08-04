@@ -1,4 +1,4 @@
-import { showToast, escapeHtml, fetchJSON, formatDate } from "./base.js";
+import { showToast, escapeHtml, fetchJSON, formatDateCell } from "./base.js";
 const tableBody = document.querySelector("#users_table_body");
 const countEl = document.getElementById("users_count");
 loadUsers();
@@ -18,8 +18,8 @@ async function loadUsers() {
         }
         for (const user of users) {
             const tr = document.createElement("tr");
-            const formattedCreated = formatDate(user.user_created_at);
-            const lastLogin = formatDate(user.last_login);
+            const formattedCreated = formatDateCell(user.user_created_at);
+            const lastLogin = formatDateCell(user.last_login);
             const status = user.is_active
                 ? '<span class="status-label active">Active</span>'
                 : '<span class="status-label inactive">Inactive</span>';
@@ -29,8 +29,8 @@ async function loadUsers() {
             const email = user.email.length > 20 ? user.email.slice(0, 20) + "..." : user.email;
             tr.innerHTML = `
         <td>${user.user_id}</td>
-        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
-        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td data-tooltip="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td data-tooltip="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
         <td>${escapeHtml(user.role)}</td>
         <td>${user.company_id ?? "-"}</td>
         <td>${status}</td>

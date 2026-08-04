@@ -33,19 +33,25 @@ class MySQLManager(BaseDataManager):
             "database": self.database,
             "charset": self.charset,
             "connect_timeout": self.connect_timeout,
+            "consume_results": True,
         }
 
     def connect(self) -> bool:
-        if self.conn and self.conn.is_connected():
+        if self.conn is not None:
             try:
-                cursor = self.conn.cursor()
-                cursor.execute("SELECT 1")
-                cursor.close()
-                return True
+                if self.conn.is_connected():
+                    cursor = self.conn.cursor()
+                    cursor.execute("SELECT 1")
+                    cursor.close()
+                    return True
             except Error:
+                pass
+            try:
                 self.conn.close()
-                self.conn = None
-                self.is_connected = False
+            except Error:
+                pass
+            self.conn = None
+            self.is_connected = False
 
         try:
             self.conn = mysql.connector.connect(**self._get_connection_params())
@@ -85,7 +91,7 @@ class MySQLManager(BaseDataManager):
                 ORDER BY table_name, ordinal_position;
             """
 
-            cursor = self.conn.cursor(dictionary=True)
+            cursor = self.conn.cursor(dictionary=True, buffered=True)
             cursor.execute(query, (self.database,))
             rows = cursor.fetchall()
 
@@ -129,12 +135,17 @@ class MySQLManager(BaseDataManager):
             )
 
         try:
-            cursor = self.conn.cursor(dictionary=True)
+            cursor = self.conn.cursor(dictionary=True, buffered=True)
             cursor.execute(query)
 
             rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
             truncated = len(rows) > settings.ROW_LIMIT
             rows = rows[:settings.ROW_LIMIT]
+
+            if truncated:
+                while cursor.fetchmany(500):
+                    pass
+
             cursor.close()
 
             columns = list(rows[0].keys()) if rows else []

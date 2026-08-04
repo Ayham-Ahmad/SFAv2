@@ -37,7 +37,7 @@ PLAN_LIMITS = {
         "managers": 2,
         "tables": 20,
         "storage_mb": 50,
-        "allowed_models": [AIModel.GPT_OSS_20B],
+        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B],
     },
     CompanyPlan.PRO: {
         "dbs": 5,

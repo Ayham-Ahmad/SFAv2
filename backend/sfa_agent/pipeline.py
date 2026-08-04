@@ -4,7 +4,13 @@ import asyncio
 import inspect
 import logging
 
-from .exceptions import LocalLLMError, HardLLMError, AgentCorrectableError, AgentError
+from .exceptions import (
+    LocalLLMError,
+    HardLLMError,
+    AgentCorrectableError,
+    AgentError,
+    BudgetExhaustedError,
+)
 from .llm_client import LLMClient
 from .agents import run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup, run_formatter
 from .reasoning_loop import run_loop
@@ -301,7 +307,6 @@ async def _run_pipeline(
             )
         generated_graphs = _drain_graphs(graph_queue)
         metrics.observe("pipeline_loop_duration_seconds", time.monotonic() - loop_start)
-        await _emit(event_bus, "thought", {"iteration": 0, "text": f"Loop completed in {time.monotonic() - loop_start:.1f}s"})
 
         if model_exhausted:
             metrics.inc("pipeline_loop_model_exhausted")
@@ -354,6 +359,14 @@ async def _run_pipeline(
 
     except LocalLLMError as e:
         await _emit(event_bus, "error", {"code": e.code, "message": str(e)})
+        await _emit(event_bus, "done", {})
+        return str(e), []
+    except BudgetExhaustedError as e:
+        logger.error("pipeline.budget_exhausted | err=%s", e)
+        await _emit(event_bus, "error", {
+            "code": "BUDGET_EXHAUSTED",
+            "message": str(e),
+        })
         await _emit(event_bus, "done", {})
         return str(e), []
     except (HardLLMError, AgentCorrectableError, AgentError) as e:
@@ -421,8 +434,28 @@ def _strip_json_blocks(text: str) -> str:
     result = []
     depth = 0
     in_block = False
-    for line in lines:
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         stripped = line.strip()
+
+        if stripped.lower().startswith("```json"):
+            body = []
+            j = i + 1
+            while j < len(lines) and not lines[j].strip().startswith("```"):
+                body.append(lines[j])
+                j += 1
+            first_content = next((b.strip() for b in body if b.strip()), "")
+            if not first_content or first_content.startswith(("{", "[")):
+                # The fence held JSON (a chart spec or similar) or was already
+                # empty. Strip the whole block INCLUDING the fence markers, so
+                # the answer never shows an empty ```json code block.
+                i = j + 1 if j < len(lines) else len(lines)
+                continue
+            result.append(line)
+            i += 1
+            continue
+
         if not in_block and stripped.startswith("{"):
             depth = 0
             for ch in stripped:
@@ -430,9 +463,11 @@ def _strip_json_blocks(text: str) -> str:
                     depth += 1
                 elif ch == "}":
                     depth -= 1
-            if depth == 0:
+            if depth <= 0:
+                i += 1
                 continue
             in_block = True
+            i += 1
             continue
         if in_block:
             for ch in stripped:
@@ -442,6 +477,8 @@ def _strip_json_blocks(text: str) -> str:
                     depth -= 1
             if depth <= 0:
                 in_block = False
+            i += 1
             continue
         result.append(line)
+        i += 1
     return "\n".join(result)

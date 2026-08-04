@@ -18,6 +18,12 @@
   white-space: nowrap;
 }
 
+/* Date columns (Last Login, Created) must not clip their hover tooltips. */
+#team_table td:nth-child(6),
+#team_table td:nth-child(7) {
+  overflow: visible;
+}
+
 .header-actions {
   justify-content: space-between;
 }

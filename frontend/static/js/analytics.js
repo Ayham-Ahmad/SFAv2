@@ -91,30 +91,14 @@ function renderStepLine(tag, tagClass, content, contentClass, target, detail) {
     container.appendChild(div);
     scrollToBottom();
 }
-function renderLiveStep(name, description, target) {
-    const container = target || document.getElementById("chat_messages");
-    if (!container)
-        return;
-    const existing = document.getElementById(`live-step-${name}`);
-    if (existing) {
-        existing.classList.add("step-done");
-        return;
-    }
-    const div = document.createElement("div");
-    div.className = "step-line live-step step-done";
-    div.id = `live-step-${name}`;
-    const tagClass = ["retrieval", "advisory", "math", "graph"].includes(name) ? "agent" : "system";
-    div.innerHTML = `<span class="step-tag step-${tagClass}">${escapeHtml(name.toUpperCase())}</span><span class="step-content">${escapeHtml(description)}</span>`;
-    container.appendChild(div);
-    scrollToBottom();
-}
 const TRACKING_COLLAPSE_KEY = "sfa-tracking-collapsed";
 function trackingPrefCollapsed() {
     return localStorage.getItem(TRACKING_COLLAPSE_KEY) !== "expanded";
 }
-function renderTrackingHistory(panel) {
-    const currentTag = trackingHistory[trackingHistory.length - 1];
-    const olderTags = currentTag ? trackingHistory.slice(0, -1).reverse() : [];
+function renderTrackingHistory(panel, tags) {
+    const source = tags || trackingHistory;
+    const currentTag = source[source.length - 1];
+    const olderTags = currentTag ? source.slice(0, -1).reverse() : [];
     if (olderTags.length === 0) {
         panel.innerHTML = `<div class="step-line"><span class="step-tag step-system">TRACKING</span><span class="step-content">No completed steps yet.</span></div>`;
         return;
@@ -138,11 +122,12 @@ function updateTrackingTag(tag) {
     let widget = document.getElementById("tracking_widget");
     if (!widget) {
         widget = document.createElement("div");
-        widget.id = "tracking_widget";
-        widget.className = "tracking-widget";
-        widget.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
-        widget.addEventListener("click", toggleTrackingHistory);
-        container.appendChild(widget);
+        const el = widget;
+        el.id = "tracking_widget";
+        el.className = "tracking-widget";
+        el.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
+        el.addEventListener("click", () => toggleTrackingHistory(el));
+        container.appendChild(el);
     }
     const tagEl = widget.querySelector(".tracking-tag-label");
     const contentEl = widget.querySelector(".tracking-tag-content");
@@ -168,17 +153,16 @@ function updateTrackingTag(tag) {
             toggle.textContent = "\u25BC";
         renderTrackingHistory(history);
     }
-    container.appendChild(widget);
     scrollToBottom();
 }
-function toggleTrackingHistory() {
-    const widget = document.getElementById("tracking_widget");
-    if (!widget)
+function toggleTrackingHistory(widget) {
+    const el = widget || document.getElementById("tracking_widget");
+    if (!el || typeof el.classList === "undefined")
         return;
-    const history = widget.querySelector(".tracking-history");
-    const toggle = widget.querySelector(".tracking-toggle");
-    if (widget.classList.contains("expanded")) {
-        widget.classList.remove("expanded");
+    const history = el.querySelector(".tracking-history");
+    const toggle = el.querySelector(".tracking-toggle");
+    if (el.classList.contains("expanded")) {
+        el.classList.remove("expanded");
         if (history)
             history.remove();
         if (toggle)
@@ -186,15 +170,15 @@ function toggleTrackingHistory() {
         localStorage.setItem(TRACKING_COLLAPSE_KEY, "collapsed");
         return;
     }
-    widget.classList.add("expanded");
+    el.classList.add("expanded");
     localStorage.setItem(TRACKING_COLLAPSE_KEY, "expanded");
     let panel = history;
     if (!panel) {
         panel = document.createElement("div");
         panel.className = "tracking-history";
-        widget.appendChild(panel);
+        el.appendChild(panel);
     }
-    renderTrackingHistory(panel);
+    renderTrackingHistory(panel, el._tags);
     if (toggle)
         toggle.textContent = "\u25BC";
 }
@@ -203,7 +187,7 @@ function collectTrackingTags(eventLog) {
     for (const event of eventLog) {
         if (event.type === "step") {
             const name = (event.name || "").toUpperCase();
-            if (name && !["TENTS", "TABLES"].includes(name)) {
+            if (name && !["TENTS", "TABLES", "PLANNER"].includes(name)) {
                 tags.push({ name, label: event.description || "" });
             }
         }
@@ -238,24 +222,19 @@ function collectTrackingTags(eventLog) {
         dedup.set(tag.name, tag);
     return [...dedup.values()];
 }
-function rebuildTrackingWidget(tags) {
-    const container = document.getElementById("chat_messages");
+function rebuildTrackingWidget(tags, container) {
     if (!container || tags.length === 0)
         return;
     trackingHistory = tags;
-    const last = tags[tags.length - 1];
-    let widget = document.getElementById("tracking_widget");
-    if (!widget) {
-        widget = document.createElement("div");
-        widget.id = "tracking_widget";
-        widget.className = "tracking-widget";
-        widget.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
-        widget.addEventListener("click", toggleTrackingHistory);
-        container.appendChild(widget);
-    }
+    const widget = document.createElement("div");
+    widget.className = "tracking-widget";
+    widget.innerHTML = `<div class="tracking-widget-row"><span class="step-tag step-system tracking-tag-label"></span><span class="tracking-tag-content"></span><span class="tracking-toggle">&#9654;</span></div>`;
+    widget.addEventListener("click", () => toggleTrackingHistory(widget));
+    widget._tags = tags;
     const tagEl = widget.querySelector(".tracking-tag-label");
     const contentEl = widget.querySelector(".tracking-tag-content");
     const toggle = widget.querySelector(".tracking-toggle");
+    const last = tags[tags.length - 1];
     if (tagEl)
         tagEl.textContent = last.name;
     if (contentEl)
@@ -270,11 +249,17 @@ function rebuildTrackingWidget(tags) {
         const panel = document.createElement("div");
         panel.className = "tracking-history";
         widget.appendChild(panel);
-        renderTrackingHistory(panel);
+        renderTrackingHistory(panel, tags);
         if (toggle)
             toggle.textContent = "\u25BC";
     }
-    container.appendChild(widget);
+    const answerBlock = container.querySelector(".answer-block");
+    if (answerBlock) {
+        container.insertBefore(widget, answerBlock);
+    }
+    else {
+        container.appendChild(widget);
+    }
 }
 function finalizeTrackingTag() {
     const widget = document.getElementById("tracking_widget");
@@ -286,39 +271,6 @@ function finalizeTrackingTag() {
         statusEl.textContent = "Ready";
         statusEl.classList.remove("processing");
     }
-}
-function renderThought(thought, target, tag, tagClass) {
-    const container = target || document.getElementById("chat_messages");
-    if (!container || !thought)
-        return;
-    const div = document.createElement("div");
-    div.className = "thought-block";
-    const lines = thought.split("\n");
-    const firstLine = lines[0];
-    const words = firstLine.split(/\s+/);
-    const preview = words.length > 8 ? words.slice(0, 8).join(" ") + "..." : firstLine;
-    const first = escapeHtml(preview);
-    const rest = lines.length > 1 ? escapeHtml(lines.slice(1).join("\n")) : "";
-    const expandIcon = lines.length > 1 ? '<span class="thought-expand">&#9654;</span>' : "";
-    const restHtml = rest ? `<div class="thought-full" style="display:none">${rest}</div>` : "";
-    const tagLabel = tag || "THOUGHT";
-    const cls = tagClass || "thought";
-    div.innerHTML = `<span class="step-tag step-${cls}">${escapeHtml(tagLabel)}</span><div class="thought-content"><span class="thought-text">${first}</span>${expandIcon}${restHtml}</div>`;
-    if (lines.length > 1) {
-        div.style.cursor = "pointer";
-        div.addEventListener("click", () => {
-            const full = div.querySelector(".thought-full");
-            const icon = div.querySelector(".thought-expand");
-            if (full) {
-                const hidden = full.style.display === "none";
-                full.style.display = hidden ? "block" : "none";
-                if (icon)
-                    icon.innerHTML = hidden ? "&#9660;" : "&#9654;";
-            }
-        });
-    }
-    container.appendChild(div);
-    scrollToBottom();
 }
 function renderUserMessage(text, target) {
     const container = target || document.getElementById("chat_messages");
@@ -358,8 +310,8 @@ function buildFeedbackHtml(interactionId, userFeedback) {
     const disSel = userFeedback === false ? " selected" : "";
     return `<div class="feedback-bar" data-id="${interactionId}">
         <span class="feedback-label">Was this helpful?</span>
-        <button class="feedback-btn feedback-like${likeSel}" data-id="${interactionId}" data-val="true" title="Like">&#x1F44D;</button>
-        <button class="feedback-btn feedback-dislike${disSel}" data-id="${interactionId}" data-val="false" title="Dislike">&#x1F44E;</button>
+        <button class="feedback-btn feedback-like${likeSel}" data-id="${interactionId}" data-val="true" data-tooltip="Like">&#x1F44D;</button>
+        <button class="feedback-btn feedback-dislike${disSel}" data-id="${interactionId}" data-val="false" data-tooltip="Dislike">&#x1F44E;</button>
     </div>`;
 }
 function wireFeedbackButtons(container, interactionId) {
@@ -552,7 +504,6 @@ function renderHistoryEntry(entry) {
     timestamp.className = "history-entry-time";
     timestamp.textContent = time;
     wrapper.appendChild(timestamp);
-    const interactionGraphs = [];
     if (eventLog.length > 0) {
         for (const event of eventLog) {
             if (event.type === "user_message") {
@@ -561,62 +512,11 @@ function renderHistoryEntry(entry) {
                 msgDiv.innerHTML = `<span class="msg-prefix">&gt;</span> user: ${escapeHtml(event.message || "")}`;
                 wrapper.appendChild(msgDiv);
             }
-            else if (event.type === "session") {
-                renderStepLine("SESSION", "system", `Query: ${escapeHtml(event.query_echo || "")}`, undefined, wrapper);
-            }
-            else if (event.type === "step") {
-                const stepName = event.name || "";
-                if (!["tents", "tables"].includes(stepName)) {
-                    renderLiveStep(stepName, event.description || "", wrapper);
-                }
-            }
-            else if (event.type === "tents") {
-                const count = event.tent_ids?.length || 0;
-                renderStepLine("TENTS", "system", `Selected ${count} database${count !== 1 ? "s" : ""}`, undefined, wrapper);
-            }
-            else if (event.type === "tables") {
-                const tableCount = (event.tables || []).reduce((n, sel) => n + (sel.tables || []).length, 0);
-                renderStepLine("TABLES", "system", `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}`, undefined, wrapper);
-            }
-            else if (event.type === "plan") {
-                renderThought(event.steps || "(no plan)", wrapper, "PLAN", "plan");
-            }
-            else if (event.type === "tool_call") {
-                const toolName = (event.tool || "").toUpperCase();
-                renderStepLine(toolName || "TOOL", "agent", event.friendly || "", undefined, wrapper, event.detail);
-            }
-            else if (event.type === "tool_result") {
-                const rc = event.row_count;
-                const colInfo = event.columns?.length ? ` (${event.columns.length} cols)` : "";
-                renderStepLine("RESULT", "system", rc != null ? `${rc} row${rc !== 1 ? "s" : ""} returned${colInfo}` : "Query complete", undefined, wrapper);
-            }
-            else if (event.type === "graph") {
-                renderStepLine("GRAPH", "agent", event.title || "Chart generated", undefined, wrapper);
-                interactionGraphs.push(event);
-            }
-            else if (event.type === "verifier") {
-                renderStepLine("VERIFIER", "system", event.verified ? "Answer verified" : "Answer corrected", undefined, wrapper);
-            }
-            else if (event.type === "thought") {
-                renderThought(event.thought || "", wrapper);
-            }
             else if (event.type === "answer") {
-                const steps = event.meta?.agent_steps || {};
-                if (steps.retrieval)
-                    renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`, undefined, wrapper);
-                if (steps.advisory)
-                    renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`, undefined, wrapper);
-                if (steps.math)
-                    renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`, undefined, wrapper);
-                if (steps.graph)
-                    renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`, undefined, wrapper);
                 if (event.degraded) {
                     renderStepLine("WARNING", "system", "Some data could not be retrieved; results may be partial.", undefined, wrapper);
                 }
                 renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, wrapper, event.citations, entry.user_feedback);
-                if (event.graphs?.length) {
-                    renderGraphs(event.graphs);
-                }
             }
             else if (event.type === "metadata") {
                 renderMetaFooter(event, wrapper);
@@ -626,10 +526,6 @@ function renderHistoryEntry(entry) {
                 const msg = errorMessages[code] || event.message || "An error occurred.";
                 renderError(msg, code, wrapper);
             }
-        }
-        if (interactionGraphs.length > 0) {
-            clearGraphs();
-            renderGraphs(interactionGraphs);
         }
     }
     else {
@@ -682,6 +578,10 @@ function renderHistoryEntry(entry) {
         if (entry.interaction_id) {
             wireFeedbackButtons(fallbackDiv, entry.interaction_id);
         }
+    }
+    const entryTags = collectTrackingTags(eventLog);
+    if (entryTags.length > 0) {
+        rebuildTrackingWidget(entryTags, wrapper);
     }
     container.appendChild(wrapper);
 }
@@ -744,8 +644,6 @@ function clearGraphs() {
 }
 function buildGraphSourceCaption(g) {
     const prov = g.provenance || {};
-    if (!prov.source_query && !prov.source_expression)
-        return null;
     const cap = document.createElement("div");
     cap.className = "graph-card-source";
     const parts = [];
@@ -758,17 +656,14 @@ function buildGraphSourceCaption(g) {
         line1.textContent = "Source: " + parts.join(" · ");
         cap.appendChild(line1);
     }
-    const snippet = prov.source_expression
-        ? prov.source_expression
-        : prov.source_query;
-    if (snippet) {
+    const desc = g.description || "";
+    if (desc) {
         const line2 = document.createElement("div");
         line2.className = "graph-card-source-snippet";
-        line2.title = snippet;
-        line2.textContent = (prov.source_type ? prov.source_type.toUpperCase() + ": " : "") + snippet;
+        line2.textContent = desc;
         cap.appendChild(line2);
     }
-    return cap;
+    return cap.children.length ? cap : null;
 }
 function renderGraphs(graphs) {
     if (!graphs || graphs.length === 0)
@@ -790,10 +685,19 @@ function renderGraphs(graphs) {
     for (const g of graphs) {
         const card = document.createElement("div");
         card.className = "graph-card";
+        const titleRow = document.createElement("div");
+        titleRow.className = "graph-card-title-row";
         const titleEl = document.createElement("div");
         titleEl.className = "graph-card-title";
         titleEl.textContent = g.title || g.chart_type + " chart";
-        card.appendChild(titleEl);
+        const delBtn = document.createElement("button");
+        delBtn.className = "graph-card-delete";
+        delBtn.type = "button";
+        delBtn.title = "Delete this graph";
+        delBtn.textContent = "\u00d7";
+        titleRow.appendChild(titleEl);
+        titleRow.appendChild(delBtn);
+        card.appendChild(titleRow);
         const canvas = document.createElement("canvas");
         card.appendChild(canvas);
         const caption = buildGraphSourceCaption(g);
@@ -813,12 +717,13 @@ function renderGraphs(graphs) {
             const ci = colors[i % colors.length];
             const d = { label: ds.label || "Value", data: ds.values || [] };
             if (chartType === "line") {
-                d.borderColor = accentColor;
+                const multi = datasets.length > 1;
+                d.borderColor = multi ? ci : accentColor;
                 d.borderWidth = 2;
                 d.tension = opts.smooth ? 0.3 : 0;
                 d.fill = opts.fill_area ? true : false;
                 d.pointRadius = opts.show_points ? 3 : 0;
-                d.pointBackgroundColor = accentColor;
+                d.pointBackgroundColor = multi ? ci : accentColor;
                 d.backgroundColor = opts.fill_area ? `rgba(${accentRgb}, 0.15)` : "transparent";
             }
             else if (chartType === "bar") {
@@ -911,6 +816,7 @@ function renderGraphs(graphs) {
         }
         const chart = new Chart(canvas, config);
         charts.push(chart);
+        delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
     }
 }
 function updateGraphsDeleteBtn() {
@@ -943,6 +849,36 @@ function deleteAllGraphs() {
             const empty = document.getElementById("graphs_empty");
             if (empty)
                 empty.style.display = "flex";
+        }
+        catch { /* ignore */ }
+    }, "Delete", false);
+}
+function deleteGraphCard(g, card, chart) {
+    confirmDoubleAction("Delete this graph? This cannot be undone.", async () => {
+        try {
+            let graphId = g.graph_id;
+            if (!graphId) {
+                const data = await fetchJSON("/api/graphs/session", { toastErrors: false });
+                const match = (data?.data?.graphs || []).find((s) => s.title === g.title && s.chart_type === g.chart_type);
+                graphId = match?.graph_id;
+            }
+            if (graphId) {
+                const res = await fetch(`/api/graphs/${graphId}`, { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
+                if (!window.requireAuth(res))
+                    return;
+                if (!res.ok)
+                    return;
+                savedGraphCount = Math.max(0, savedGraphCount - 1);
+            }
+            chart.destroy();
+            charts = charts.filter((c) => c !== chart);
+            card.remove();
+            updateGraphsDeleteBtn();
+            const container = document.getElementById("graphs_container");
+            const empty = document.getElementById("graphs_empty");
+            if (container && empty && container.querySelectorAll(".graph-card").length === 0) {
+                empty.style.display = "flex";
+            }
         }
         catch { /* ignore */ }
     }, "Delete", false);
@@ -981,10 +917,6 @@ async function loadHistory() {
         for (const entry of history) {
             renderHistoryEntry(entry);
         }
-        const last = history[history.length - 1];
-        if (last && last.event_log?.length) {
-            rebuildTrackingWidget(collectTrackingTags(last.event_log));
-        }
         scrollToBottom();
         historyLoaded = true;
     }
@@ -1018,10 +950,8 @@ async function sendMessage() {
     stopRequested = false;
     trackingHistory = [];
     const staleWidget = document.getElementById("tracking_widget");
-    if (staleWidget) {
-        staleWidget.classList.remove("expanded");
-        staleWidget.querySelector(".tracking-history")?.remove();
-    }
+    if (staleWidget)
+        staleWidget.remove();
     renderLoading();
     stopController = new AbortController();
     try {
@@ -1066,15 +996,6 @@ async function sendMessage() {
                     graphBuffer = [];
                 }
                 finalizeTrackingTag();
-                const steps = event.meta?.agent_steps || {};
-                if (steps.retrieval)
-                    renderStepLine("RETRIEVAL", "agent", `${steps.retrieval} query execution${steps.retrieval > 1 ? "s" : ""}`);
-                if (steps.advisory)
-                    renderStepLine("ADVISORY", "agent", `${steps.advisory} knowledge lookup${steps.advisory > 1 ? "s" : ""}`);
-                if (steps.math)
-                    renderStepLine("MATH", "agent", `${steps.math} calculation${steps.math > 1 ? "s" : ""}`);
-                if (steps.graph)
-                    renderStepLine("GRAPH", "agent", `${steps.graph} chart${steps.graph > 1 ? "s" : ""} generated`);
                 renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
                 // F-L5: graphs were already rendered live from the SSE graph events — no reload/re-render.
             }
@@ -1133,6 +1054,7 @@ async function sendMessage() {
     }
     setProcessing(false);
     setStatus("Ready", false);
+    loadSavedGraphs();
 }
 async function stopGeneration() {
     if (!isProcessing || stopRequested)
@@ -1183,10 +1105,68 @@ async function populateModelSelector() {
     }
     catch { /* silent */ }
 }
+const SPLITTER_KEY = "sfa-chat-panel-pct";
+const SPLITTER_MIN_PCT = 25;
+const SPLITTER_MAX_PCT = 75;
+function initPanelSplitter() {
+    const splitter = document.getElementById("panel_splitter");
+    const layout = document.querySelector(".analytics-layout");
+    if (!splitter || !layout)
+        return;
+    // Restore the user's last ratio (default 60% chat / 40% graphs).
+    let chatPct = parseFloat(localStorage.getItem(SPLITTER_KEY) || "");
+    if (!isFinite(chatPct))
+        chatPct = 60;
+    chatPct = Math.min(SPLITTER_MAX_PCT, Math.max(SPLITTER_MIN_PCT, chatPct));
+    layout.style.setProperty("--chat-panel-pct", `${chatPct}%`);
+    const drag = (clientX) => {
+        const rect = layout.getBoundingClientRect();
+        if (rect.width <= 0)
+            return;
+        const pct = Math.min(SPLITTER_MAX_PCT, Math.max(SPLITTER_MIN_PCT, ((clientX - rect.left) / rect.width) * 100));
+        layout.style.setProperty("--chat-panel-pct", `${pct}%`);
+    };
+    const stopDrag = () => {
+        splitter.classList.remove("dragging");
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("touchmove", onTouchMove);
+        window.removeEventListener("touchend", onUp);
+        try {
+            const current = parseFloat(layout.style.getPropertyValue("--chat-panel-pct"));
+            if (isFinite(current))
+                localStorage.setItem(SPLITTER_KEY, String(current));
+        }
+        catch { /* storage may be unavailable */ }
+    };
+    const onMove = (e) => drag(e.clientX);
+    const onTouchMove = (e) => {
+        if (e.touches.length > 0)
+            drag(e.touches[0].clientX);
+    };
+    const onUp = () => stopDrag();
+    splitter.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        splitter.classList.add("dragging");
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        window.addEventListener("mousemove", onMove);
+        window.addEventListener("mouseup", onUp);
+    });
+    splitter.addEventListener("touchstart", (e) => {
+        e.preventDefault();
+        splitter.classList.add("dragging");
+        window.addEventListener("touchmove", onTouchMove, { passive: false });
+        window.addEventListener("touchend", onUp);
+    });
+}
 function init() {
     const input = document.getElementById("chat_input");
     const sendBtn = document.getElementById("chat_send_btn");
     const stopBtn = document.getElementById("chat_stop_btn");
+    initPanelSplitter();
     if (input) {
         input.addEventListener("input", () => autoResize(input));
         input.addEventListener("keydown", (e) => {

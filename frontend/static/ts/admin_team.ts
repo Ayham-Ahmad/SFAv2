@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell } from "./base.js";
 import type { UserOut, CompanyOut } from "./types.js";
 import { MANAGER_LIMITS } from "./types.js";
 
@@ -79,9 +79,9 @@ async function loadUsers(): Promise<void> {
       const user = users[i];
       const tr = document.createElement("tr");
 
-      const formattedCreated = formatDate(user.user_created_at);
+      const formattedCreated = formatDateCell(user.user_created_at);
 
-      const lastLogin = formatDate(user.last_login);
+      const lastLogin = formatDateCell(user.last_login);
 
       const isSelf = user.user_id === currentUserId;
       const deleteBtn = isSelf
@@ -90,7 +90,7 @@ async function loadUsers(): Promise<void> {
 
       const statusCell = isSelf
         ? `<span class="status-label active">Active</span>`
-        : `<button class="toggle-btn" data-id="${user.user_id}" data-active="${user.is_active}" title="${user.is_active ? "Click to deactivate" : "Click to activate"}">
+        : `<button class="toggle-btn" data-id="${user.user_id}" data-active="${user.is_active}" data-tooltip="${user.is_active ? "Click to deactivate" : "Click to activate"}">
              <span class="status-label ${user.is_active ? "active" : "inactive"}">${user.is_active ? "Active" : "Inactive"}</span>
            </button>`;
 
@@ -109,8 +109,8 @@ async function loadUsers(): Promise<void> {
 
       tr.innerHTML = `
         <td>${avatarHtml}</td>
-        <td title="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
-        <td title="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
+        <td data-tooltip="${escapeHtml(user.username)}">${escapeHtml(username)}</td>
+        <td data-tooltip="${escapeHtml(user.email)}">${escapeHtml(email)}</td>
         <td>${escapeHtml(user.role)}</td>
         <td>${statusCell}</td>
         <td>${lastLogin}</td>

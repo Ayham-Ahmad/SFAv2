@@ -44,6 +44,7 @@
             <span class="notif-badge" id="notif_badge" style="display:none;">0</span>
             <div class="notif-header-spacer"></div>
             <button type="button" class="notif-mark-all" id="notif_mark_all" style="display:none;">Mark all read</button>
+            <button type="button" class="notif-clear-all" id="notif_clear_all" style="display:none;">Clear all</button>
         </div>
         <div class="notif-table-wrap" id="notifications_list"></div>
     </div>
@@ -53,7 +54,14 @@
     <div class="modal-content notif-modal-content">
         <div class="notif-modal-title" id="notif_modal_title">Notification</div>
         <div id="notif_modal_body"></div>
+        <div id="notif_thread" style="display:none;">
+            <hr>
+            <div class="notif-thread-title">Thread</div>
+            <div id="notif_thread_list"></div>
+            <textarea id="notif_reply_input" rows="2" placeholder="Reply to the user…"></textarea>
+        </div>
         <div class="modal-actions">
+            <button type="button" class="submit-button" id="notif_reply_btn">Send reply</button>
             <button type="button" class="cancel-button" id="notif_modal_close">Close</button>
         </div>
     </div>

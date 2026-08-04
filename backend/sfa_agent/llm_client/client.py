@@ -1,4 +1,6 @@
 import asyncio
+import json
+import re
 import time
 import logging
 from groq import AsyncGroq
@@ -13,8 +15,17 @@ from ..exceptions import (
     HardLLMError,
     HardAccountError,
     HardModelError,
+    BudgetExhaustedError,
 )
 from .models import ModelTier
+from .ratelimit import (
+    RATE_LIMIT_SKIP_RETRY_SECONDS,
+    budget_error_message,
+    budget_exhausted,
+    is_rate_limited,
+    mark_rate_limited,
+    rate_limit_remaining,
+)
 from .retry import backoff, TransientError
 from .tracking import log_call
 from ..metrics import metrics
@@ -65,6 +76,55 @@ def _ensure_required(schema: dict) -> None:
                 schema["required"].append(prop)
     for v in schema.get("$defs", {}).values():
         _ensure_required(v)
+
+
+JSON_VALIDATE_MARKER = "json_validate_failed"
+
+# Retry a structured call on the same model up to this many times when the
+# provider rejects its output (json_validate_failed), feeding the rejected
+# generation back so the model can learn from the mistake.
+MAX_CORRECTIVE_RETRIES = 5
+
+
+def _json_validate_failed(e: Exception) -> bool:
+    return JSON_VALIDATE_MARKER in str(e).lower()
+
+
+def _extract_failed_generation(e: Exception) -> str:
+    """Best-effort extraction of the rejected generation from a Groq 400 body
+    (e.g. ``{"error": {"code": "json_validate_failed", "failed_generation": ...}})``).
+    Falls back to the full error string so the correction prompt still helps.
+    """
+    try:
+        body = getattr(e, "body", None)
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                gen = err.get("failed_generation")
+                if gen:
+                    return gen
+    except Exception:
+        pass
+    m = re.search(r'"failed_generation"\s*:\s*("(?:\\.|[^"\\])*")', str(e))
+    if m:
+        try:
+            return json.loads(m.group(1))
+        except Exception:
+            return m.group(1)
+    return str(e)
+
+
+def _build_correction_message(e: Exception, failed_generation: str) -> str:
+    return (
+        "Your previous structured response was rejected by the provider because "
+        "it did not match the required JSON schema. Learn from the error and "
+        "respond again with output that strictly satisfies the schema. "
+        "In particular, never concatenate or merge multiple allowed values into "
+        "one value (for example, if the valid IDs are [7, 6, 5], return [7, 6, 5] "
+        "as separate array elements — never [765]).\n\n"
+        f"Your rejected output:\n{failed_generation}\n\n"
+        f"Validation error:\n{e}"
+    )
 
 
 class LLMClient:
@@ -164,17 +224,25 @@ class LLMClient:
             }
 
         for model in tier.chain:
+            if is_rate_limited(model):
+                logger.info(
+                    "llm.rate_limited_skip | model=%s | remaining=%.0fs | skipping cooldown",
+                    model, rate_limit_remaining(model),
+                )
+                continue
             metrics.inc("pipeline_llm_model_used", {"model": model})
-            for attempt in (1, 2):
+            messages = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ]
+            for attempt in range(1, MAX_CORRECTIVE_RETRIES + 1):
                 start = time.time()
                 recorded = False
                 try:
                     effort = _resolve_reasoning_effort(model, reasoning_effort)
                     params: dict = {
                         "model": model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},                            {"role": "user", "content": user_content},
-                        ],
+                        "messages": messages,
                         "temperature": temperature,
                         "response_format": {
                             "type": "json_schema",
@@ -261,6 +329,12 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         ) from e
+                    if budget_exhausted(str(e)):
+                        logger.error(
+                            "llm.budget_exhausted | model=%s | err=%s",
+                            model, e,
+                        )
+                        raise BudgetExhaustedError(budget_error_message()) from e
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
                         metrics.inc("pipeline_llm_error_category", {
                             "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
@@ -272,9 +346,34 @@ class LLMClient:
                             model, e,
                         )
                         break
+                    if _json_validate_failed(e):
+                        if attempt < MAX_CORRECTIVE_RETRIES:
+                            logger.warning(
+                                "llm.json_validate_failed | model=%s | attempt=%d/%d | feeding back rejected output",
+                                model, attempt, MAX_CORRECTIVE_RETRIES,
+                            )
+                            messages.append({
+                                "role": "user",
+                                "content": _build_correction_message(
+                                    e, _extract_failed_generation(e)
+                                ),
+                            })
+                            continue
+                        logger.warning(
+                            "llm.json_validate_failed | model=%s | corrective retries exhausted | advancing to next model",
+                            model,
+                        )
+                        break
                     category = _classify_error(e, origin="request")
                     metrics.inc("pipeline_llm_error_category", {"category": category})
                     if category == "TRANSIENT":
+                        window = mark_rate_limited(model, str(e))
+                        if window is not None and window > RATE_LIMIT_SKIP_RETRY_SECONDS:
+                            logger.warning(
+                                "llm.rate_limit_cooldown | model=%s | window=%.0fs | advancing to next model | err=%s",
+                                model, window, e,
+                            )
+                            break
                         if attempt == 1:
                             logger.warning(
                                 "llm.transient | model=%s | attempt=%d | err=%s",
@@ -316,6 +415,12 @@ class LLMClient:
         include_reasoning: bool = True,
     ) -> ChatCompletion:
         for model in tier.chain:
+            if is_rate_limited(model):
+                logger.info(
+                    "llm.rate_limited_skip | model=%s | remaining=%.0fs | skipping cooldown",
+                    model, rate_limit_remaining(model),
+                )
+                continue
             metrics.inc("pipeline_llm_model_used", {"model": model})
             for attempt in (1, 2):
                 start = time.time()
@@ -400,6 +505,12 @@ class LLMClient:
                             "Your local LLM connection failed. Check the connection configuration "
                             "or switch to another model in admin settings."
                         ) from e
+                    if budget_exhausted(str(e)):
+                        logger.error(
+                            "llm.budget_exhausted | model=%s | err=%s",
+                            model, e,
+                        )
+                        raise BudgetExhaustedError(budget_error_message()) from e
                     if isinstance(e, (AgentCorrectableError, HardAccountError)):
                         metrics.inc("pipeline_llm_error_category", {
                             "category": "HARD_ACCOUNT" if isinstance(e, HardAccountError) else "AGENT_CORRECTABLE",
@@ -414,6 +525,13 @@ class LLMClient:
                     category = _classify_error(e, origin="request")
                     metrics.inc("pipeline_llm_error_category", {"category": category})
                     if category == "TRANSIENT":
+                        window = mark_rate_limited(model, str(e))
+                        if window is not None and window > RATE_LIMIT_SKIP_RETRY_SECONDS:
+                            logger.warning(
+                                "llm.rate_limit_cooldown | model=%s | window=%.0fs | advancing to next model | err=%s",
+                                model, window, e,
+                            )
+                            break
                         if attempt == 1:
                             logger.warning(
                                 "llm.transient | model=%s | attempt=%d | err=%s",

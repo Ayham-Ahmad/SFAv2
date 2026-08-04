@@ -3,14 +3,15 @@
   width: 100%;
 }
 
-#tents_table th:nth-child(1) { width: 40px; }
+#tents_table th:nth-child(1) { width: 50px; }
 #tents_table th:nth-child(2) { width: 20%; }
 #tents_table th:nth-child(3) { width: 100px; }
-#tents_table th:nth-child(4) { width: 140px; }
-#tents_table th:nth-child(5) { width: 100px; }
-#tents_table th:nth-child(6) { width: 110px; }
-#tents_table th:nth-child(7) { width: 110px; }
-#tents_table th:nth-child(8) { width: 120px; }
+#tents_table th:nth-child(4) { width: 100px; }
+#tents_table th:nth-child(5) { width: 110px; }
+#tents_table th:nth-child(6) { width: 130px; }
+#tents_table th:nth-child(7) { width: 130px; }
+#tents_table th:nth-child(8) { width: 130px; }
+#tents_table th:nth-child(9) { width: 140px; }
 
 #tents_table td {
   overflow: hidden;
@@ -20,6 +21,19 @@
 
 /* Connection column must not clip the status tooltip that floats above it. */
 #tents_table td:nth-child(5) {
+  overflow: visible;
+}
+
+/* Date columns must not clip their hover tooltips. */
+#tents_table td:nth-child(6),
+#tents_table td:nth-child(7),
+#tents_table td:nth-child(8) {
+  overflow: visible;
+}
+
+/* Status content must sit directly under the "Status" column header. */
+#tents_table td:nth-child(4) {
+  text-align: left;
   overflow: visible;
 }
 
@@ -216,10 +230,11 @@
   bottom: 130%;
   left: 50%;
   transform: translateX(-50%);
-  background-color: var(--bg-surface);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-default);
+  background-color: var(--tooltip-bg);
+  color: var(--tooltip-color);
+  border: 1px solid var(--tooltip-border);
   border-radius: 5px;
+  box-shadow: 0 2px 8px var(--tooltip-shadow);
   padding: 4px 8px;
   font-size: 0.75rem;
   white-space: nowrap;

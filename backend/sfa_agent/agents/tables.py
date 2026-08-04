@@ -1,6 +1,10 @@
+import logging
+
 from ..llm_client import LLMClient
 from ..contracts import TableSelection, TablesResult
 from .base import run_structured
+
+logger = logging.getLogger("sfa.agents")
 
 TABLES_PROMPT = (
     "You are a schema selection agent. Given a user query and a list of database "
@@ -41,7 +45,19 @@ async def run_tables(
     )
 
     if result is not None and result.tables:
-        return result
+        # The Tables agent may return a selection for a tent it was never shown
+        # (it saw only the tents in schema_by_tent, but tent_id is a free-form
+        # int). Keep only selections for tents the caller actually passed in —
+        # otherwise a hallucinated ID gets trusted and a selected tent is left
+        # with an empty schema downstream.
+        valid = [s for s in result.tables if s.tent_id in schema_by_tent]
+        if len(valid) != len(result.tables):
+            logger.warning(
+                "run_tables | drop=%d selections for tents not in input | input_tents=%s",
+                len(result.tables) - len(valid), list(schema_by_tent),
+            )
+        if valid:
+            return TablesResult(tables=valid)
 
     fallback = [
         TableSelection(tent_id=tent_id, tables=list(schema.keys()))

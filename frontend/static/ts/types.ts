@@ -54,6 +54,7 @@ export interface TentOut {
   is_active: boolean;
   is_connected: boolean;
   last_synced: string | null;
+  last_ping: string | null;
   db_created_at: string;
   db_status: string;
 }
@@ -114,8 +115,10 @@ export interface ChartProvenance {
 }
 
 export interface ChartConfig {
+  graph_id?: number;
   chart_type: string;
   title?: string;
+  description?: string;
   labels?: string[];
   datasets?: ChartDataset[];
   axis_labels?: ChartAxisLabels;
@@ -166,7 +169,6 @@ export interface ChatStreamEvent {
   tent_ids?: number[];
   tables?: { tables?: string[] }[];
   steps?: string;
-  thought?: string;
   tool?: string;
   friendly?: string;
   detail?: unknown;

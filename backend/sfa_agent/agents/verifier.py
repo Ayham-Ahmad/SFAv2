@@ -75,23 +75,48 @@ def _is_date_fragment(text: str, start: int, end: int) -> bool:
     return False
 
 
+def _is_hyphenated_compound(
+    text: str, start: int, end: int, before: str, after: str
+) -> bool:
+    """True when the number sits inside a hyphenated compound word.
+
+    Examples that should be skipped: "42-coin", "project-42", "300-token".
+    """
+    if after == "-" and end + 1 < len(text) and text[end + 1].isalpha():
+        return True
+    if before == "-" and start >= 2 and text[start - 2].isalpha():
+        return True
+    return False
+
+
+def _is_top_rank(text: str, start: int) -> bool:
+    """True when the number is a rank descriptor ("top 15 cryptocurrencies")."""
+    return re.search(r"\btop\s+$", text[:start].lower()) is not None
+
+
 def _extract_numbers(text: str) -> list[tuple[float, str]]:
     """Extract every number-like token from text with its surrounding context.
 
-    Numbers embedded in identifiers ("Bit20") and fragments of ISO-like dates
-    ("2024-12-31") are skipped — they are not claim values. Currency,
-    percentages, decimals, and standalone integers are kept.
+    Numbers embedded in identifiers ("Bit20"), fragments of ISO-like dates
+    ("2024-12-31"), numbers inside hyphenated compound words ("42-coin",
+    "project-42"), and rank descriptors ("top 15") are skipped — they are not
+    claim values. Currency, percentages, decimals, and standalone integers are
+    kept.
     """
     results = []
     for m in NUMBER_PATTERN.finditer(text):
         start, end = m.start(), m.end()
+        raw = m.group()
         before = text[start - 1] if start > 0 else ""
         after = text[end] if end < len(text) else ""
         if before.isalpha() or after.isalpha():
             continue
         if _is_date_fragment(text, start, end):
             continue
-        raw = m.group()
+        if _is_hyphenated_compound(text, start, end, before, after):
+            continue
+        if _is_top_rank(text, start):
+            continue
         context = text[max(0, start - 20):end + 20].strip()
         cleaned = raw.replace("$", "").replace(",", "").replace("%", "")
         try:
@@ -120,6 +145,32 @@ def _collect_tool_numbers(tool_outputs: list[dict]) -> list[float]:
                         if isinstance(v, (int, float)):
                             values.append(float(v))
     return values
+
+
+def _collect_tool_identifiers(tool_outputs: list[dict]) -> set[str]:
+    """Collect string cell values from tool output rows.
+
+    Ticker symbols, codes, and other identifiers are stored as string cells
+    (e.g. the symbol "42" for 42-coin). When the answer references such an
+    identifier it must NOT be flagged as a hallucinated number, so every
+    short, non-numeric string cell is treated as a known identifier.
+    """
+    identifiers: set[str] = set()
+    for entry in tool_outputs:
+        if not isinstance(entry, dict):
+            continue
+        data = entry.get("data", [])
+        if isinstance(data, list):
+            for row in data:
+                if not isinstance(row, dict):
+                    continue
+                for v in row.values():
+                    if not isinstance(v, str):
+                        continue
+                    cell = v.strip()
+                    if 1 <= len(cell) <= 24:
+                        identifiers.add(cell)
+    return identifiers
 
 
 def _collect_row_counts(tool_outputs: list[dict]) -> list[int]:
@@ -184,6 +235,18 @@ def _is_supported(
     ):
         return True
     return False
+
+
+def _is_identifier_value(value: float, identifiers: set[str]) -> bool:
+    """True when the claimed number matches a string identifier in the data.
+
+    Ticker symbols and codes live in string columns (e.g. the symbol "42" for
+    42-coin). An answer that references such an identifier is naming a real
+    row label, not claiming a numeric value, so it must not be flagged.
+    """
+    if not value.is_integer():
+        return False
+    return str(int(value)) in identifiers
 
 
 def _sanitize_tool_output_for_prompt(entry: dict) -> str:
@@ -267,6 +330,7 @@ def _deterministic_numeric_check(
     """
     claimed = _extract_numbers(answer_text)
     available = _collect_tool_numbers(tool_outputs)
+    identifiers = _collect_tool_identifiers(tool_outputs)
     row_counts = _collect_row_counts(tool_outputs)
     any_truncated = any(
         isinstance(entry, dict) and entry.get("truncated")
@@ -289,6 +353,8 @@ def _deterministic_numeric_check(
             row_counts,
             allow_row_counts=not any_truncated,
         ):
+            continue
+        if _is_identifier_value(value, identifiers):
             continue
         if any_truncated:
             continue

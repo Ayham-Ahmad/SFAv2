@@ -12,9 +12,9 @@
         <div class="chat-header">
             <span class="chat-title">SFA Agent</span>
             <div class="chat-header-right">
-                <button id="chat_clear_btn" class="chat-clear-btn" title="Clear chat">Clear</button>
+                <button id="chat_clear_btn" class="chat-clear-btn" data-tooltip="Clear chat">Clear</button>
                 <select id="model_selector" class="model-selector">
-                    <option value="llama-3.1-8b-instant">8B (Llama 3.1)</option>
+                    <option value=""></option>
                 </select>
                 <span class="chat-status" id="chat_status">Ready</span>
             </div>
@@ -36,8 +36,8 @@
             <div class="chat-input-wrapper">
                 <textarea id="chat_input" placeholder="Ask a financial question..." rows="1" maxlength="2000"></textarea>
                 <div class="chat-input-actions">
-                    <button id="chat_stop_btn" class="chat-stop-btn" style="display:none" title="Stop generation">&#x25A0;</button>
-                    <button id="chat_send_btn" class="chat-send-btn" title="Send (Enter)">&#x2192;</button>
+                    <button id="chat_stop_btn" class="chat-stop-btn" style="display:none" data-tooltip="Stop generation">&#x25A0;</button>
+                    <button id="chat_send_btn" class="chat-send-btn" data-tooltip="Send (Enter)">&#x2192;</button>
                 </div>
             </div>
             <div class="chat-input-hint">
@@ -46,12 +46,15 @@
         </div>
     </div>
 
+    <div class="panel-splitter" id="panel_splitter" role="separator" aria-orientation="vertical"
+        data-tooltip="Drag to resize"></div>
+
     <div class="graphs-panel" id="graphs_panel">
         <div class="graphs-header">
             <span class="graphs-title">Visualizations</span>
             <div class="graphs-header-right">
                 <span class="graphs-count" id="graphs_count"></span>
-                <button class="graphs-delete-all" id="graphs_delete_all" title="Delete all graphs">Delete all</button>
+                <button class="graphs-delete-all" id="graphs_delete_all" data-tooltip="Delete all graphs">Delete all</button>
             </div>
         </div>
         <div class="graphs-container" id="graphs_container">

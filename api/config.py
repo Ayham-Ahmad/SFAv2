@@ -15,7 +15,7 @@ class StaticSettings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int  = 1440
     DATABASE_URL:               str   = "sqlite:///./api/database/data/sfa_database.db"
     TIMEOUT_SECONDS:            int   = 180
-    ROW_LIMIT:                  int   = 20
+    ROW_LIMIT:                  int   = 100
     MAX_GRAPHS:                 int   = 1000
     CONNECTION_TTL_MINUTES:     int   = 30
     MAX_CACHED_CONNECTIONS:     int   = 100

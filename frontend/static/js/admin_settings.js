@@ -1,4 +1,4 @@
-import { showToast, fetchJSON, fetchCompany, formatDate } from "./base.js";
+import { showToast, fetchJSON, fetchCompany, formatDateCell } from "./base.js";
 import { PLAN_LIMITS } from "./types.js";
 let companyData = null;
 let activeGraphIndex = 1;
@@ -24,7 +24,7 @@ function populateAll(data) {
     }
     const createdAt = document.getElementById("company_created_at");
     if (createdAt) {
-        createdAt.textContent = formatDate(data.company_created_at);
+        createdAt.innerHTML = formatDateCell(data.company_created_at);
     }
     const llmCard = document.getElementById("local_llm_card");
     if (llmCard)
@@ -43,10 +43,27 @@ function populateAll(data) {
 }
 function renderLimits(data) {
     const limits = PLAN_LIMITS[data.plan] ?? PLAN_LIMITS["free"];
-    setText("limit_dbs", `${data.databases_count}/${limits.dbs}`);
-    setText("limit_managers", `${data.managers_count}/${limits.managers}`);
-    setText("limit_tables", `${data.total_tables_count ?? 0}/${limits.tables}`);
-    setText("limit_storage", `${(data.total_storage_mb ?? 0).toFixed(1)}/${limits.storage_mb} MB`);
+    const usage = {
+        limit_dbs: [data.databases_count, limits.dbs],
+        limit_managers: [data.managers_count, limits.managers],
+        limit_tables: [data.total_tables_count ?? 0, limits.tables],
+        limit_storage: [Number((data.total_storage_mb ?? 0).toFixed(1)), limits.storage_mb],
+    };
+    const labels = {
+        limit_dbs: `${usage.limit_dbs[0]}/${usage.limit_dbs[1]}`,
+        limit_managers: `${usage.limit_managers[0]}/${usage.limit_managers[1]}`,
+        limit_tables: `${usage.limit_tables[0]}/${usage.limit_tables[1]}`,
+        limit_storage: `${usage.limit_storage[0]}/${usage.limit_storage[1]} MB`,
+    };
+    for (const [id, [used, allowed]] of Object.entries(usage)) {
+        const el = document.getElementById(id);
+        if (!el)
+            continue;
+        el.textContent = labels[id];
+        const over = used > allowed;
+        el.classList.toggle("limit-over", over);
+        el.title = over ? "Over the limit for your current plan." : "";
+    }
     const pillsContainer = document.getElementById("model_pills");
     if (pillsContainer) {
         pillsContainer.innerHTML = "";
@@ -243,11 +260,6 @@ function setSelectValue(id, value) {
     const el = document.getElementById(id);
     if (el)
         el.value = value;
-}
-function setText(id, value) {
-    const el = document.getElementById(id);
-    if (el)
-        el.textContent = value;
 }
 function getVal(id) {
     return document.getElementById(id)?.value?.trim() ?? "";

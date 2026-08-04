@@ -16,7 +16,7 @@ DEFAULT_MODELS = [
         "input_price": 0.15,
         "output_price": 0.60,
         "context_window": 131072,
-        "plans": ["pro", "ultra"],
+        "plans": ["free", "pro", "ultra"],
         "active": True,
         "is_intent_model": False,
     },
@@ -27,7 +27,7 @@ DEFAULT_MODELS = [
         "input_price": 0.10,
         "output_price": 0.40,
         "context_window": 65536,
-        "plans": ["pro", "ultra"],
+        "plans": ["free", "pro", "ultra"],
         "active": True,
         "is_intent_model": False,
     },
@@ -60,13 +60,18 @@ class ModelConfigCRUD:
 
     @staticmethod
     def seed_defaults(db: Session):
+        # Business rule (v0.8): every cloud model is available to every plan;
+        # the only per-plan difference is that the Local LLM is Ultra-only.
+        # Plans are synced each startup so an existing install is migrated to
+        # the same rule. `active` and other fields are left untouched so a
+        # super-admin can still disable a model or add custom ones.
         existing_ids = {m.model_id for m in db.query(ModelConfig.model_id).all()}
         for entry in DEFAULT_MODELS:
             if entry["model_id"] not in existing_ids:
                 db.add(ModelConfig(**entry))
             else:
                 record = db.query(ModelConfig).filter(ModelConfig.model_id == entry["model_id"]).first()
-                if record and (not record.plans or record.plans == []):
+                if record and (record.plans or []) != entry["plans"]:
                     record.plans = entry["plans"]
         db.commit()
 
@@ -190,8 +195,9 @@ class ModelConfigCRUD:
         record = ModelConfigCRUD.get_by_config_id(db, config_id)
         if not record:
             return None, "Model not found."
-        if not record.active:
-            return None, "Cannot assign an inactive model as intent model."
+        # The intent model drives intent/tent/table classification (structured
+        # output) and may stay usable even when it is removed from the reasoning
+        # plans and deactivated. Only the context window is enforced here.
         if record.context_window < ModelConfigCRUD.MIN_INTENT_CONTEXT:
             return None, f"Intent model requires at least {ModelConfigCRUD.MIN_INTENT_CONTEXT} context window (this model has {record.context_window})."
 
@@ -213,4 +219,8 @@ class ModelConfigCRUD:
 
     @staticmethod
     def get_intent_model(db: Session) -> Optional[ModelConfig]:
-        return db.query(ModelConfig).filter(ModelConfig.is_intent_model == True, ModelConfig.active == True).first()
+        # No active filter: the selected intent model is used for intent/tent/
+        # table classification even if it was removed from the reasoning plans
+        # and became inactive. Without this, editing a model's plans deactivated
+        # it and every chat crashed with "No intent model configured".
+        return db.query(ModelConfig).filter(ModelConfig.is_intent_model == True).first()

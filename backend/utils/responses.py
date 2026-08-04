@@ -22,7 +22,6 @@ def get_fallback_response(answer_text: str = None):
         answer_text = "I reached the maximum number of thinking steps without finding a complete answer."
         
     return {
-            "thought": "Max iterations reached. Providing summary from gathered data.", 
             "action": "Final Answer", 
             "action_input": answer_text
         }

@@ -10,7 +10,13 @@ TENTS_PROMPT = (
     "one or more connected databases (called 'tents'). Given the query and the "
     "list of available tents, return the IDs of the tent(s) most relevant to "
     "answering the question. Only include a tent if its likely to contain "
-    "relevant financial or operational data for this specific query."
+    "relevant financial or operational data for this specific query.\n\n"
+    "IMPORTANT — output rules:\n"
+    "- Return each tent ID as its own separate element in the JSON array.\n"
+    "- Never concatenate, merge, or combine multiple IDs into one number.\n"
+    "  For example, for tents 7, 6 and 5 return [7, 6, 5] — never [765] or [76543].\n"
+    "- Only use IDs that are listed below as available. Every value you emit must "
+    "be exactly one of the available IDs, one digit per element.\n"
 )
 
 

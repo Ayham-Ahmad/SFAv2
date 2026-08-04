@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, formatDate } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, formatDateCell } from "./base.js";
 const tableBody = document.querySelector("#companies_table_body");
 const countEl = document.getElementById("companies_count");
 loadCompanies();
@@ -18,13 +18,13 @@ async function loadCompanies() {
         }
         for (const company of companies) {
             const tr = document.createElement("tr");
-            const formattedDate = formatDate(company.company_created_at);
+            const formattedDate = formatDateCell(company.company_created_at);
             const companyName = company.company_name.length > 20
                 ? company.company_name.slice(0, 20) + "..."
                 : company.company_name;
             tr.innerHTML = `
         <td>${company.company_id}</td>
-        <td title="${escapeHtml(company.company_name)}">${escapeHtml(companyName)}</td>
+        <td data-tooltip="${escapeHtml(company.company_name)}">${escapeHtml(companyName)}</td>
         <td>${escapeHtml(company.plan)}</td>
         <td>${company.databases_count}</td>
         <td>${company.managers_count}</td>
