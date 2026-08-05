@@ -9,6 +9,8 @@ const form = document.getElementById("model_form");
 const cancelBtn = document.getElementById("modal_cancel_btn");
 const intentCheck = document.getElementById("field_is_intent_model");
 const roleCheck = document.getElementById("field_role_testing");
+const providerSelect = document.getElementById("field_provider");
+const thinkingCheck = document.getElementById("field_thinking_enabled");
 const planCheckboxes = () => form?.querySelectorAll("input[name='plans']") ?? [];
 let editingId = null;
 let prevIntent = false;
@@ -19,7 +21,7 @@ loadModels();
 async function loadModels() {
     if (!tableBody)
         return;
-    tableBody.innerHTML = "<tr><td colspan='10'>Loading...</td></tr>";
+    tableBody.innerHTML = "<tr><td colspan='12'>Loading...</td></tr>";
     try {
         const models = await fetchJSON("/api/super-admin/models", { toastErrors: false });
         if (countEl) {
@@ -32,7 +34,7 @@ async function loadModels() {
             existingModelIds.add(m.model_id);
         }
         if (models.length === 0) {
-            tableBody.innerHTML = "<tr><td colspan='10'>No models found.</td></tr>";
+            tableBody.innerHTML = "<tr><td colspan='12'>No models found.</td></tr>";
             return;
         }
         for (const m of models) {
@@ -50,12 +52,17 @@ async function loadModels() {
                 roles.push('<span class="role-badge role-intent" data-tooltip="Intent Model">I</span>');
             if (m.role === MODEL_ROLE_TESTING)
                 roles.push('<span class="role-badge role-testing" data-tooltip="Testing Model">T</span>');
+            if (m.thinking_enabled)
+                roles.push('<span class="role-badge role-thinking" data-tooltip="Thinking mode (DeepSeek)">TH</span>');
             const roleCell = roles.length > 0 ? roles.join("") : "-";
+            const provider = m.provider || "groq";
             tr.innerHTML = `
         <td data-tooltip="${escapeHtml(m.model_id)}"><code>${escapeHtml(shortId)}</code></td>
         <td class="role-cell-col">${roleCell}</td>
         <td data-tooltip="${escapeHtml(m.display_name)}">${escapeHtml(m.display_name)}</td>
+        <td><span class="plan-badge" data-tooltip="Routes to ${escapeHtml(provider)}">${escapeHtml(provider)}</span></td>
         <td>$${m.input_price.toFixed(6).replace(/\.?0+$/, "")}</td>
+        <td>${m.input_price_cache_hit != null ? "$" + m.input_price_cache_hit.toFixed(6).replace(/\.?0+$/, "") : '<span class="text-muted" data-tooltip="Uses the input price">—</span>'}</td>
         <td>$${m.output_price.toFixed(6).replace(/\.?0+$/, "")}</td>
         <td>${formatContextWindow(m.context_window)}</td>
         <td>${plans}</td>
@@ -87,7 +94,7 @@ async function loadModels() {
         });
     }
     catch (e) {
-        tableBody.innerHTML = "<tr><td colspan='10'>Failed to load models.</td></tr>";
+        tableBody.innerHTML = "<tr><td colspan='12'>Failed to load models.</td></tr>";
         showToast(e.message, "error");
     }
 }
@@ -129,7 +136,9 @@ function openEditModal(model, returnFocusTo) {
     const fields = {
         model_id: model.model_id,
         display_name: model.display_name,
+        provider: model.provider || "groq",
         input_price: model.input_price,
+        input_price_cache_hit: model.input_price_cache_hit ?? "",
         output_price: model.output_price,
         context_window: model.context_window,
     };
@@ -153,11 +162,12 @@ function openEditModal(model, returnFocusTo) {
         intentCheck.checked = model.is_intent_model;
     if (roleCheck)
         roleCheck.checked = model.role === MODEL_ROLE_TESTING;
+    if (thinkingCheck)
+        thinkingCheck.checked = !!model.thinking_enabled;
 }
 addBtn?.addEventListener("click", () => {
     editingId = null;
     prevIntent = false;
-    existingModelIds.clear();
     if (modalTitle)
         modalTitle.textContent = "Add Model";
     if (form)
@@ -186,6 +196,7 @@ form?.addEventListener("submit", async (e) => {
     const modelIdInput = form.elements.namedItem("model_id");
     const displayNameInput = form.elements.namedItem("display_name");
     const inputPriceEl = form.elements.namedItem("input_price");
+    const cachePriceEl = form.elements.namedItem("input_price_cache_hit");
     const outputPriceEl = form.elements.namedItem("output_price");
     const modelId = modelIdInput.value.trim();
     const displayName = displayNameInput.value.trim();
@@ -217,13 +228,15 @@ form?.addEventListener("submit", async (e) => {
     const data = {
         model_id: modelId,
         display_name: displayName,
-        provider: "groq",
+        provider: providerSelect?.value || "groq",
         input_price: parseFloat(inputPrice) || 0,
+        input_price_cache_hit: cachePriceEl.value.trim() === "" ? null : parseFloat(cachePriceEl.value) || 0,
         output_price: parseFloat(outputPrice) || 0,
         context_window: parseInt(form.elements.namedItem("context_window").value) || 0,
         plans: selectedPlans,
         active: false,
         role: roleCheck?.checked ? MODEL_ROLE_TESTING : "",
+        thinking_enabled: thinkingCheck?.checked ?? false,
     };
     const wantIntent = intentCheck?.checked ?? false;
     const needIntentConfirm = wantIntent && !prevIntent;
@@ -243,9 +256,10 @@ form?.addEventListener("submit", async (e) => {
                     await fetch(`/api/super-admin/models/${savedId}/set-intent`, { method: "PATCH", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
                 }
             }
+            const isEdit = !!editingId;
             closeModal();
             loadModels();
-            showToast(editingId ? "Model updated." : "Model created.", "success");
+            showToast(isEdit ? "Model updated." : "Model created.", "success");
         }
         catch (e) {
             showToast(e.message, "error");

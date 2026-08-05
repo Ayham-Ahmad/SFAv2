@@ -40,6 +40,8 @@ _GRAPH_MIGRATIONS = {
     ],
     "model_configs": [
         ("role", "role VARCHAR(50) DEFAULT ''"),
+        ("thinking_enabled", "thinking_enabled BOOLEAN DEFAULT 0"),
+        ("input_price_cache_hit", "input_price_cache_hit FLOAT"),
     ],
     "tents": [
         ("db_status", "db_status VARCHAR(20) DEFAULT ''"),

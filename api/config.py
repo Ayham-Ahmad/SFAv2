@@ -42,6 +42,8 @@ class EnvSettings(BaseSettings):
     SENTRY_SDK_DNS:    str = Field(default_factory=lambda: os.getenv("SENTRY_SDK_DNS", ""))
     GROQ_API_KEY:      str = Field(default_factory=lambda: os.getenv("GROQ_API_KEY", ""))
     OPENAI_API_KEY:    str = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
+    DEEPSEEK_API_KEY:  str = Field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
+    DEEPSEEK_BASE_URL: str = Field(default_factory=lambda: os.getenv("DEEPSEEK_BASE_URL", ""))
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)

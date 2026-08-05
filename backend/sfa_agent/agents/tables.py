@@ -10,7 +10,9 @@ TABLES_PROMPT = (
     "You are a schema selection agent. Given a user query and a list of database "
     "tables (with columns and types), return only the tables that contain data "
     "relevant to answering the query. Be precise — include a table only if at "
-    "least one of its columns is likely needed."
+    "least one of its columns is likely needed.\n"
+    "Prefer the FEWEST tables that fully answer the query: every extra table "
+    "means extra joins and wasted tokens downstream. Usually one table is enough."
 )
 
 

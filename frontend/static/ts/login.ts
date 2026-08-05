@@ -55,7 +55,8 @@ function activateTab(tab: "login" | "signup"): void {
 function onTabKeydown(e: KeyboardEvent): void {
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     e.preventDefault();
-    const active = loginTab?.getAttribute("aria-selected") === "true" ? "signup" : "login";
+    const active =
+      loginTab?.getAttribute("aria-selected") === "true" ? "signup" : "login";
     activateTab(active);
     (active === "login" ? loginTab : signupTab)?.focus();
   } else if (e.key === "Enter" || e.key === " ") {
@@ -87,12 +88,15 @@ async function login(): Promise<void> {
   formData.append("password", user.password);
 
   try {
-    const data: ReturnedUserDetails = await fetchJSON<ReturnedUserDetails>("/token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: formData,
-      toastErrors: false,
-    });
+    const data: ReturnedUserDetails = await fetchJSON<ReturnedUserDetails>(
+      "/token",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: formData,
+        toastErrors: false,
+      },
+    );
 
     localStorage.setItem("user", JSON.stringify(data));
 
@@ -104,14 +108,16 @@ async function login(): Promise<void> {
     if (errorElement) errorElement.className = "hidden-message";
 
     if (data.user.role === "superadmin" || data.user.role === "admin") {
-      fetch("/api/tents/check-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => {});
+      fetch("/api/tents/check-all", {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-CSRF-Token": getCsrfToken() },
+      }).catch(() => {});
     }
 
     if (data.user.role === "superadmin") {
       window.location.href = "/super-admin/dashboard";
-    } else if (data.user.role === "admin") {
-      window.location.href = "/admin/settings";
-    } else if (data.user.role === "manager") {
+    } else {
       window.location.href = "/analytics";
     }
   } catch (e) {

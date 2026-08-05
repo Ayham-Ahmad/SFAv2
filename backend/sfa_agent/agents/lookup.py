@@ -26,7 +26,9 @@ LOOKUP_PROMPT = (
     "schema), 'operation' ('find' returns matching documents, 'count' returns "
     "the total), an optional 'filter_json' (a JSON object string, e.g. "
     "'{\"year\": 2024}'), and an optional 'limit'.\n"
-    "- Always return the database tent_id with the query."
+    "- Always return the database tent_id with the query.\n"
+    "- Answer with this ONE query — use aggregates in a single SELECT so no "
+    "follow-up query is needed. Never plan a second, exploratory query."
 )
 
 

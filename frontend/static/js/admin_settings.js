@@ -129,20 +129,24 @@ const graphTypeSelect = document.getElementById("graph_type");
 graphTypeSelect?.addEventListener("change", applyGraphFieldVisibility);
 function applyGraphFieldVisibility() {
     const type = graphTypeSelect?.value ?? "bar";
-    const isPie = type === "pie";
     document.querySelectorAll("[data-graph-for]").forEach((el) => {
-        const rule = el.getAttribute("data-graph-for");
-        if (rule === "all") {
-            el.style.display = "";
-        }
-        else if (rule === "pie") {
-            el.style.display = isPie ? "" : "none";
-        }
-        else if (rule === "!pie") {
-            el.style.display = isPie ? "none" : "";
-        }
+        const rule = (el.getAttribute("data-graph-for") || "all").trim();
+        const tokens = rule.split(/\s+/).filter(Boolean);
+        el.style.display = graphRuleMatches(tokens, type) ? "" : "none";
     });
     toggleRangeLimit();
+}
+function graphRuleMatches(tokens, type) {
+    // Supports space-separated rules like "all", "pie", "!pie",
+    // "!pie !scatter": negated tokens hide the field for those chart types,
+    // positive tokens show it only for those chart types.
+    const negated = tokens.filter((t) => t.startsWith("!")).map((t) => t.slice(1));
+    const positive = tokens.filter((t) => !t.startsWith("!") && t !== "all");
+    if (negated.includes(type))
+        return false;
+    if (positive.length === 0)
+        return true;
+    return positive.includes(type);
 }
 const rangeMode = document.getElementById("graph_range_mode");
 rangeMode?.addEventListener("change", toggleRangeLimit);

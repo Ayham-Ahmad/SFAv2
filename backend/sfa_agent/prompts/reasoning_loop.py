@@ -21,11 +21,37 @@ SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {c
 
 {dialect_notes}
 
-{LOOP_RULES}
+{loop_rules}
 
 {PRESENTATION_NOTE}
 
 {few_shot}"""
+
+
+DEEPSEEK_LOOP_RULES = LOOP_RULES + """
+## DeepSeek execution discipline (read before calling any tool)
+- GO STRAIGHT TO THE TARGET. Your iteration budget is tight — every tool call
+  costs tokens and latency. Decide the exact query from the plan and the schema
+  (the schema already lists the columns), then run it ONCE. Never send "peek"
+  queries like `SELECT ... LIMIT 5` just to discover columns you already know.
+  This applies to every question type — trend charts, comparisons, averages,
+  lists — the target is reached in the first query, always.
+- If you genuinely need a preview before committing to the target query, keep it
+  tiny: one small query with a small LIMIT (e.g. 20-50). Then commit.
+- The `source_query_index` of make_chart and calculate is the position of the
+  run_sql result in THIS conversation: 0 = first run_sql result, 1 = second,
+  and so on. It MUST point at the exact result containing the columns you want.
+  If those columns came from the Nth query you ran, pass N - 1.
+- Read prior tool results before querying again. Never re-run a query you
+  already have a result for — reuse it via source_query_index.
+- Follow the plan's tent/table choices. Do not switch to a different database
+  unless the planned one demonstrably lacks the required data.
+- If the first query returns the wrong granularity (e.g. quarterly when you need
+  monthly), issue exactly ONE corrective aggregation query at the right
+  granularity, note its index, and use THAT for the chart. Do not keep probing.
+- Every number in the final answer must be traceable to a run_sql or calculate
+  result received in this conversation. Never merge, total, or derive figures
+  mentally — call calculate() for that."""
 
 
 def build_loop_system_prompt(
@@ -35,6 +61,7 @@ def build_loop_system_prompt(
     complexity: str = "ANALYSIS",
     dialect_notes: str = "",
     available_tents: list[int] | None = None,
+    provider: str | None = None,
 ) -> str:
     dialect_block = f"## Dialect notes\n{dialect_notes}" if dialect_notes else ""
     if available_tents:
@@ -45,6 +72,7 @@ def build_loop_system_prompt(
         )
     else:
         tents_block = "(no databases available — call select_tents to select one)"
+    is_deepseek = provider == "deepseek"
     return SYSTEM_PROMPT_TEMPLATE.format(
         company_name=company_name,
         DATA_INTEGRITY_OATH=DATA_INTEGRITY_OATH,
@@ -52,10 +80,12 @@ def build_loop_system_prompt(
         plan_steps=plan_steps or "(no plan — proceed step by step)",
         SQL_GUIDANCE=SQL_GUIDANCE,
         dialect_notes=dialect_block,
-        LOOP_RULES=LOOP_RULES,
+        loop_rules=DEEPSEEK_LOOP_RULES if is_deepseek else LOOP_RULES,
         PRESENTATION_NOTE=PRESENTATION_NOTE,
         available_tents=tents_block,
-        few_shot=_get_few_shot(complexity, available_tents),
+        few_shot=_get_deepseek_few_shot(complexity, available_tents)
+        if is_deepseek
+        else _get_few_shot(complexity, available_tents),
     )
 
 
@@ -116,3 +146,41 @@ def _get_few_shot(complexity: str, available_tents: list[int] | None = None) -> 
     elif complexity == "COMPUTATION":
         return COMPUTATION_EXAMPLE.replace("tent_id=1", example)
     return ANALYSIS_EXAMPLE.replace("tent_id=1", example)
+
+
+DEEPSEEK_ANALYSIS_EXAMPLE = """
+Example — ANALYSIS with a wrong-granularity first query (index discipline):
+
+User: Generate a monthly sales trend chart.
+Assistant: [calls run_sql(tent_id=1, sql="SELECT year, quarter, revenue FROM financials ORDER BY year, quarter")]
+Tool: [returns 100 rows: year/quarter/revenue]   <- this is source_query_index 0
+Assistant: The data is quarterly, not monthly — re-query at monthly granularity.
+Assistant: [calls run_sql(tent_id=1, sql="SELECT substr(date, 1, 7) AS month, SUM(close) AS total FROM prices GROUP BY substr(date, 1, 7) ORDER BY month")]
+Tool: [returns 68 rows: month/total]             <- this is source_query_index 1
+Assistant: [calls make_chart(source_query_index=1, chart_type="line", title="Monthly Sales Trend", x_column="month", y_column="total", description="Monthly total over the reported period.")]
+Tool: [returns chart config]
+Assistant: The monthly trend is now charted from the second query result (index 1), because index 0 holds quarterly data with different columns."""
+
+DEEPSEEK_LOOKUP_EXAMPLE = LOOKUP_EXAMPLE
+
+DEEPSEEK_COMPUTATION_EXAMPLE = """
+Example — COMPUTATION after a first exploratory query (index discipline):
+
+User: What is the gross margin growth rate?
+Assistant: [calls run_sql(tent_id=1, sql="SELECT revenue, cost FROM quarterly WHERE quarter IN ('2024Q3','2024Q4')")]
+Tool: [returns revenue/cost rows]                <- source_query_index 0
+Assistant: [calls run_sql(tent_id=1, sql="SELECT SUM(revenue) AS rev, SUM(cost) AS cost FROM quarterly WHERE quarter IN ('2024Q3','2024Q4')")]
+Tool: [returns one row: rev/cost]                <- source_query_index 1
+Assistant: [calls calculate(source_query_index=1, columns=["rev","cost"], expression="(rev - cost) / rev * 100")]
+Tool: [returns gross_margin values]
+Assistant: Gross margin for the combined period is reported from the aggregated second query."""
+
+
+def _get_deepseek_few_shot(complexity: str, available_tents: list[int] | None = None) -> str:
+    example_tent = available_tents[0] if available_tents else 1
+    example = f"tent_id={example_tent}"
+    if complexity == "LOOKUP":
+        return DEEPSEEK_LOOKUP_EXAMPLE.replace("tent_id=1", example)
+    elif complexity == "COMPUTATION":
+        return DEEPSEEK_COMPUTATION_EXAMPLE.replace("tent_id=1", example)
+    return DEEPSEEK_ANALYSIS_EXAMPLE.replace("tent_id=1", example)

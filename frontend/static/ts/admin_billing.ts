@@ -121,7 +121,7 @@ cancelBtn?.addEventListener("click", () => {
 
 async function changePlan(newPlan: string): Promise<void> {
   try {
-    await fetchJSON("/api/admin/company", { method: "PATCH", body: { plan: newPlan }, toastErrors: false });
+    await fetchJSON("/api/admin/company/plan", { method: "PATCH", body: { plan: newPlan }, toastErrors: false });
     currentPlan = newPlan;
     renderBilling();
     showToast(`Plan changed to ${newPlan.charAt(0).toUpperCase() + newPlan.slice(1)}.`, "success");

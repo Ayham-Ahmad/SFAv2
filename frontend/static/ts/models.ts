@@ -7,11 +7,13 @@ interface ModelConfig {
   provider: string;
   input_price: number;
   output_price: number;
+  input_price_cache_hit: number | null;
   context_window: number;
   plans: string[];
   active: boolean;
   role: string;
   is_intent_model: boolean;
+  thinking_enabled: boolean;
   added_at: string;
 }
 
@@ -26,6 +28,8 @@ const form = document.getElementById("model_form") as HTMLFormElement | null;
 const cancelBtn = document.getElementById("modal_cancel_btn") as HTMLButtonElement | null;
 const intentCheck = document.getElementById("field_is_intent_model") as HTMLInputElement | null;
 const roleCheck = document.getElementById("field_role_testing") as HTMLInputElement | null;
+const providerSelect = document.getElementById("field_provider") as HTMLSelectElement | null;
+const thinkingCheck = document.getElementById("field_thinking_enabled") as HTMLInputElement | null;
 const planCheckboxes = () => form?.querySelectorAll<HTMLInputElement>("input[name='plans']") ?? [];
 
 let editingId: number | null = null;
@@ -39,7 +43,7 @@ loadModels();
 
 async function loadModels(): Promise<void> {
   if (!tableBody) return;
-  tableBody.innerHTML = "<tr><td colspan='10'>Loading...</td></tr>";
+  tableBody.innerHTML = "<tr><td colspan='12'>Loading...</td></tr>";
 
   try {
     const models: ModelConfig[] = await fetchJSON<ModelConfig[]>("/api/super-admin/models", { toastErrors: false });
@@ -55,7 +59,7 @@ async function loadModels(): Promise<void> {
     }
 
     if (models.length === 0) {
-      tableBody.innerHTML = "<tr><td colspan='10'>No models found.</td></tr>";
+      tableBody.innerHTML = "<tr><td colspan='12'>No models found.</td></tr>";
       return;
     }
 
@@ -74,13 +78,17 @@ async function loadModels(): Promise<void> {
       const roles: string[] = [];
       if (m.is_intent_model) roles.push('<span class="role-badge role-intent" data-tooltip="Intent Model">I</span>');
       if (m.role === MODEL_ROLE_TESTING) roles.push('<span class="role-badge role-testing" data-tooltip="Testing Model">T</span>');
+      if (m.thinking_enabled) roles.push('<span class="role-badge role-thinking" data-tooltip="Thinking mode (DeepSeek)">TH</span>');
       const roleCell = roles.length > 0 ? roles.join("") : "-";
+      const provider = m.provider || "groq";
 
       tr.innerHTML = `
         <td data-tooltip="${escapeHtml(m.model_id)}"><code>${escapeHtml(shortId)}</code></td>
         <td class="role-cell-col">${roleCell}</td>
         <td data-tooltip="${escapeHtml(m.display_name)}">${escapeHtml(m.display_name)}</td>
+        <td><span class="plan-badge" data-tooltip="Routes to ${escapeHtml(provider)}">${escapeHtml(provider)}</span></td>
         <td>$${m.input_price.toFixed(6).replace(/\.?0+$/, "")}</td>
+        <td>${m.input_price_cache_hit != null ? "$" + m.input_price_cache_hit.toFixed(6).replace(/\.?0+$/, "") : '<span class="text-muted" data-tooltip="Uses the input price">—</span>'}</td>
         <td>$${m.output_price.toFixed(6).replace(/\.?0+$/, "")}</td>
         <td>${formatContextWindow(m.context_window)}</td>
         <td>${plans}</td>
@@ -113,7 +121,7 @@ async function loadModels(): Promise<void> {
       });
     });
   } catch (e) {
-    tableBody.innerHTML = "<tr><td colspan='10'>Failed to load models.</td></tr>";
+    tableBody.innerHTML = "<tr><td colspan='12'>Failed to load models.</td></tr>";
     showToast((e as Error).message, "error");
   }
 }
@@ -152,7 +160,9 @@ function openEditModal(model: ModelConfig, returnFocusTo?: HTMLElement): void {
   const fields: Record<string, string | number> = {
     model_id: model.model_id,
     display_name: model.display_name,
+    provider: model.provider || "groq",
     input_price: model.input_price,
+    input_price_cache_hit: model.input_price_cache_hit ?? "",
     output_price: model.output_price,
     context_window: model.context_window,
   };
@@ -176,12 +186,12 @@ function openEditModal(model: ModelConfig, returnFocusTo?: HTMLElement): void {
   prevIntent = model.is_intent_model;
   if (intentCheck) intentCheck.checked = model.is_intent_model;
   if (roleCheck) roleCheck.checked = model.role === MODEL_ROLE_TESTING;
+  if (thinkingCheck) thinkingCheck.checked = !!model.thinking_enabled;
 }
 
 addBtn?.addEventListener("click", () => {
   editingId = null;
   prevIntent = false;
-  existingModelIds.clear();
   if (modalTitle) modalTitle.textContent = "Add Model";
   if (form) form.reset();
   if (intentCheck) intentCheck.checked = false;
@@ -205,6 +215,7 @@ form?.addEventListener("submit", async (e) => {
   const modelIdInput = form.elements.namedItem("model_id") as HTMLInputElement;
   const displayNameInput = form.elements.namedItem("display_name") as HTMLInputElement;
   const inputPriceEl = form.elements.namedItem("input_price") as HTMLInputElement;
+  const cachePriceEl = form.elements.namedItem("input_price_cache_hit") as HTMLInputElement;
   const outputPriceEl = form.elements.namedItem("output_price") as HTMLInputElement;
 
   const modelId = modelIdInput.value.trim();
@@ -241,16 +252,18 @@ form?.addEventListener("submit", async (e) => {
   const selectedPlans: string[] = [];
   planCbs.forEach((cb) => selectedPlans.push(cb.value));
 
-  const data: Record<string, string | number | boolean | string[]> = {
+  const data: Record<string, string | number | boolean | string[] | null> = {
     model_id: modelId,
     display_name: displayName,
-    provider: "groq",
+    provider: providerSelect?.value || "groq",
     input_price: parseFloat(inputPrice) || 0,
+    input_price_cache_hit: cachePriceEl.value.trim() === "" ? null : parseFloat(cachePriceEl.value) || 0,
     output_price: parseFloat(outputPrice) || 0,
     context_window: parseInt((form.elements.namedItem("context_window") as HTMLInputElement).value) || 0,
     plans: selectedPlans,
     active: false,
     role: roleCheck?.checked ? MODEL_ROLE_TESTING : "",
+    thinking_enabled: thinkingCheck?.checked ?? false,
   };
 
   const wantIntent = intentCheck?.checked ?? false;
@@ -274,9 +287,10 @@ form?.addEventListener("submit", async (e) => {
         }
       }
 
+      const isEdit = !!editingId;
       closeModal();
       loadModels();
-      showToast(editingId ? "Model updated." : "Model created.", "success");
+      showToast(isEdit ? "Model updated." : "Model created.", "success");
     } catch (e) {
       showToast((e as Error).message, "error");
     }

@@ -1,10 +1,8 @@
-"""Phase 2: create_agent-based reasoning loop.
+"""The SFA reasoning loop, built on langchain.agents.create_agent.
 
-Replaces the hand-rolled classic loop (loop.py / state.py / budget.py /
-repetition_guard.py) with langchain.agents.create_agent plus AgentMiddleware.
-Behavior is mirrored from run_loop() so the two implementations can be swapped
-via the SFA_AGENT_LOOP_IMPLEMENTATION flag in pipeline.py; the classic files are
-kept until the cutover is approved.
+This is the only reasoning-loop implementation. The old hand-rolled classic
+loop (loop.py / state.py / budget.py / repetition_guard.py) was removed; the
+budget helper and data-retrieval-tool set it used now live here.
 """
 
 import asyncio
@@ -19,10 +17,9 @@ from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
-from langchain_groq import ChatGroq
 from langchain_openai import ChatOpenAI
 
-from ..agents.verifier import _deterministic_numeric_check
+from ..agents.verifier import _deterministic_numeric_check, adjudicate_claims
 from ..contracts import Complexity
 from ..contracts.tools import (
     RetrievalQuery,
@@ -39,7 +36,6 @@ from ..exceptions import (
 from ..llm_client.client import (
     LOCAL_MODEL_ID,
     REASONING_EFFORT_MAP,
-    REASONING_MODELS,
     _classify_error,
 )
 from ..llm_client.ratelimit import (
@@ -55,10 +51,32 @@ from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prom
 from ..tools import ToolsManager
 from ..tools.graph import _coerce_bool
 from ..constants import STOPPED_ANSWER
-from .budget import get_budget
-from .state import DATA_RETRIEVAL_TOOLS
+from ...providers import GROQ_PROVIDER, ModelSpec, get_provider
 
 logger = logging.getLogger("sfa.loop")
+
+# Iteration ceilings per complexity. The soft point is where the budget
+# middlewares start nudging the model; the ceiling hard-stops the graph so it
+# cannot loop forever.
+CEILINGS = {
+    Complexity.LOOKUP: 4,
+    Complexity.COMPUTATION: 6,
+    Complexity.ANALYSIS: 9,
+}
+SOFT_BUDGET_FRACTION = 0.7
+
+# Tools that bring data into the conversation. When one of these fails, the
+# answer may be missing real numbers and is reported as "degraded" so the UI
+# can warn the user. run_sql is the only data-access tool: MongoDB tents are
+# auto-dispatched through it, so a failed Mongo query surfaces as a run_sql
+# error. Chart/calculation/advisory failures never set the flag.
+DATA_RETRIEVAL_TOOLS = frozenset({"run_sql"})
+
+
+def get_budget(complexity: Complexity) -> tuple[int, int]:
+    ceiling = CEILINGS[complexity]
+    soft_point = int(ceiling * SOFT_BUDGET_FRACTION)
+    return soft_point, ceiling
 
 MAX_VERIFICATION_RETRIES = 2
 MAX_CORRECTIONS = 3
@@ -103,9 +121,8 @@ EMPTY_CORRECTION_FEEDBACK = (
 class RunContext:
     """Per-run mutable state shared by the tools and middlewares.
 
-    Mirrors LoopState from the classic loop. One instance is created per
-    run_reasoning_agent() call and captured by the tool closures and
-    middlewares so nothing leaks across runs.
+    One instance is created per run_reasoning_agent() call and captured by the
+    tool closures and middlewares so nothing leaks across runs.
     """
 
     def __init__(self, tools_manager, complexity, event_bus=None, stop_check=None):
@@ -135,7 +152,7 @@ class RunContext:
 
 
 class BudgetMiddleware(AgentMiddleware):
-    """Replaces budget.py should_continue() as graph-routing nudges.
+    """Budget control as graph-routing nudges.
 
     Iteration is the number of AIMessages seen so far. Before each model call
     the hook nudges the model toward the expected behavior; when the ceiling is
@@ -184,9 +201,7 @@ class BudgetMiddleware(AgentMiddleware):
 
 
 class RepetitionGuardMiddleware(AgentMiddleware):
-    """Replaces repetition_guard.py.
-
-    Exact duplicate tool calls are short-circuited with a real ToolMessage
+    """Exact duplicate tool calls are short-circuited with a real ToolMessage
     carrying the pending call's tool_call_id (never a fabricated message, so
     Error #4 stays fixed). The summary recorded is the first result's content.
     """
@@ -238,6 +253,7 @@ class TieredModelMiddleware(AgentMiddleware):
         max_tokens: int = 4096,
         model_factory=None,
         client=None,
+        model_specs=None,
     ):
         self.ctx = ctx
         self.tier = tier
@@ -245,6 +261,7 @@ class TieredModelMiddleware(AgentMiddleware):
         self.reasoning_effort = reasoning_effort
         self.max_tokens = max_tokens
         self._model_factory = model_factory or _build_chat_model
+        self._model_specs = model_specs or {}
         self._models: dict[str, BaseChatModel] = {}
         self._corrections = 0
         self._client = client
@@ -252,7 +269,8 @@ class TieredModelMiddleware(AgentMiddleware):
         self._budget_hit = False
 
     def _record(self, model_id: str, *, success: bool, prompt_tokens: int = 0,
-                completion_tokens: int = 0, duration: float = 0.0,
+                completion_tokens: int = 0, prompt_cache_hit_tokens: int = 0,
+                prompt_cache_miss_tokens: int = 0, duration: float = 0.0,
                 attempt: int = 1, error: str | None = None) -> None:
         record = getattr(self._client, "record_call", None)
         if record is None:
@@ -263,6 +281,8 @@ class TieredModelMiddleware(AgentMiddleware):
             success=success,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            prompt_cache_hit_tokens=prompt_cache_hit_tokens,
+            prompt_cache_miss_tokens=prompt_cache_miss_tokens,
             duration=duration,
             attempt=attempt,
             error=error,
@@ -275,6 +295,7 @@ class TieredModelMiddleware(AgentMiddleware):
                 api_key=self.api_key,
                 reasoning_effort=self.reasoning_effort,
                 max_tokens=self.max_tokens,
+                model_specs=self._model_specs,
             )
         return self._models[model_id]
 
@@ -284,12 +305,14 @@ class TieredModelMiddleware(AgentMiddleware):
             self._calls += 1
             try:
                 result = await handler(req)
-                p_t, c_t = _message_tokens(_response_message(result))
+                p_t, c_t, cache_hit, cache_miss = _message_tokens(_response_message(result))
                 self._record(
                     model_id,
                     success=True,
                     prompt_tokens=p_t,
                     completion_tokens=c_t,
+                    prompt_cache_hit_tokens=cache_hit,
+                    prompt_cache_miss_tokens=cache_miss,
                     duration=time.time() - start,
                     attempt=self._calls,
                 )
@@ -371,7 +394,7 @@ class TieredModelMiddleware(AgentMiddleware):
                 # A "successful" but empty completion is also unusable: feed it
                 # back as another correction round instead of silently ending.
                 if not _message_has_usable_output(result) and self._corrections < MAX_CORRECTIONS:
-                    _, completion_tokens = _message_tokens(_response_message(result))
+                    _, completion_tokens, _, _ = _message_tokens(_response_message(result))
                     if completion_tokens >= EMPTY_ADVANCE_COMPLETION_TOKENS:
                         logger.warning(
                             "loop.agent.empty_advance | model=%s | completion_tokens=%d | advancing to next model",
@@ -392,17 +415,27 @@ class TieredModelMiddleware(AgentMiddleware):
 
 
 class VerificationExitGateMiddleware(AgentMiddleware):
-    """Replaces the inline loop-exit gates in loop.py (Phase 1c carry-over).
+    """Inline loop-exit gates (Phase 1c carry-over).
 
     after_model runs on every content-only answer: structural block when no
     data was retrieved, the bounded deterministic numeric gate, and the
     empty-answer guard. On a gate hit it injects a HumanMessage and jumps back
     to the model node so the answer is re-produced. Always returns an explicit
     jump_to because the graph does not clear a stale jump_to on its own.
+
+    The deterministic numeric gate is deliberately strict (it must not miss a
+    real hallucination), so a strict adjudication LLM reviews each flagged
+    number against the actual data — including date/label strings — and only
+    the claims it confirms as unsupported are fed back as corrections. This
+    prevents legitimate figures (a year inside a date value, quoted SQL
+    literals, derived row counts) from trapping the loop in an
+    ALL_MODELS_EXHAUSTED death spiral.
     """
 
-    def __init__(self, ctx: RunContext):
+    def __init__(self, ctx: RunContext, client=None, user_query: str = ""):
         self.ctx = ctx
+        self.client = client
+        self.user_query = user_query
 
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
@@ -423,6 +456,14 @@ class VerificationExitGateMiddleware(AgentMiddleware):
         if len(text) > 10:
             if ctx.verification_feedback_count < MAX_VERIFICATION_RETRIES:
                 issues = _deterministic_numeric_check(text, ctx.prior_tool_results)
+                if issues:
+                    issues = await adjudicate_claims(
+                        self.client,
+                        self.user_query,
+                        text,
+                        ctx.prior_tool_results,
+                        issues,
+                    )
                 if issues:
                     ctx.verification_feedback_count += 1
                     logger.info(
@@ -471,11 +512,10 @@ async def _execute_tool(ctx: RunContext, name: str, arguments: dict) -> ToolResu
 
 
 def _make_tools(ctx: RunContext) -> list:
-    """Build the four @tool wrappers that delegate to ToolsManager.
+    """Build the six @tool wrappers that delegate to ToolsManager.
 
     The wrappers are created per run so they close over the run's RunContext
-    (prior_tool_results, successful_retrieval, event_bus, ...) exactly like the
-    classic loop's _process_tool_calls().
+    (prior_tool_results, successful_retrieval, event_bus, ...).
     """
 
     @tool
@@ -652,10 +692,12 @@ def build_reasoning_agent(
     system_prompt: str,
     model_factory=None,
     client=None,
+    model_specs=None,
+    user_query: str = "",
 ):
     """Build the create_agent graph with the four middlewares and the tools."""
     soft_point, ceiling = get_budget(ctx.complexity)
-    primary = _primary_model(tier, api_key, reasoning_effort, model_factory)
+    primary = _primary_model(tier, api_key, reasoning_effort, model_factory, model_specs)
     return create_agent(
         model=primary,
         tools=_make_tools(ctx),
@@ -667,25 +709,26 @@ def build_reasoning_agent(
             RepetitionGuardMiddleware(ctx=ctx),
             TieredModelMiddleware(
                 ctx=ctx, tier=tier, api_key=api_key, reasoning_effort=reasoning_effort,
-                model_factory=model_factory, client=client,
+                model_factory=model_factory, client=client, model_specs=model_specs,
             ),
-            VerificationExitGateMiddleware(ctx=ctx),
+            VerificationExitGateMiddleware(ctx=ctx, client=client, user_query=user_query),
         ],
     )
 
 
-def _primary_model(tier, api_key: str, reasoning_effort: str, model_factory=None) -> BaseChatModel:
+def _primary_model(tier, api_key: str, reasoning_effort: str, model_factory=None, model_specs=None) -> BaseChatModel:
     factory = model_factory or _build_chat_model
     return factory(
         tier.primary,
         api_key=api_key,
         reasoning_effort=reasoning_effort,
         max_tokens=4096,
+        model_specs=model_specs,
     )
 
 
 def _build_chat_model(
-    model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int, local_llm_config: dict | None = None
+    model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int, local_llm_config: dict | None = None, model_specs: dict[str, ModelSpec] | None = None
 ) -> BaseChatModel:
     if model_id == LOCAL_MODEL_ID:
         cfg = local_llm_config or {}
@@ -702,18 +745,15 @@ def _build_chat_model(
             timeout=60.0,
             max_tokens=max_tokens,
         )
-    kwargs: dict = {
-        "api_key": api_key,
-        "model": model_id,
-        "temperature": 0.3,
-        "timeout": 60.0,
-    }
-    if model_id in REASONING_MODELS:
-        kwargs["reasoning_effort"] = reasoning_effort
-        kwargs["model_kwargs"] = {"include_reasoning": True, "max_completion_tokens": max_tokens}
-    else:
-        kwargs["max_tokens"] = max_tokens
-    return ChatGroq(**kwargs)
+    spec = (model_specs or {}).get(model_id)
+    if spec is None:
+        spec = ModelSpec(model_id=model_id, provider=GROQ_PROVIDER, api_key=api_key)
+    return get_provider(spec.provider).langchain_model(
+        spec,
+        model_id=model_id,
+        reasoning_effort=reasoning_effort,
+        max_tokens=max_tokens,
+    )
 
 
 async def run_reasoning_agent(
@@ -732,7 +772,10 @@ async def run_reasoning_agent(
     connected_tents: list[dict] | None = None,
     model_factory=None,
 ) -> tuple[str, list[dict], bool, bool]:
-    """create_agent-based twin of run_loop() with the same return contract."""
+    """Run the reasoning loop for the pipeline's Stage 6.
+
+    Returns (final_answer, prior_tool_results, model_exhausted, degraded).
+    """
     logger.info("loop.agent.start | complexity=%s", complexity.value)
 
     tools_manager = ToolsManager(
@@ -750,6 +793,14 @@ async def run_reasoning_agent(
         stop_check=stop_check,
     )
 
+    tier = client.reasoning_tier
+    if tier is None:
+        raise LocalLLMError("No reasoning tier configured on the client.")
+
+    model_specs = getattr(client, "_model_specs", None)
+    primary_spec = (model_specs or {}).get(tier.primary)
+    primary_provider = primary_spec.provider if primary_spec else None
+
     system_prompt = build_loop_system_prompt(
         company_name=company_name,
         schema_context=schema_context,
@@ -757,11 +808,8 @@ async def run_reasoning_agent(
         complexity=complexity.value,
         dialect_notes=build_dialect_notes(schema_cache),
         available_tents=sorted((allowed_tables or {}).keys()),
+        provider=primary_provider,
     )
-
-    tier = client.reasoning_tier
-    if tier is None:
-        raise LocalLLMError("No reasoning tier configured on the client.")
 
     reasoning_effort = REASONING_EFFORT_MAP.get(complexity.value.lower(), "low")
     api_key = getattr(client.client, "api_key", None)
@@ -774,6 +822,8 @@ async def run_reasoning_agent(
         system_prompt=system_prompt,
         model_factory=model_factory,
         client=client,
+        model_specs=model_specs,
+        user_query=user_query,
     )
 
     try:
@@ -827,23 +877,27 @@ def _last_ai_message(messages: list):
     return None
 
 
-def _message_tokens(message) -> tuple[int, int]:
+def _message_tokens(message) -> tuple[int, int, int, int]:
     """Best-effort token usage from a langchain model response.
 
     Providers expose usage inconsistently in ``response_metadata``; when it is
     missing or non-numeric we fall back to 0 tokens. The call itself is always
-    counted regardless of token availability.
+    counted regardless of token availability. DeepSeek's prompt cache split
+    (``prompt_cache_hit_tokens``/``prompt_cache_miss_tokens``) is read when
+    present; other providers yield (0, 0).
     """
     if message is None:
-        return 0, 0
+        return 0, 0, 0, 0
     meta = getattr(message, "response_metadata", None) or {}
     usage = meta.get("token_usage") or meta.get("usage") or {}
     if isinstance(usage, dict):
         p = usage.get("prompt_tokens") or 0
         c = usage.get("completion_tokens") or 0
+        hit = usage.get("prompt_cache_hit_tokens") or 0
+        miss = usage.get("prompt_cache_miss_tokens") or 0
         if isinstance(p, int) and isinstance(c, int):
-            return p, c
-    return 0, 0
+            return p, c, int(hit or 0), int(miss or 0)
+    return 0, 0, 0, 0
 
 
 def _response_message(result):

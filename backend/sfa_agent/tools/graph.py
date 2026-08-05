@@ -1,6 +1,8 @@
 _TRUE_STRINGS = {"true", "yes", "1", "y", "on"}
 _FALSE_STRINGS = {"false", "no", "0", "n", "off"}
 
+from .math import _resolve_prior
+
 
 def _coerce_bool(value, default: bool = False) -> bool:
     """Qwen emits boolean fields as strings; coerce at the tool boundary so the
@@ -33,6 +35,27 @@ def _missing_columns(prior: dict, required: list[str]) -> list[str]:
     return [c for c in required if not c or c not in available]
 
 
+def _chart_required_columns(
+    chart_type: str,
+    x_column: str,
+    y_column: str,
+    label_column: str,
+    value_column: str,
+    value_columns: list[str] | None = None,
+) -> list[str]:
+    """Columns the chart needs from its source result, per chart type."""
+    if chart_type in ("bar", "line", "area", "scatter"):
+        cols = [c for c in (value_columns or []) if c]
+        if not cols:
+            cols = [y_column] if y_column else []
+        return [c for c in [x_column] + cols if c]
+    if chart_type == "pie":
+        return [c for c in [label_column, value_column] if c]
+    if chart_type == "radar":
+        return [c for c in [label_column] + (value_columns or []) if c]
+    return []
+
+
 def execute_graph(
     prior_results: list[dict],
     source_query_index: int = 0,
@@ -62,10 +85,30 @@ def execute_graph(
     horizontal = _coerce_bool(horizontal, False)
     show_donut = _coerce_bool(show_donut, False)
 
-    if not prior_results or source_query_index >= len(prior_results):
-        return {"error": f"source_query_index {source_query_index} has no prior result."}
+    if not prior_results:
+        return {"error": "No prior results to chart from."}
 
-    prior = prior_results[source_query_index]
+    # Resolve the source result by column match: prefer the requested index,
+    # but fall back to any earlier result that has the chart's columns (mirror
+    # of execute_math's _resolve_prior). Without this, a model that passes the
+    # wrong index gets a hard error and re-burns tokens on the same mistake.
+    required_columns = _chart_required_columns(
+        chart_type, x_column, y_column, label_column, value_column, value_columns
+    )
+    prior, prior_index = _resolve_prior(prior_results, source_query_index, required_columns)
+
+    if prior is None:
+        available = ", ".join(
+            str(i) + ":" + str(p.get("columns", []))
+            for i, p in enumerate(prior_results)
+            if "error" not in p
+        ) or "none"
+        return {
+            "error": (
+                f"source_query_index {source_query_index} not found and no prior "
+                f"result contains columns {required_columns}. Available: {available}"
+            )
+        }
 
     if "error" in prior:
         return {"error": f"Cannot chart: source query {source_query_index} failed: {prior['error']}"}
@@ -219,4 +262,5 @@ def execute_graph(
         "datasets": datasets,
         "axis_labels": axis_labels,
         "options": options,
+        "resolved_source_index": prior_index,
     }

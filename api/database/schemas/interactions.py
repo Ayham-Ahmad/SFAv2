@@ -29,6 +29,9 @@ class ChatRequest(BaseSchema):
         max_length=settings.CHAT_MESSAGE_MAX_LENGTH,
     )
     model: Optional[str] = None
+    # Per-session user toggle (chat page checkbox). AND-ed with the super
+    # admin's per-model thinking_enabled toggle in _build_model_specs.
+    thinking: bool = False
     status: InteractionStatus = InteractionStatus.PENDING
 
 
@@ -56,3 +59,7 @@ class DashboardOut(BaseSchema):
     llm_cost: float
     active_databases: int
     total_interactions: int
+    total_tokens: int = 0
+    tokens_by_provider: dict[str, int] = Field(default_factory=dict)
+    cost_by_provider: dict[str, float] = Field(default_factory=dict)
+    calls_by_provider: dict[str, int] = Field(default_factory=dict)

@@ -14,7 +14,8 @@ async function loadUsers(): Promise<void> {
   try {
     const users: UserOut[] = await fetchJSON<UserOut[]>("/api/super-admin/all-users", { toastErrors: false });
     if (countEl) {
-      countEl.textContent = `${users.length} user${users.length === 1 ? "" : "s"}`;
+      const active = users.filter((u) => u.is_active).length;
+      countEl.textContent = `${active} active / ${users.length} total`;
     }
     tableBody.innerHTML = "";
 

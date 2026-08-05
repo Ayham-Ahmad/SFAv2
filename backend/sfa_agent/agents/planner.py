@@ -9,7 +9,19 @@ PLANNER_PROMPT = (
     "run_sql, calculate, make_chart, search_knowledge and state what it aims to "
     "achieve. Start with data retrieval, then analyze, then present. The reasoning "
     "loop can widen the schema itself if the query is not covered, so do not "
-    "propose selection steps."
+    "propose selection steps.\n"
+    "The reasoning loop runs under a strict iteration and token budget, so:\n"
+    "- Write each step so it is executable in ONE tool call. Never include "
+    "exploratory or 'preview' steps (e.g. `SELECT * LIMIT 5` to inspect columns) "
+    "— the schema already shows the columns.\n"
+    "- The FIRST run_sql must already target the shape the user asked for: "
+    "aggregate by the exact time period (month / quarter / year), the category, "
+    "or the grouping the user requested, and return the exact columns the chart "
+    "or calculation will need. A wrong first query wastes the loop's budget. "
+    "This applies to every kind of query — trends, comparisons, averages, "
+    "rankings, lists — not just time-series.\n"
+    "- Keep the plan minimal: one retrieval step unless the query genuinely needs "
+    "more, then the calculation/chart steps that consume that result."
 )
 
 

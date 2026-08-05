@@ -334,14 +334,14 @@ function updateAddButton() {
 async function loadTents(silent = false) {
     if (!tableBody)
         return;
-    tableBody.innerHTML = "<tr><td colspan='8'>Loading...</td></tr>";
+    tableBody.innerHTML = "<tr><td colspan='9'>Loading...</td></tr>";
     try {
         const tents = await fetchJSON("/api/tents/", { toastErrors: false });
         renderTents(tents);
     }
     catch (e) {
         tableBody.innerHTML =
-            "<tr><td colspan='8'>Failed to load databases.</td></tr>";
+            "<tr><td colspan='9'>Failed to load databases.</td></tr>";
         if (!silent)
             showToast(e.message, "error");
     }

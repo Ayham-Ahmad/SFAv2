@@ -10,27 +10,60 @@
 <div class="page-container">
     <div class="header-actions">
         <h2 class="page-title">LLM Usage</h2>
+        <div class="usage-filters">
+            <div class="usage-time-dropdown" id="usage_time_dropdown">
+                <button type="button" class="usage-time-pill" id="usage_time_pill" aria-haspopup="true" aria-expanded="false">
+                    <span class="usage-time-label">Time</span>
+                    <span class="usage-time-value" id="usage_time_value">All time</span>
+                    <span class="usage-time-caret">
+                        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M11.8486 5.5L11.4238 5.92383L8.69727 8.65137C8.44157 8.90706 8.21562 9.13382 8.01172 9.29785C7.79912 9.46883 7.55595 9.61756 7.25 9.66602C7.08435 9.69222 6.91565 9.69222 6.75 9.66602C6.44405 9.61756 6.20088 9.46883 5.98828 9.29785C5.78438 9.13382 5.55843 8.90706 5.30273 8.65137L2.57617 5.92383L2.15137 5.5L3 4.65137L3.42383 5.07617L6.15137 7.80273C6.42595 8.07732 6.59876 8.24849 6.74023 8.3623C6.87291 8.46904 6.92272 8.47813 6.9375 8.48047C6.97895 8.48703 7.02105 8.48703 7.0625 8.48047C7.07728 8.47813 7.12709 8.46904 7.25977 8.3623C7.40124 8.24849 7.57405 8.07732 7.84863 7.80273L10.5762 5.07617L11 4.65137L11.8486 5.5Z" fill="currentColor"></path>
+                        </svg>
+                    </span>
+                </button>
+                <div class="usage-time-menu" id="usage_time_menu" role="menu">
+                    <button type="button" class="usage-time-option" data-preset="7" role="menuitem">Last 7 days</button>
+                    <button type="button" class="usage-time-option" data-preset="30" role="menuitem">Last 30 days</button>
+                    <button type="button" class="usage-time-option" data-preset="90" role="menuitem">Last 90 days</button>
+                    <button type="button" class="usage-time-option" data-preset="all" role="menuitem">All time</button>
+                    <div class="usage-time-menu-divider"></div>
+                    <button type="button" class="usage-time-option usage-time-option-custom" data-preset="custom" role="menuitem">Custom range</button>
+                    <div class="usage-time-custom-fields" id="usage_custom_fields">
+                        <input type="date" id="filter_from" aria-label="From date">
+                        <input type="date" id="filter_to" aria-label="To date">
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
-    <div class="card-grid">
+    <div class="card-grid usage-kpis">
+        <div class="card">
+            <div class="card-title">Input (Cache hit)</div>
+            <div class="card-text" id="kpi_cache_hit">0</div>
+        </div>
+        <div class="card">
+            <div class="card-title">Input (Cache miss)</div>
+            <div class="card-text" id="kpi_cache_miss">0</div>
+        </div>
+        <div class="card">
+            <div class="card-title">Output</div>
+            <div class="card-text" id="kpi_output">0</div>
+        </div>
         <div class="card">
             <div class="card-title">Total Cost</div>
-            <div class="card-text" id="total_cost_card">$0.00</div>
+            <div class="card-text" id="kpi_cost">$0.00</div>
         </div>
-
         <div class="card">
-            <div class="card-title">Total Tokens</div>
-            <div class="card-text" id="total_tokens_card">0</div>
+            <div class="card-title">Requests</div>
+            <div class="card-text" id="kpi_calls">0</div>
         </div>
+    </div>
 
-        <div class="card">
-            <div class="card-title">Total API Calls</div>
-            <div class="card-text" id="total_calls_card">0</div>
-        </div>
-
-        <div class="card">
-            <div class="card-title">Models Used</div>
-            <div class="card-text" id="total_models_card">0</div>
+    <div class="chart-wrap mt-20">
+        <div class="card-title">Daily token usage</div>
+        <div class="chart-body">
+            <canvas id="usage_chart"></canvas>
         </div>
     </div>
 
@@ -39,9 +72,12 @@
             <thead>
                 <tr>
                     <th>Model</th>
-                    <th>Cost</th>
-                    <th>Tokens</th>
-                    <th>API Calls</th>
+                    <th class="num">Input (Cache hit)</th>
+                    <th class="num">Input (Cache miss)</th>
+                    <th class="num">Output</th>
+                    <th class="num">Tokens</th>
+                    <th class="num">Cost</th>
+                    <th class="num">API Calls</th>
                     <th>Feedback</th>
                     <th>Avg Response Time</th>
                     <th>Avg Memory</th>
@@ -55,5 +91,6 @@
 {% endblock %}
 
 {% block script %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
 <script type="module" src="/static/js/usage.js"></script>
 {% endblock %}

@@ -200,7 +200,7 @@ ALL_TOOLS = [
 
 ALLOWED_BY_COMPLEXITY = {
     Complexity.LOOKUP: {"run_sql"},
-    Complexity.COMPUTATION: {"run_sql", "calculate"},
+    Complexity.COMPUTATION: {"run_sql", "calculate", "make_chart"},
     Complexity.ANALYSIS: {
         "run_sql", "calculate", "make_chart", "search_knowledge",
         "select_tents", "select_tables",

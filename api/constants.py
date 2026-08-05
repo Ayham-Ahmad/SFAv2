@@ -74,6 +74,7 @@ class LlmUsageOut(str, Enum):
     FEEDBACK = "feedback"
     ART = "avg_response_time"
     AMU = "avg_memory_usage"
+    PROVIDER = "provider"
 
 class ThemesTypes(str, Enum):
     DARK = "dark"

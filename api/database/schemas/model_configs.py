@@ -15,10 +15,12 @@ class ModelConfigCreate(BaseSchema):
     provider: str = Field(default="groq", max_length=50)
     input_price: float = Field(default=0.0, ge=0, le=MAX_INPUT_PRICE)
     output_price: float = Field(default=0.0, ge=0, le=MAX_OUTPUT_PRICE)
+    input_price_cache_hit: Optional[float] = Field(default=None, ge=0, le=MAX_INPUT_PRICE)
     context_window: int = Field(default=0, ge=0, le=MAX_CONTEXT_WINDOW)
     plans: list = Field(default_factory=lambda: ["free", "pro", "ultra"])
     active: bool = True
     role: str = ""
+    thinking_enabled: bool = False
 
 
 class ModelConfigUpdate(BaseSchema):
@@ -26,10 +28,12 @@ class ModelConfigUpdate(BaseSchema):
     provider: Optional[str] = Field(None, max_length=50)
     input_price: Optional[float] = Field(None, ge=0, le=MAX_INPUT_PRICE)
     output_price: Optional[float] = Field(None, ge=0, le=MAX_OUTPUT_PRICE)
+    input_price_cache_hit: Optional[float] = Field(None, ge=0, le=MAX_INPUT_PRICE)
     context_window: Optional[int] = Field(None, ge=0, le=MAX_CONTEXT_WINDOW)
     plans: Optional[list] = None
     active: Optional[bool] = None
     role: Optional[str] = None
+    thinking_enabled: Optional[bool] = None
 
 
 class ModelConfigOut(BaseSchema):
@@ -39,11 +43,13 @@ class ModelConfigOut(BaseSchema):
     provider: str
     input_price: float
     output_price: float
+    input_price_cache_hit: Optional[float] = None
     context_window: int
     plans: list
     active: bool
     role: str
     is_intent_model: bool
+    thinking_enabled: bool
     added_at: datetime
     total_tokens_used: int
     total_api_calls: int

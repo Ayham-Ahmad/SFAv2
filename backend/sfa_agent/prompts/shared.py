@@ -7,10 +7,43 @@ DATA_INTEGRITY_OATH = """## Data Integrity Oath
 
 SQL_GUIDANCE = """## SQL guidance
 - Prefer explicit column lists over SELECT *.
-- Add a LIMIT to bound result size; if you forget, the system will add one
-  automatically and tell you what it added."""
+- Control the result size yourself with a LIMIT. When you only want a quick
+  preview or an exploratory peek, use a SMALL limit (e.g. 20-50). When you are
+  confident the query is the actual target and you need the full picture for the
+  analysis, you may go up to 500. If you forget a limit, the system adds one
+  automatically and tells you what it added.
+- NEVER use SUM() or AVG() on a stored ratio/margin column (e.g.
+  operating_margin, gross_margin, net_margin, *_margin). Those are per-row
+  percentages; summing them is meaningless and averaging them only matches when
+  every period has the same denominator.
+- To report a margin for a period, use ONE of these, and say which in the
+  answer:
+  (a) recompute it from the raw totals: SUM(operating_income) /
+      SUM(revenue) * 100 GROUP BY year — the mathematically correct aggregate;
+  (b) when only the stored margin exists, use AVG(operating_margin) GROUP BY
+      year, never SUM.
+- When a stored margin column is selected next to an aggregate (SUM/AVG), the
+  GROUP BY MUST include the period column (e.g. year or year, quarter) so every
+  row is one period — never leave a bare margin column ungrouped beside an
+  aggregate, which produces meaningless cross-period rows.
+- When the user asks for values "per year" or "by year", GROUP BY year so each
+  row is one year, and keep the year column in the result so figures can be
+  matched to the right year."""
 
 LOOP_RULES = """## Rules
+- You operate under a strict iteration and token budget. Be economical: every
+  tool call costs tokens and latency. Aim for the SMALLEST number of tool calls
+  that answers the question — read the plan and the schema, run ONE well-chosen
+  query for the target, then reuse that result via `source_query_index`. Do not
+  fire a series of exploratory "peek" queries before deciding what to plot; the
+  schema already shows the columns. These rules apply to every kind of question
+  — trends, comparisons, averages, lists — not just time-series: whatever the
+  user asked for, reach it in the first query.
+- If you do choose to preview a sample before the target query, keep it small
+  with a tight LIMIT (e.g. 50); never pull large result sets just for
+  exploration.
+- If a query's granularity is wrong (e.g. quarterly when you need monthly), run
+  exactly ONE corrective aggregation query and use its index from then on.
 - Do not call make_chart before a run_sql result exists in this conversation.
 - Every make_chart call MUST include a `description`: a 1-2 sentence caption a
   non-technical reader can understand (what the chart shows and the takeaway).

@@ -1,5 +1,4 @@
 import time
-import os
 import asyncio
 import inspect
 import logging
@@ -13,8 +12,7 @@ from .exceptions import (
 )
 from .llm_client import LLMClient
 from .agents import run_intent, run_tents, run_tables, run_planner, run_verifier, run_lookup, run_formatter
-from .reasoning_loop import run_loop
-from .reasoning_loop.agent_loop import run_reasoning_agent
+from .reasoning_loop import run_reasoning_agent
 from .schema_context import build_schema_context, tent_tables
 from .contracts import Complexity, Intent, SSEEvent
 from .streaming import EventBus
@@ -22,14 +20,6 @@ from .metrics import metrics
 from .constants import PIPELINE_TIMEOUT_SECONDS, STOPPED_ANSWER
 
 logger = logging.getLogger("sfa.pipeline")
-
-# Cutover switch for Phase 2. create_agent is the default loop implementation;
-# the classic hand-rolled loop stays available via the env var for A/B runs.
-LOOP_IMPLEMENTATION = os.getenv("SFA_AGENT_LOOP_IMPLEMENTATION", "create_agent").strip().lower()
-if LOOP_IMPLEMENTATION not in {"classic", "create_agent"}:
-    logger.warning("pipeline.loop_impl | unknown=%s | falling back to create_agent", LOOP_IMPLEMENTATION)
-    LOOP_IMPLEMENTATION = "create_agent"
-logger.info("pipeline.loop_impl | using=%s", LOOP_IMPLEMENTATION)
 
 
 async def run_pipeline(
@@ -272,39 +262,22 @@ async def _run_pipeline(
         await _emit(event_bus, "step", {"stage": "loop", "label": "Analyzing data"})
         loop_start = time.monotonic()
         graph_queue = event_bus.subscribe()
-        if LOOP_IMPLEMENTATION == "create_agent":
-            final_answer, prior_tool_results, model_exhausted, degraded = await run_reasoning_agent(
-                client=client,
-                user_query=user_query,
-                complexity=complexity,
-                company_name=company_name,
-                schema_context=schema_context,
-                plan=plan_steps,
-                data_mining=data_mining,
-                vector_db=vector_db,
-                schema_cache=schema_cache,
-                allowed_tables=allowed_tables,
-                event_bus=event_bus,
-                stop_check=stop_check,
-                connected_tents=connected_tents,
-                model_factory=model_factory,
-            )
-        else:
-            final_answer, prior_tool_results, model_exhausted, degraded = await run_loop(
-                client=client,
-                user_query=user_query,
-                complexity=complexity,
-                company_name=company_name,
-                schema_context=schema_context,
-                plan=plan_steps,
-                data_mining=data_mining,
-                vector_db=vector_db,
-                schema_cache=schema_cache,
-                allowed_tables=allowed_tables,
-                event_bus=event_bus,
-                stop_check=stop_check,
-                connected_tents=connected_tents,
-            )
+        final_answer, prior_tool_results, model_exhausted, degraded = await run_reasoning_agent(
+            client=client,
+            user_query=user_query,
+            complexity=complexity,
+            company_name=company_name,
+            schema_context=schema_context,
+            plan=plan_steps,
+            data_mining=data_mining,
+            vector_db=vector_db,
+            schema_cache=schema_cache,
+            allowed_tables=allowed_tables,
+            event_bus=event_bus,
+            stop_check=stop_check,
+            connected_tents=connected_tents,
+            model_factory=model_factory,
+        )
         generated_graphs = _drain_graphs(graph_queue)
         metrics.observe("pipeline_loop_duration_seconds", time.monotonic() - loop_start)
 

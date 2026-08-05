@@ -149,11 +149,15 @@ class ModelConfig(Base):
     provider = Column(String, default="groq")
     input_price = Column(Float, default=0.0)
     output_price = Column(Float, default=0.0)
+    # DeepSeek cache-hit price ($/1M input tokens). NULL/0 for rows without a
+    # cache price -> cache-hit tokens are billed at ``input_price``.
+    input_price_cache_hit = Column(Float, nullable=True)
     context_window = Column(Integer, default=0)
     plans = Column(JSON, default=list)
     active = Column(Boolean, default=True)
     role = Column(String, default="")
     is_intent_model = Column(Boolean, default=False)
+    thinking_enabled = Column(Boolean, default=False)
     added_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     total_tokens_used = Column(Integer, default=0)
     total_api_calls = Column(Integer, default=0)

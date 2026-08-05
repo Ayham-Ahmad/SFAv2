@@ -12,10 +12,27 @@ const STOP_FALLBACK_MS = 10000;
 let charts: ChartInstance[] = [];
 let graphBuffer: ChartConfig[] = [];
 let hasDatabases = false;
+let chatLockReason: string | null = null;
 let loadingRemoved = false;
 let historyLoaded = false;
 let savedGraphCount = 0;
 let trackingHistory: TrackingTag[] = [];
+let generationSeq = 0;
+
+function flushGraphBuffer() {
+    if (graphBuffer.length === 0) return;
+    renderGraphs(graphBuffer);
+    graphBuffer = [];
+}
+
+function refreshGraphsCount() {
+    const container = document.getElementById("graphs_container");
+    const count = document.getElementById("graphs_count");
+    const empty = document.getElementById("graphs_empty");
+    const n = container ? container.querySelectorAll(".graph-card").length : 0;
+    if (count) count.textContent = n > 0 ? `${n} chart${n > 1 ? "s" : ""}` : "";
+    if (empty) empty.style.display = n > 0 ? "none" : "flex";
+}
 
 function cssVar(name: string): string {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -479,13 +496,17 @@ function renderMetaFooter(meta: MetaFooter, target?: HTMLElement) {
     const time = meta.response_time ? `${meta.response_time}s` : "--";
     const calls = meta.api_call_count ?? "--";
     let tokens = 0;
+    const tokenDetail: string[] = [];
     if (meta.model_used) {
-        for (const m of Object.values(meta.model_used)) {
-            tokens += (m.p_tokens || 0) + (m.c_tokens || 0);
+        for (const [name, m] of Object.entries(meta.model_used)) {
+            const t = (m.p_tokens || 0) + (m.c_tokens || 0);
+            tokens += t;
+            tokenDetail.push(`${name}: ${t} tokens`);
         }
     }
     const tokenStr = tokens > 1000 ? `${(tokens / 1000).toFixed(1)}K` : String(tokens);
-    div.innerHTML = `<span>Completed in <span class="meta-value">${time}</span></span><span><span class="meta-value">${calls}</span> API calls</span><span><span class="meta-value">${tokenStr}</span> tokens</span>`;
+    const tooltip = tokenDetail.length > 0 ? `data-tooltip="${escapeHtml(tokenDetail.join("\n"))}"` : "";
+    div.innerHTML = `<span>Completed in <span class="meta-value">${time}</span></span><span><span class="meta-value">${calls}</span> API calls</span><span ${tooltip}><span class="meta-value">${tokenStr}</span> tokens</span>`;
     container.appendChild(div);
     scrollToBottom();
 }
@@ -553,9 +574,17 @@ function renderHistoryEntry(entry: HistoryEntry) {
         if (steps.graph) stepLines += `<div class="step-line"><span class="step-tag step-agent">GRAPH</span><span class="step-content">${escapeHtml(String(steps.graph))} chart${steps.graph > 1 ? "s" : ""} generated</span></div>`;
 
         let modelStr = "";
+        let modelTooltip = "";
         if (entry.model_used) {
             const modelNames = Object.keys(entry.model_used);
-            if (modelNames.length > 0) modelStr = modelNames.join(", ");
+            if (modelNames.length > 0) {
+                modelStr = modelNames.join(", ");
+                const detail: string[] = [];
+                for (const [name, m] of Object.entries(entry.model_used)) {
+                    detail.push(`${name}: ${(m.p_tokens || 0) + (m.c_tokens || 0)} tokens`);
+                }
+                modelTooltip = detail.length > 0 ? `data-tooltip="${escapeHtml(detail.join("\n"))}"` : "";
+            }
         }
 
         const fallbackDiv = document.createElement("div");
@@ -564,7 +593,7 @@ function renderHistoryEntry(entry: HistoryEntry) {
             ? `<div class="step-line"><span class="step-tag step-system">WARNING</span><span class="step-content">Some data could not be retrieved; results may be partial.</span></div>`
             : "";
         fallbackDiv.innerHTML =
-            `<div class="history-entry-time">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · " + escapeHtml(modelStr) : ""}</div>` +
+            `<div class="history-entry-time">${metaStr ? escapeHtml(metaStr) : ""}${tokenStr ? " · " + escapeHtml(tokenStr) + " tokens" : ""}${modelStr ? " · <span " + modelTooltip + ">" + escapeHtml(modelStr) + "</span>" : ""}</div>` +
             stepLines +
             degradedHtml +
             `<div class="answer-block"><div class="answer-label">Final Answer</div>` +
@@ -672,7 +701,6 @@ function renderGraphs(graphs: ChartConfig[]) {
     if (!container) return;
     if (empty) empty.style.display = "none";
     if (count) count.textContent = `${graphs.length} chart${graphs.length > 1 ? "s" : ""}`;
-
     const accentRgb = cssVar("--accent-primary-rgb");
     const gridColor = `rgba(${accentRgb}, 0.12)`;
     const textColor = cssVar("--text-secondary");
@@ -716,6 +744,8 @@ function renderGraphs(graphs: ChartConfig[]) {
         const chartDatasets = datasets.map((ds, i) => {
             const ci = colors[i % colors.length];
             const d: Record<string, unknown> = { label: ds.label || "Value", data: ds.values || [] };
+
+            if (ds.axis === "y2") d.yAxisID = "y2";
 
             if (chartType === "line") {
                 const multi = datasets.length > 1;
@@ -776,6 +806,23 @@ function renderGraphs(graphs: ChartConfig[]) {
                     grid: { color: gridColor },
                 },
             };
+            if (axis.y2) {
+                config.options.scales.y2 = {
+                    position: "right",
+                    title: { display: true, text: axis.y2 || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
+                    grid: { drawOnChartArea: false },
+                };
+            }
+            if (axis.x2 && !opts.horizontal) {
+                config.options.scales.x2 = {
+                    position: "top",
+                    title: { display: true, text: axis.x2 || "" },
+                    labels: axis.x2_labels || [],
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45 },
+                    grid: { drawOnChartArea: false },
+                };
+            }
         } else if (chartType === "scatter") {
             config.options.scales = {
                 x: {
@@ -790,6 +837,14 @@ function renderGraphs(graphs: ChartConfig[]) {
                     grid: { color: gridColor },
                 },
             };
+            if (axis.y2) {
+                config.options.scales.y2 = {
+                    position: "right",
+                    title: { display: true, text: axis.y2 || "" },
+                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
+                    grid: { drawOnChartArea: false },
+                };
+            }
         } else if (chartType === "radar") {
             config.options.scales = {
                 r: {
@@ -802,6 +857,13 @@ function renderGraphs(graphs: ChartConfig[]) {
 
         if (g.chart_type === "bar" && opts.horizontal) {
             config.options.indexAxis = "y";
+            if (config.options.scales && config.options.scales.x && config.options.scales.y) {
+                const xTitle = config.options.scales.x.title;
+                const yTitle = config.options.scales.y.title;
+                config.options.scales.x.title = { display: !!axis.y, text: axis.y || "" };
+                config.options.scales.y.title = { display: !!axis.x, text: axis.x || "" };
+            }
+            if (config.options.scales) delete config.options.scales.x2;
         }
 
         if (g.chart_type === "pie" && opts.show_donut) {
@@ -818,6 +880,8 @@ function renderGraphs(graphs: ChartConfig[]) {
         charts.push(chart);
         delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
     }
+
+    refreshGraphsCount();
 }
 
 function updateGraphsDeleteBtn() {
@@ -826,14 +890,29 @@ function updateGraphsDeleteBtn() {
 }
 
 async function loadSavedGraphs() {
+    const seq = generationSeq;
     try {
         const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session");
+        if (seq !== generationSeq || isProcessing) return;
         const graphs = data?.data?.graphs || [];
         savedGraphCount = graphs.length;
+        clearGraphs();
         if (graphs.length > 0) {
-            clearGraphs();
             renderGraphs(graphs);
+        } else {
+            const empty = document.getElementById("graphs_empty");
+            if (empty) empty.style.display = "flex";
         }
+        updateGraphsDeleteBtn();
+    } catch { /* ignore */ }
+}
+
+async function refreshSavedGraphCount() {
+    const seq = generationSeq;
+    try {
+        const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session");
+        if (seq !== generationSeq || isProcessing) return;
+        savedGraphCount = data?.data?.graphs?.length ?? 0;
         updateGraphsDeleteBtn();
     } catch { /* ignore */ }
 }
@@ -852,14 +931,24 @@ function deleteAllGraphs() {
     }, "Delete", false);
 }
 
+function graphSignature(g: ChartConfig): string {
+    const labels = g.labels || [];
+    const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).length}`).join("|");
+    return [g.title || "", g.chart_type, (g.description || "").slice(0, 80), labels.length, dss].join("::");
+}
+
 function deleteGraphCard(g: ChartConfig, card: HTMLElement, chart: ChartInstance) {
     confirmDoubleAction("Delete this graph? This cannot be undone.", async () => {
         try {
             let graphId = g.graph_id;
             if (!graphId) {
                 const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session", { toastErrors: false });
-                const match = (data?.data?.graphs || []).find((s) => s.title === g.title && s.chart_type === g.chart_type);
+                const saved = data?.data?.graphs || [];
+                const signature = graphSignature(g);
+                let match = saved.find((s) => s.graph_id && graphSignature(s) === signature);
+                if (!match) match = saved.find((s) => s.title === g.title && s.chart_type === g.chart_type);
                 graphId = match?.graph_id;
+                if (graphId) g.graph_id = graphId;
             }
             if (graphId) {
                 const res = await fetch(`/api/graphs/${graphId}`, { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
@@ -871,11 +960,7 @@ function deleteGraphCard(g: ChartConfig, card: HTMLElement, chart: ChartInstance
             charts = charts.filter((c) => c !== chart);
             card.remove();
             updateGraphsDeleteBtn();
-            const container = document.getElementById("graphs_container");
-            const empty = document.getElementById("graphs_empty");
-            if (container && empty && container.querySelectorAll(".graph-card").length === 0) {
-                empty.style.display = "flex";
-            }
+            refreshGraphsCount();
         } catch { /* ignore */ }
     }, "Delete", false);
 }
@@ -934,6 +1019,7 @@ async function sendMessage() {
 
     const selector = document.getElementById("model_selector") as HTMLSelectElement;
     const selectedModel = selector?.value || "llama-3.1-8b-instant";
+    const thinkingToggle = document.getElementById("thinking_toggle") as HTMLButtonElement | null;
 
     input.value = "";
     input.style.height = "auto";
@@ -943,6 +1029,8 @@ async function sendMessage() {
     loadingRemoved = false;
     stopRequested = false;
     trackingHistory = [];
+    graphBuffer = [];
+    generationSeq++;
     const staleWidget = document.getElementById("tracking_widget");
     if (staleWidget) staleWidget.remove();
     renderLoading();
@@ -953,7 +1041,7 @@ async function sendMessage() {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
-            body: JSON.stringify({ message: text, model: selectedModel }),
+            body: JSON.stringify({ message: text, model: selectedModel, thinking: thinkingToggle?.getAttribute("aria-pressed") === "true" }),
             signal: stopController.signal,
         });
 
@@ -985,20 +1073,20 @@ async function sendMessage() {
             } else if (event.type === "graph") {
                 graphBuffer.push(event.chart_config || (event as ChartConfig));
             } else if (event.type === "answer") {
-                if (graphBuffer.length > 0) {
-                    renderGraphs(graphBuffer);
-                    graphBuffer = [];
-                }
+                flushGraphBuffer();
                 finalizeTrackingTag();
                 renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
                 // F-L5: graphs were already rendered live from the SSE graph events — no reload/re-render.
             } else if (event.type === "done") {
+                flushGraphBuffer();
                 finalizeTrackingTag();
             } else if (event.type === "stopped") {
+                flushGraphBuffer();
                 removeLoading();
                 finalizeTrackingTag();
                 renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
             } else if (event.type === "error") {
+                flushGraphBuffer();
                 finalizeTrackingTag();
                 const code = event.code || "";
                 const msg = errorMessages[code] || event.message || "An error occurred.";
@@ -1032,6 +1120,8 @@ async function sendMessage() {
                 } catch { /* skip malformed lines */ }
             }
         }
+
+        flushGraphBuffer();
     } catch {
         removeLoading();
         finalizeTrackingTag();
@@ -1044,7 +1134,7 @@ async function sendMessage() {
 
     setProcessing(false);
     setStatus("Ready", false);
-    loadSavedGraphs();
+    await refreshSavedGraphCount();
 }
 
 async function stopGeneration() {
@@ -1079,20 +1169,70 @@ async function populateModelSelector() {
     if (!selector) return;
 
     try {
-        const models: { model_id: string; display_name: string }[] = await fetchJSON<{ model_id: string; display_name: string }[]>("/api/models/available");
+        const models: { model_id: string; display_name: string; provider: string; thinking_enabled: boolean }[] = await fetchJSON<{ model_id: string; display_name: string; provider: string; thinking_enabled: boolean }[]>("/api/models/available");
+
+        if (models.length === 0) {
+            selector.innerHTML = '<option value="" disabled selected>No models available</option>';
+            selector.disabled = true;
+            const thinkingToggle = document.getElementById("thinking_toggle") as HTMLButtonElement | null;
+            if (thinkingToggle) thinkingToggle.disabled = true;
+            const input = document.getElementById("chat_input") as HTMLTextAreaElement | null;
+            const sendBtn = document.getElementById("chat_send_btn") as HTMLButtonElement | null;
+            if (input) {
+                input.disabled = true;
+                input.placeholder = "No AI models are available right now. Contact an administrator...";
+            }
+            if (sendBtn) sendBtn.disabled = true;
+            if (chatLockReason === null) {
+                const empty = document.getElementById("chat_empty");
+                if (empty) {
+                    const title = empty.querySelector(".chat-empty-title");
+                    const subEl = empty.querySelector(".chat-empty-subtitle");
+                    const suggestions = empty.querySelector(".chat-suggestions");
+                    if (title) title.textContent = "No models available";
+                    if (subEl) subEl.textContent = "All AI models are currently disabled. Ask your administrator to enable a model before chatting.";
+                    if (suggestions) (suggestions as HTMLElement).style.display = "none";
+                }
+            }
+            return;
+        }
 
         selector.innerHTML = "";
+        selector.disabled = false;
         for (const m of models) {
             const opt = document.createElement("option");
             opt.value = m.model_id;
             opt.textContent = m.display_name;
+            opt.dataset.provider = m.provider;
+            opt.dataset.thinking = String(!!m.thinking_enabled);
             selector.appendChild(opt);
         }
 
         if (selector.options.length > 0) {
             selector.selectedIndex = selector.options.length - 1;
         }
+        syncThinkingToggle();
     } catch { /* silent */ }
+}
+
+function syncThinkingToggle(): void {
+    const selector = document.getElementById("model_selector") as HTMLSelectElement | null;
+    const thinkingToggle = document.getElementById("thinking_toggle") as HTMLButtonElement | null;
+    if (!selector || !thinkingToggle) return;
+    const opt = selector.selectedOptions?.[0];
+    const isDeepSeek = !!opt && opt.dataset.provider === "deepseek";
+    const allowed = isDeepSeek && opt?.dataset.thinking === "true";
+    thinkingToggle.disabled = !allowed;
+    if (allowed) {
+        thinkingToggle.setAttribute("data-tooltip", "Enable thinking mode (DeepSeek models only)");
+    } else if (!isDeepSeek) {
+        thinkingToggle.setAttribute("data-tooltip", "Thinking mode is available for DeepSeek models only");
+    } else {
+        thinkingToggle.setAttribute("data-tooltip", "Sorry, thinking is currently disabled for this model");
+    }
+    if (!allowed) {
+        thinkingToggle.setAttribute("aria-pressed", "false");
+    }
 }
 
 const SPLITTER_KEY = "sfa-chat-panel-pct";
@@ -1179,6 +1319,17 @@ function init() {
 
     const clearChatBtn = document.getElementById("chat_clear_btn");
     if (clearChatBtn) clearChatBtn.addEventListener("click", clearChat);
+
+    const modelSelector = document.getElementById("model_selector");
+    if (modelSelector) modelSelector.addEventListener("change", syncThinkingToggle);
+
+    const thinkingToggle = document.getElementById("thinking_toggle") as HTMLButtonElement | null;
+    if (thinkingToggle) {
+        thinkingToggle.addEventListener("click", () => {
+            const pressed = thinkingToggle.getAttribute("aria-pressed") === "true";
+            thinkingToggle.setAttribute("aria-pressed", pressed ? "false" : "true");
+        });
+    }
 
     const deleteAllBtn = document.getElementById("graphs_delete_all");
     if (deleteAllBtn) deleteAllBtn.addEventListener("click", deleteAllGraphs);

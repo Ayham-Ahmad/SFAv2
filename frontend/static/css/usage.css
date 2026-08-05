@@ -1,19 +1,160 @@
-.card {
+.usage-kpis .card {
   height: 100%;
-  min-height: 150px;
+  min-height: 120px;
   padding: 20px;
   display: flex;
   flex-direction: column;
   justify-content: center;
   align-items: center;
+  text-align: center;
   font-size: 26px;
   border-radius: 15px;
-  transition: transform 0.2s ease, box-shadow 0.2s ease, background-color 0.3s, border-color 0.3s;
+  transition: transform 0.2s ease, background-color 0.3s, border-color 0.3s, box-shadow 0.3s;
 }
 
-.card:hover {
+.usage-kpis .card:hover {
   transform: translateY(-5px);
-  box-shadow: 0 8px 20px var(--shadow-default);
+}
+
+.usage-kpis .card-title {
+  font-size: 0.8rem;
+  margin-bottom: 6px;
+}
+
+.usage-kpis .card-text {
+  font-weight: bold;
+}
+
+.usage-filters {
+  display: flex;
+  align-items: center;
+}
+
+.usage-time-dropdown {
+  position: relative;
+}
+
+.usage-time-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.usage-time-pill:hover {
+  border-color: var(--accent-primary);
+}
+
+.usage-time-label {
+  color: var(--text-dim);
+}
+
+.usage-time-value {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.usage-time-caret {
+  display: flex;
+  color: var(--text-dim);
+  transition: transform 0.2s;
+}
+
+.usage-time-dropdown.open .usage-time-caret {
+  transform: rotate(180deg);
+}
+
+.usage-time-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 200px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px var(--shadow-default);
+  padding: 6px;
+  display: none;
+  z-index: 50;
+}
+
+.usage-time-dropdown.open .usage-time-menu {
+  display: block;
+}
+
+.usage-time-option {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.usage-time-option:hover {
+  background: var(--bg-hover);
+}
+
+.usage-time-option.active {
+  color: var(--accent-primary);
+  font-weight: 600;
+}
+
+.usage-time-menu-divider {
+  height: 1px;
+  margin: 6px 0;
+  background: var(--border-default);
+}
+
+.usage-time-custom-fields {
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px 10px;
+}
+
+.usage-time-custom-fields.open {
+  display: flex;
+}
+
+.usage-time-custom-fields input[type="date"] {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-raised);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+}
+
+.chart-wrap {
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  background-color: var(--bg-surface);
+  box-shadow: 0 4px 12px var(--shadow-default);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chart-wrap .card-title {
+  margin: 0;
+}
+
+.chart-body {
+  position: relative;
+  height: 360px;
 }
 
 .feedback-bar-wrapper {
@@ -57,4 +198,10 @@
   font-size: 0.75rem;
   color: var(--text-dim);
   margin-left: 2px;
+}
+
+.simple-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

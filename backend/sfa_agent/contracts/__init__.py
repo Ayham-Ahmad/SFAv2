@@ -2,7 +2,7 @@ from .intent import Intent, Complexity, IntentResult
 from .tents import TentsResult
 from .tables import TableSelection, TablesResult
 from .planner import ToolName, PlanStep, Plan
-from .verifier import VerifierResult
+from .verifier import VerifierResult, VerifierVerdict, AdjudicationResult
 from .tools import (
     ToolCall,
     ToolResult,
@@ -20,7 +20,7 @@ __all__ = [
     "TentsResult",
     "TablesResult",
     "ToolName", "PlanStep", "Plan",
-    "VerifierResult",
+    "VerifierResult", "VerifierVerdict", "AdjudicationResult",
     "ToolCall", "ToolResult", "RetrievalArgs", "MathArgs", "GraphArgs", "AdvisoryArgs",
     "SelectTentsArgs", "SelectTablesArgs",
     "SSEEvent", "SessionEvent", "StepEvent", "ThoughtEvent",

@@ -21,7 +21,9 @@
                     <th>Model ID</th>
                     <th>Role</th>
                     <th>Display Name</th>
+                    <th>Provider</th>
                     <th>Input $/1M</th>
+                    <th>Cache $/1M</th>
                     <th>Output $/1M</th>
                     <th>Context</th>
                     <th>Plans</th>
@@ -50,11 +52,25 @@
                 <label for="field_display_name">Display Name <span class="required">*</span></label>
                 <input type="text" id="field_display_name" name="display_name" required placeholder="e.g. Llama 3.1 8B">
             </div>
+            <div class="form-group">
+                <label for="field_provider">Provider</label>
+                <select id="field_provider" name="provider">
+                    <option value="groq">Groq</option>
+                    <option value="deepseek">DeepSeek</option>
+                    <option value="local">Local</option>
+                </select>
+                <small class="form-help">Routes this model to the selected provider. DeepSeek uses the DEEPSEEK_API_KEY from the server .env.</small>
+            </div>
             <div class="form-row">
                 <div class="form-group">
                     <label for="field_input_price">Input Price ($/1M tokens) <span class="required">*</span></label>
                     <input type="number" id="field_input_price" name="input_price" step="any" min="0" max="1000" required placeholder="0.00">
                     <small class="form-help">Maximum $1,000.00</small>
+                </div>
+                <div class="form-group">
+                    <label for="field_input_price_cache_hit">Cache-Hit Price ($/1M tokens)</label>
+                    <input type="number" id="field_input_price_cache_hit" name="input_price_cache_hit" step="any" min="0" max="1000" placeholder="Leave blank to use input price">
+                    <small class="form-help">DeepSeek bills cached prompt tokens at this rate. Blank = same as input price.</small>
                 </div>
                 <div class="form-group">
                     <label for="field_output_price">Output Price ($/1M tokens) <span class="required">*</span></label>
@@ -80,7 +96,9 @@
                 <div class="checkbox-group">
                     <label class="checkbox-label"><input type="checkbox" name="is_intent_model" id="field_is_intent_model"> Intent Model</label>
                     <label class="checkbox-label"><input type="checkbox" name="role_testing" id="field_role_testing"> Testing Model</label>
+                    <label class="checkbox-label"><input type="checkbox" name="thinking_enabled" id="field_thinking_enabled"> Thinking (DeepSeek)</label>
                 </div>
+                <small class="form-help">Master switch: enables thinking on this model for ALL users. Each user must ALSO tick the Thinking checkbox in the chat page for their request (effective = admin toggle AND user checkbox).</small>
             </div>
             <div class="modal-actions">
                 <button type="button" class="cancel-button" id="modal_cancel_btn">Cancel</button>

@@ -3,11 +3,12 @@ from starlette.background import BackgroundTasks
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from typing import List
+from pydantic import BaseModel
 import sentry_sdk
 import httpx
 
 from ..deps import get_db, check_admin_access
-from ..constants import UserRole
+from ..constants import UserRole, CompanyPlan
 from ..database.models import User, TentDatabase, Company
 from ..database.schemas import (
     UserCreate, UserOut, UserUpdate, 
@@ -70,6 +71,21 @@ async def update_my_company(
 ):
     """Update company-wide settings."""
     return CompanyCRUD.update(db, current_user.company_id, request, actor_id=current_user.user_id)
+
+class CompanyPlanUpdate(BaseModel):
+    plan: CompanyPlan
+
+@router.patch("/company/plan", response_model=CompanyOut)
+async def change_my_company_plan(
+    payload: CompanyPlanUpdate,
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db),
+):
+    """Self-service plan change from the admin billing page."""
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    return CompanyCRUD.update(db, company.company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
 
 @router.post("/company/test-local-llm")
 async def test_local_llm(

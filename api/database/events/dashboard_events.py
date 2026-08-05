@@ -1,10 +1,10 @@
 import json
-from decimal import Decimal, ROUND_HALF_UP
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from ..models import User, Interaction, Company, TentDatabase, ModelConfig
 from ..schemas.interactions import DashboardOut
+from backend.utils.calculating import compute_cost
 
 
 class Dashboard:
@@ -27,6 +27,10 @@ class Dashboard:
 
         interactions = db.query(Interaction).all()
         total_llm_cost = 0.0
+        total_llm_tokens = 0
+        tokens_by_provider: dict[str, int] = {}
+        cost_by_provider: dict[str, float] = {}
+        calls_by_provider: dict[str, int] = {}
         for i in interactions:
             if not i.model_used:
                 continue
@@ -43,15 +47,37 @@ class Dashboard:
                         pricing_cache[model_name] = {
                             "input_price": record.input_price,
                             "output_price": record.output_price,
+                            "input_price_cache_hit": record.input_price_cache_hit,
+                            "provider": record.provider or "groq",
                         }
                     else:
-                        pricing_cache[model_name] = {"input_price": 0.0, "output_price": 0.0}
+                        pricing_cache[model_name] = {
+                            "input_price": 0.0,
+                            "output_price": 0.0,
+                            "input_price_cache_hit": None,
+                            "provider": "groq",
+                        }
 
                 rates = pricing_cache[model_name]
-                total_llm_cost += float(
-                    Decimal(str(tokens.get("p_tokens", 0))) / Decimal("1000000") * Decimal(str(rates["input_price"]))
-                    + Decimal(str(tokens.get("c_tokens", 0))) / Decimal("1000000") * Decimal(str(rates["output_price"]))
+                provider = rates["provider"]
+                p_tokens = tokens.get("p_tokens", 0)
+                c_tokens = tokens.get("c_tokens", 0)
+                entry_tokens = tokens.get("total_tokens", 0)
+                entry_calls = tokens.get("calls", 0)
+                entry_cost = compute_cost(
+                    provider,
+                    p_tokens,
+                    c_tokens,
+                    rates["input_price"],
+                    rates["output_price"],
+                    prompt_cache_hit_tokens=tokens.get("p_cache_hit", 0),
+                    input_price_cache_hit=rates.get("input_price_cache_hit"),
                 )
+                total_llm_cost += entry_cost
+                total_llm_tokens += entry_tokens
+                tokens_by_provider[provider] = tokens_by_provider.get(provider, 0) + entry_tokens
+                cost_by_provider[provider] = cost_by_provider.get(provider, 0.0) + entry_cost
+                calls_by_provider[provider] = calls_by_provider.get(provider, 0) + entry_calls
 
         total_active_databases = (
             db.query(func.count(TentDatabase.db_id))
@@ -70,4 +96,8 @@ class Dashboard:
             llm_cost=round(total_llm_cost, 2),
             active_databases=total_active_databases or 0,
             total_interactions=total_interactions or 0,
+            total_tokens=total_llm_tokens or 0,
+            tokens_by_provider=tokens_by_provider,
+            cost_by_provider=cost_by_provider,
+            calls_by_provider=calls_by_provider,
         )

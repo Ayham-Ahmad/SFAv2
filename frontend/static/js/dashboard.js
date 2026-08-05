@@ -36,6 +36,13 @@ function updateCards(details) {
         el.textContent = value;
         prev[id] = value;
     }
+    const costCard = cards["cost_card"];
+    if (costCard) {
+        const breakdown = Object.entries(details.cost_by_provider || {});
+        costCard.setAttribute("data-tooltip", breakdown.length > 0
+            ? breakdown.map(([p, v]) => `${p}: $${v.toFixed(2)}`).join("\n")
+            : "No provider cost data yet.");
+    }
 }
 async function initialFetch() {
     try {

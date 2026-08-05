@@ -66,6 +66,7 @@ export interface ModelUsage {
   feedback: number;
   avg_response_time: number;
   avg_memory_usage: number;
+  provider?: string;
 }
 
 export interface DashboardStatus {
@@ -74,6 +75,10 @@ export interface DashboardStatus {
   llm_cost: number;
   active_databases: number;
   total_interactions: number;
+  total_tokens: number;
+  tokens_by_provider: Record<string, number>;
+  cost_by_provider: Record<string, number>;
+  calls_by_provider: Record<string, number>;
 }
 
 // ── Chat stream / analytics payloads ─────────────────────────────────────────
@@ -90,11 +95,15 @@ export interface TrackingTag {
 export interface ChartDataset {
   label?: string;
   values: (number | { x: number; y: number })[];
+  axis?: string;
 }
 
 export interface ChartAxisLabels {
   x?: string;
   y?: string;
+  y2?: string;
+  x2?: string;
+  x2_labels?: string[];
 }
 
 export interface ChartOptions {

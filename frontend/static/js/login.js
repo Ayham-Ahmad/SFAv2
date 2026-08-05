@@ -71,15 +71,16 @@ async function login() {
         if (errorElement)
             errorElement.className = "hidden-message";
         if (data.user.role === "superadmin" || data.user.role === "admin") {
-            fetch("/api/tents/check-all", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } }).catch(() => { });
+            fetch("/api/tents/check-all", {
+                method: "POST",
+                credentials: "include",
+                headers: { "X-CSRF-Token": getCsrfToken() },
+            }).catch(() => { });
         }
         if (data.user.role === "superadmin") {
             window.location.href = "/super-admin/dashboard";
         }
-        else if (data.user.role === "admin") {
-            window.location.href = "/admin/settings";
-        }
-        else if (data.user.role === "manager") {
+        else {
             window.location.href = "/analytics";
         }
     }

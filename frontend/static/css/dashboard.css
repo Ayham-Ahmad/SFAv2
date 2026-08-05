@@ -40,7 +40,7 @@
 
 .notif-badge {
   background-color: var(--negative);
-  color: var(--text-on-accent, #fff);
+  color: var(--bg-void);
   font-size: 12px;
   font-weight: bold;
   border-radius: 12px;

@@ -20,8 +20,11 @@ from backend.utils.responses import create_response
 from backend.utils.logger import logging
 from backend.agent_adapter import AgentDataMining, build_schema_cache
 from backend.sfa_agent.llm_client import LLMClient
-from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID, QWN_MODELS
+from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 from backend.sfa_agent.llm_client.models import ModelTier
+from backend.providers import DEEPSEEK_PROVIDER, ModelSpec
+from backend.providers.groq import QWN_MODELS
+from backend.providers.deepseek import DEFAULT_TIMEOUT as DEEPSEEK_TIMEOUT
 from backend.sfa_agent.pipeline import run_pipeline
 from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
@@ -96,16 +99,72 @@ def _build_tiers_from_db(db: Session, plan: str, local_llm_enabled: bool = False
     return reasoning_tier, class_tier
 
 
-def _build_local_llm_model_factory(local_llm_config: dict | None):
+def _build_model_specs(records, user_id: str = "", thinking: bool = False) -> dict[str, ModelSpec]:
+    """Map each model_configs row to its routing spec.
+
+    ``provider`` comes from the new ModelConfig column (defaults to ``groq`` for
+    rows created before the column existed). ``thinking`` is the AND of the
+    super admin's per-model ``thinking_enabled`` toggle and the per-request
+    user checkbox — the admin's Models-page toggle is the master switch for
+    all users, the chat checkbox turns it on for that request only. ``user_id``
+    is the company id sent to providers that support it (DeepSeek). DeepSeek
+    specs get a longer timeout (thinking mode is slow); the per-spec timeout
+    overrides the client default.
+    """
+    specs: dict[str, ModelSpec] = {}
+    for rec in records:
+        provider = getattr(rec, "provider", "groq") or "groq"
+        specs[rec.model_id] = ModelSpec(
+            model_id=rec.model_id,
+            provider=provider,
+            thinking=bool(getattr(rec, "thinking_enabled", False)) and thinking,
+            user_id=user_id,
+            timeout=DEEPSEEK_TIMEOUT if provider == DEEPSEEK_PROVIDER else None,
+        )
+    return specs
+
+
+def _is_deepseek_model(record) -> bool:
+    """True when a model_configs row routes to the DeepSeek provider."""
+    return (getattr(record, "provider", "") or "") == DEEPSEEK_PROVIDER
+
+
+def _build_full_flow_class_tier(sorted_models, selected_model: str):
+    """Classification tier when the user explicitly picked a DeepSeek model.
+
+    Super admin selects a DeepSeek model (flash or pro, testing or active) to
+    try it out end-to-end, so intent/tents/tables/planner classification AND
+    the reasoning loop must all go through that model. Groq selections keep
+    the global intent model as classification primary — returns ``None``.
+
+    Fallbacks are every other model except qwen/local-llm (not
+    structured-output capable) and the selected model itself, so a DeepSeek
+    error recovers through the Groq chain instead of dying.
+    """
+    selected_rec = next((m for m in sorted_models if m.model_id == selected_model), None)
+    if not selected_rec or not _is_deepseek_model(selected_rec):
+        return None
+    structured_fallbacks = [
+        m.model_id
+        for m in sorted_models
+        if m.model_id != selected_model
+        and m.model_id not in QWN_MODELS
+        and m.model_id != LOCAL_MODEL_ID
+    ]
+    return ModelTier(primary=selected_model, fallbacks=structured_fallbacks)
+
+
+def _build_model_factory(local_llm_config: dict | None):
     from backend.sfa_agent.reasoning_loop.agent_loop import _build_chat_model
 
-    def factory(model_id, *, api_key, reasoning_effort, max_tokens):
+    def factory(model_id, *, api_key, reasoning_effort, max_tokens, model_specs=None):
         return _build_chat_model(
             model_id,
             api_key=api_key,
             reasoning_effort=reasoning_effort,
             max_tokens=max_tokens,
             local_llm_config=local_llm_config,
+            model_specs=model_specs,
         )
 
     return factory
@@ -270,6 +329,15 @@ async def chat_endpoint(
     fallback_model_ids = [m.model_id for m in reasoning_models]
 
     allowed_ids = list(fallback_model_ids)
+    # DeepSeek models are honor-selectable even when they are super-admin
+    # testing rows (e.g. deepseek-v4-flash). They never enter the default
+    # fallback chain, but an explicit pick must route to them. Groq testing
+    # rows keep the existing exclusion.
+    allowed_ids += [
+        m.model_id
+        for m in sorted_models
+        if _is_deepseek_model(m) and m.model_id not in allowed_ids
+    ]
     local_available = False
     if local_llm_enabled:
         local_row = ModelConfigCRUD.get_by_model_id(db, LOCAL_MODEL_ID)
@@ -310,7 +378,8 @@ async def chat_endpoint(
     event_bus = EventBus()
     event_log = []
 
-    client = LLMClient(api_key=settings.GROQ_API_KEY, local_llm_config=local_llm_config)
+    model_specs = _build_model_specs(sorted_models, user_id=str(company.company_id), thinking=payload.thinking)
+    client = LLMClient(api_key=settings.GROQ_API_KEY, local_llm_config=local_llm_config, model_specs=model_specs)
     reasoning_tier, class_tier = _build_tiers_from_db(
         db, plan, local_llm_enabled=use_local, candidate_models=sorted_models
     )
@@ -319,8 +388,11 @@ async def chat_endpoint(
         all_ids = [m.model_id for m in sorted_models]
         reordered = [selected_model] + [m for m in all_ids if m != selected_model]
         reasoning_tier = ModelTier(primary=selected_model, fallbacks=reordered[1:])
+        full_flow = _build_full_flow_class_tier(sorted_models, selected_model)
+        if full_flow is not None:
+            class_tier = full_flow
 
-    model_factory = _build_local_llm_model_factory(local_llm_config) if use_local else None
+    model_factory = _build_model_factory(local_llm_config)
 
     client.reasoning_tier = reasoning_tier
     client.classification_tier = class_tier

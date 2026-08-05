@@ -54,11 +54,12 @@ async function loadAnnouncements(): Promise<void> {
           "Delete this announcement from every user's notification bell? This cannot be undone.",
           async () => {
             try {
-              await fetch(`/api/super-admin/announcements/${id}`, {
+              const res = await fetch(`/api/super-admin/announcements/${id}`, {
                 method: "DELETE",
                 credentials: "include",
                 headers: { "X-CSRF-Token": getCsrfToken() },
               });
+              if (!res.ok) throw new Error(`Failed to delete announcement (${res.status}).`);
               showToast("Announcement deleted.", "success");
               loadAnnouncements();
             } catch {
@@ -101,12 +102,13 @@ function bindModal(): void {
     }
     try {
       const headers: Record<string, string> = { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() };
-      await fetch("/api/super-admin/announcements", {
+      const res = await fetch("/api/super-admin/announcements", {
         method: "POST",
         credentials: "include",
         headers,
         body: JSON.stringify({ message, details, level }),
       });
+      if (!res.ok) throw new Error(`Failed to post announcement (${res.status}).`);
       hideModal(modal);
       showToast("Announcement posted.", "success");
       loadAnnouncements();

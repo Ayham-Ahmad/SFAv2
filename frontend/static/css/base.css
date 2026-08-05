@@ -104,6 +104,7 @@
   --negative-subtle: rgba(var(--negative-rgb), 0.15);
   --tier-pro-bg: rgba(var(--accent-primary-rgb), 0.12);
   --tier-ultra-bg: rgba(var(--positive-rgb), 0.12);
+  --tier-free-bg: rgba(var(--text-muted-rgb), 0.12);
   --delete-btn-bg: rgba(var(--negative-rgb), 0.12);
   --error-border: var(--negative);
   --bg-content: var(--bg-surface);
@@ -885,6 +886,16 @@ body.nav-collapsed .nav .notif-bell:hover::after {
   border-radius: 12px;
   padding: 3px 12px;
   white-space: nowrap;
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+.empty-cell {
+  padding: 16px;
+  text-align: center;
+  color: var(--text-muted);
 }
 
 .header-actions .page-count {

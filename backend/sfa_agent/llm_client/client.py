@@ -29,10 +29,9 @@ from .ratelimit import (
 from .retry import backoff, TransientError
 from .tracking import log_call
 from ..metrics import metrics
+from backend.providers import DEEPSEEK_PROVIDER, GROQ_PROVIDER, LOCAL_PROVIDER, ModelSpec, get_provider
 
 logger = logging.getLogger("sfa.llm")
-
-REASONING_MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
 
 REASONING_EFFORT_MAP = {
     "lookup": "low",
@@ -40,26 +39,10 @@ REASONING_EFFORT_MAP = {
     "analysis": "high",
 }
 
-QWN_MODELS = {"qwen/qwen3.6-27b"}
-
 HARMONY_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
 
 REQUEST_TIMEOUT = 60.0
 LOCAL_MODEL_ID = "local-llm"
-
-
-def _is_reasoning_model(model: str) -> bool:
-    return model in REASONING_MODELS
-
-
-def _is_qwen_fallback(model: str) -> bool:
-    return model in QWN_MODELS
-
-
-def _resolve_reasoning_effort(model: str, effort: str) -> str:
-    if _is_qwen_fallback(model):
-        return "default"
-    return effort
 
 
 def _extract_content(response) -> str:
@@ -67,6 +50,98 @@ def _extract_content(response) -> str:
         return response.choices[0].message.content or ""
     except (AttributeError, IndexError):
         return ""
+
+
+def _finished_early(response) -> bool:
+    """True when the model hit max_tokens and its output was cut off.
+
+    A truncated structured response can never be repaired by feeding it back,
+    so corrective retries would only burn budget — advance instead.
+    """
+    try:
+        return response.choices[0].finish_reason == "length"
+    except (AttributeError, IndexError):
+        return False
+
+
+def _extract_outermost_object(text: str) -> str | None:
+    """Best-effort span of the outermost balanced ``{...}`` object.
+
+    Tolerates trailing prose after a JSON object (e.g. a code fence wrapper or
+    a closing note the model appended), which some providers otherwise reject.
+    """
+    start = text.find("{")
+    if start == -1:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for i in range(start, len(text)):
+        ch = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    return None
+
+
+def _salvage_json_candidates(content: str) -> list[str]:
+    """Alternative parses for a response that failed ``model_validate_json``.
+
+    Providers sometimes wrap valid JSON in a markdown code fence or append
+    prose after the object. If one of these candidates validates, the call
+    succeeds without a corrective retry. Returns [] when nothing to try.
+    """
+    candidates: list[str] = []
+    m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", content)
+    if m:
+        candidates.append(m.group(1))
+    outer = _extract_outermost_object(content)
+    if outer is not None and outer.strip() != content.strip():
+        candidates.append(outer)
+    return candidates
+
+
+def _cache_tokens(usage) -> tuple[int, int]:
+    """DeepSeek-specific prompt cache split from a usage object.
+
+    DeepSeek returns ``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens``
+    on ``usage``; the openai SDK preserves unknown fields, so getattr works.
+    Providers that do not report cache tokens yield (0, 0).
+    """
+    if usage is None:
+        return 0, 0
+    return (
+        int(getattr(usage, "prompt_cache_hit_tokens", 0) or 0),
+        int(getattr(usage, "prompt_cache_miss_tokens", 0) or 0),
+    )
+
+
+def _strip_reasoning_content(messages: list[dict]) -> list[dict]:
+    """Drop ``reasoning_content`` from assistant messages.
+
+    Only DeepSeek understands this key (thinking-mode round-trip). When a
+    tool loop falls back to another provider mid-conversation, the assistant
+    dicts still carry it — remove it so the fallback request is clean.
+    """
+    return [
+        {k: v for k, v in m.items() if k != "reasoning_content"}
+        if isinstance(m, dict) and "reasoning_content" in m
+        else m
+        for m in messages
+    ]
 
 
 def _ensure_required(schema: dict) -> None:
@@ -128,15 +203,19 @@ def _build_correction_message(e: Exception, failed_generation: str) -> str:
 
 
 class LLMClient:
-    def __init__(self, api_key: str, timeout: float = 60.0, local_llm_config: dict | None = None):
+    def __init__(self, api_key: str, timeout: float = 60.0, local_llm_config: dict | None = None, model_specs: dict[str, ModelSpec] | None = None):
         self.client = AsyncGroq(api_key=api_key, timeout=timeout)
         self._default_timeout = timeout
+        self._model_specs = model_specs or {}
         self._local_config = local_llm_config or {}
         self._local_enabled = self._local_config.get("enabled", False)
         self._local_model_name = self._local_config.get("model_name", "")
         self._local_base_url = self._local_config.get("base_url", "")
         self._local_api_key = self._local_config.get("api_key")
         self._local_client: AsyncOpenAI | None = None
+        # Lazy cache of SDK clients for non-Groq providers (Groq always uses
+        # ``self.client`` so tests/patches that swap it keep working).
+        self._provider_clients: dict[str, AsyncOpenAI] = {}
         self.reasoning_tier: ModelTier | None = None
         self.classification_tier: ModelTier | None = None
         self._usage_log: list[dict] = []
@@ -151,14 +230,46 @@ class LLMClient:
             self._local_client = AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=self._default_timeout)
         return self._local_client
 
+    def _spec_for(self, model_id: str) -> ModelSpec:
+        spec = self._model_specs.get(model_id)
+        if spec is not None:
+            return spec
+        if self._is_local_model(model_id):
+            return ModelSpec(model_id=model_id, provider=LOCAL_PROVIDER)
+        # No spec => legacy behavior: everything routes to Groq.
+        return ModelSpec(model_id=model_id, provider=GROQ_PROVIDER)
+
+    def _timeout_for(self, spec: ModelSpec) -> float:
+        # Per-model override (e.g. DeepSeek thinking needs longer than the
+        # default 60s); None means the caller's default timeout.
+        return spec.timeout or self._default_timeout
+
+    def _client_for(self, spec: ModelSpec):
+        if spec.provider == GROQ_PROVIDER:
+            return self.client
+        if spec.provider not in self._provider_clients:
+            self._provider_clients[spec.provider] = get_provider(spec.provider).sdk_client(
+                spec, timeout=self._timeout_for(spec)
+            )
+        return self._provider_clients[spec.provider]
+
     def get_usage_summary(self) -> tuple[dict[str, dict], int]:
         per_model: dict[str, dict] = {}
         for entry in self._usage_log:
             mid = entry["model_id"]
             if mid not in per_model:
-                per_model[mid] = {"p_tokens": 0, "c_tokens": 0, "total_tokens": 0, "calls": 0}
+                per_model[mid] = {
+                    "p_tokens": 0,
+                    "c_tokens": 0,
+                    "p_cache_hit": 0,
+                    "p_cache_miss": 0,
+                    "total_tokens": 0,
+                    "calls": 0,
+                }
             per_model[mid]["p_tokens"] += entry["prompt_tokens"] or 0
             per_model[mid]["c_tokens"] += entry["completion_tokens"] or 0
+            per_model[mid]["p_cache_hit"] += entry.get("prompt_cache_hit_tokens") or 0
+            per_model[mid]["p_cache_miss"] += entry.get("prompt_cache_miss_tokens") or 0
             per_model[mid]["total_tokens"] += (entry["prompt_tokens"] or 0) + (entry["completion_tokens"] or 0)
             per_model[mid]["calls"] += 1
         total_calls = sum(c["calls"] for c in per_model.values())
@@ -172,6 +283,8 @@ class LLMClient:
         success: bool,
         prompt_tokens: int = 0,
         completion_tokens: int = 0,
+        prompt_cache_hit_tokens: int = 0,
+        prompt_cache_miss_tokens: int = 0,
         duration: float = 0.0,
         attempt: int = 1,
         error: str | None = None,
@@ -182,6 +295,9 @@ class LLMClient:
         actual call — including retries, fallback advances, and failed attempts —
         is counted once per real HTTP request. ``actual`` is the model that
         actually served the request (or errored), not the requested tier primary.
+
+        ``prompt_cache_hit_tokens`` / ``prompt_cache_miss_tokens`` come from
+        DeepSeek's usage fields and feed the blended cache-aware cost later.
         """
         log_call(
             requested=requested,
@@ -195,6 +311,8 @@ class LLMClient:
             "model_id": actual,
             "prompt_tokens": prompt_tokens,
             "completion_tokens": completion_tokens,
+            "prompt_cache_hit_tokens": prompt_cache_hit_tokens,
+            "prompt_cache_miss_tokens": prompt_cache_miss_tokens,
             "latency_ms": round(duration * 1000, 2),
             "success": success,
             "error": error,
@@ -239,23 +357,17 @@ class LLMClient:
                 start = time.time()
                 recorded = False
                 try:
-                    effort = _resolve_reasoning_effort(model, reasoning_effort)
-                    params: dict = {
-                        "model": model,
-                        "messages": messages,
-                        "temperature": temperature,
-                        "response_format": {
-                            "type": "json_schema",
-                            "json_schema": json_schema,
-                        },
-                    }
-                    if _is_reasoning_model(model):
-                        params["max_completion_tokens"] = max_tokens
-                        params["reasoning_effort"] = effort
-                    else:
-                        params["max_tokens"] = max_tokens
-
+                    spec = self._spec_for(model)
                     if self._is_local_model(model):
+                        # Local models are OpenAI-compatible but do not support
+                        # Groq's json_schema/reasoning params — build Groq-shaped
+                        # params and strip them, exactly as pre-provider behavior.
+                        provider = get_provider(GROQ_PROVIDER)
+                        params = provider.build_structured_params(
+                            spec, model_id=model, messages=messages,
+                            temperature=temperature, max_tokens=max_tokens,
+                            reasoning_effort=reasoning_effort, json_schema=json_schema,
+                        )
                         active_client = self._get_local_client()
                         params.pop("response_format", None)
                         params.pop("reasoning_effort", None)
@@ -264,17 +376,25 @@ class LLMClient:
                         if "max_completion_tokens" in params:
                             params["max_tokens"] = params.pop("max_completion_tokens")
                     else:
-                        active_client = self.client
+                        provider = get_provider(spec.provider)
+                        active_client = self._client_for(spec)
+                        params = provider.build_structured_params(
+                            spec, model_id=model, messages=messages,
+                            temperature=temperature, max_tokens=max_tokens,
+                            reasoning_effort=reasoning_effort, json_schema=json_schema,
+                        )
 
                     response = await asyncio.wait_for(
                         active_client.chat.completions.create(**params),
-                        timeout=REQUEST_TIMEOUT,
+                        timeout=self._timeout_for(spec),
                     )
                     content = _extract_content(response)
+                    truncated = _finished_early(response)
                     duration = time.time() - start
 
                     prompt_t = response.usage.prompt_tokens if response.usage else 0
                     completion_t = response.usage.completion_tokens if response.usage else 0
+                    cache_hit, cache_miss = _cache_tokens(response.usage)
 
                     self.record_call(
                         requested=tier.primary,
@@ -282,6 +402,8 @@ class LLMClient:
                         success=True,
                         prompt_tokens=prompt_t,
                         completion_tokens=completion_t,
+                        prompt_cache_hit_tokens=cache_hit,
+                        prompt_cache_miss_tokens=cache_miss,
                         duration=duration,
                         attempt=attempt,
                     )
@@ -290,15 +412,47 @@ class LLMClient:
                     try:
                         return output_model.model_validate_json(content)
                     except Exception as ve:
-                        if self._is_local_model(model):
-                            import re, json
-                            m = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
-                            if m:
-                                try:
-                                    return output_model.model_validate_json(m.group(1))
-                                except Exception:
-                                    pass
+                        for candidate in _salvage_json_candidates(content):
+                            try:
+                                return output_model.model_validate_json(candidate)
+                            except Exception:
+                                continue
                         category = _classify_error(ve, origin="response")
+                        if self._is_local_model(model):
+                            # Local models keep the original behavior: an invalid
+                            # response raises the typed error so the caller can
+                            # surface the helpful "model too small" message.
+                            _raise_typed(category, ve, origin="response")
+                        if truncated and category == "AGENT_CORRECTABLE":
+                            # The output was cut off at max_tokens; feeding the
+                            # truncated dump back cannot repair it, so advance
+                            # instead of retrying up to MAX_CORRECTIVE_RETRIES.
+                            logger.warning(
+                                "llm.validation_failed | model=%s | output truncated (finish_reason=length) | advancing to next model",
+                                model,
+                            )
+                            break
+                        if category == "AGENT_CORRECTABLE" and attempt < MAX_CORRECTIVE_RETRIES:
+                            # Client-side schema failure (e.g. DeepSeek json_object
+                            # returned JSON missing a required field — the exact
+                            # cause of the missing-`confidence` bug). Feed the raw
+                            # output back so the model can repair it, bounded by the
+                            # same corrective budget as a provider 400.
+                            logger.warning(
+                                "llm.validation_failed | model=%s | attempt=%d/%d | feeding back invalid JSON",
+                                model, attempt, MAX_CORRECTIVE_RETRIES,
+                            )
+                            messages.append({
+                                "role": "user",
+                                "content": _build_correction_message(ve, content),
+                            })
+                            continue
+                        if category == "AGENT_CORRECTABLE":
+                            logger.warning(
+                                "llm.validation_failed | model=%s | corrective retries exhausted | advancing to next model",
+                                model,
+                            )
+                            break
                         _raise_typed(category, ve, origin="response")
 
                 except Exception as e:
@@ -426,26 +580,20 @@ class LLMClient:
                 start = time.time()
                 recorded = False
                 try:
-                    effort = _resolve_reasoning_effort(model, reasoning_effort)
-                    params: dict = {
-                        "model": model,
-                        "messages": messages,
-                        "temperature": temperature,
-                    }
-                    if _is_reasoning_model(model):
-                        params["max_completion_tokens"] = max_tokens
-                        params["reasoning_effort"] = effort
-                        if include_reasoning:
-                            params["include_reasoning"] = True
-                    else:
-                        params["max_tokens"] = max_tokens
-
-                    if tools is not None:
-                        params["tools"] = tools
-                    if tool_choice is not None:
-                        params["tool_choice"] = tool_choice
-
+                    spec = self._spec_for(model)
+                    # reasoning_content only exists for DeepSeek thinking calls
+                    # (classic loop round-trips it). Strip it before serving any
+                    # other provider so a mid-loop fallback never sends a key
+                    # Groq/local do not understand.
+                    tool_messages = _strip_reasoning_content(messages) if spec.provider != DEEPSEEK_PROVIDER else messages
                     if self._is_local_model(model):
+                        provider = get_provider(GROQ_PROVIDER)
+                        params = provider.build_tool_params(
+                            spec, model_id=model, messages=tool_messages, tools=tools,
+                            tool_choice=tool_choice, temperature=temperature,
+                            max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                            include_reasoning=include_reasoning,
+                        )
                         active_client = self._get_local_client()
                         params.pop("reasoning_effort", None)
                         params.pop("include_reasoning", None)
@@ -453,16 +601,24 @@ class LLMClient:
                         if "max_completion_tokens" in params:
                             params["max_tokens"] = params.pop("max_completion_tokens")
                     else:
-                        active_client = self.client
+                        provider = get_provider(spec.provider)
+                        active_client = self._client_for(spec)
+                        params = provider.build_tool_params(
+                            spec, model_id=model, messages=tool_messages, tools=tools,
+                            tool_choice=tool_choice, temperature=temperature,
+                            max_tokens=max_tokens, reasoning_effort=reasoning_effort,
+                            include_reasoning=include_reasoning,
+                        )
 
                     response = await asyncio.wait_for(
                         active_client.chat.completions.create(**params),
-                        timeout=REQUEST_TIMEOUT,
+                        timeout=self._timeout_for(spec),
                     )
                     duration = time.time() - start
 
                     prompt_t = response.usage.prompt_tokens if response.usage else 0
                     completion_t = response.usage.completion_tokens if response.usage else 0
+                    cache_hit, cache_miss = _cache_tokens(response.usage)
 
                     self.record_call(
                         requested=tier.primary,
@@ -470,6 +626,8 @@ class LLMClient:
                         success=True,
                         prompt_tokens=prompt_t,
                         completion_tokens=completion_t,
+                        prompt_cache_hit_tokens=cache_hit,
+                        prompt_cache_miss_tokens=cache_miss,
                         duration=duration,
                         attempt=attempt,
                     )

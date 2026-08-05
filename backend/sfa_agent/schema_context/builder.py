@@ -1,6 +1,8 @@
 import re
 from collections import Counter
 
+from backend.utils.tokenizer import count_tokens
+
 SCHEMA_META_KEYS = {"dialect", "db_type"}
 
 # sqlite/csv managers embed a sample cell value as `col (e.g., 'VALUE')` in the
@@ -135,4 +137,4 @@ def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
 
 
 def _estimate_tokens(text: str) -> int:
-    return len(text) // 4 + 1
+    return count_tokens(text)

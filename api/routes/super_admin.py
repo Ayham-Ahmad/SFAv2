@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, EmailStr
-from typing import List
+from typing import List, Optional
 
 from ..deps import get_db, check_super_admin_access
 from ..database.models import User
@@ -151,8 +151,10 @@ async def update_company_admin(
 async def get_llm_usage_stats(
     current_user: User = Depends(check_super_admin_access),
     db: Session = Depends(get_db),
+    start: Optional[str] = Query(None, alias="from", description="YYYY-MM-DD (inclusive)"),
+    end: Optional[str] = Query(None, alias="to", description="YYYY-MM-DD (inclusive)"),
 ):
-    return InteractionCRUD.get_llm_usage(db)
+    return InteractionCRUD.get_llm_usage_breakdown(db, start_date=start, end_date=end)
 
 @router.get("/dashboard/stats", response_model=DashboardOut)
 async def get_dashboard_stats(

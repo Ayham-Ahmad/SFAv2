@@ -97,6 +97,7 @@ async def get_available_models(
             "input_price": m.input_price,
             "output_price": m.output_price,
             "context_window": m.context_window,
+            "thinking_enabled": bool(getattr(m, "thinking_enabled", False)),
         }
         for m in models
     ]
