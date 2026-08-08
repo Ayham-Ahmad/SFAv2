@@ -1,86 +1,16 @@
-#models_table {
-    table-layout: fixed;
-    width: 100%;
-    font-size: 12px;
-}
-
-#models_table th:nth-child(1)  { width: 13%; }
-#models_table th:nth-child(2)  { width: 34px; }
-#models_table th:nth-child(3)  { width: 17%; }
-#models_table th:nth-child(4)  { width: 70px; }
-#models_table th:nth-child(5)  { width: 60px; }
-#models_table th:nth-child(6)  { width: 62px; }
-#models_table th:nth-child(7)  { width: 62px; }
-#models_table th:nth-child(8)  { width: 55px; }
-#models_table th:nth-child(9)  { width: 50px; }
-#models_table th:nth-child(10) { width: 56px; }
-#models_table th:nth-child(11) { width: 70px; }
-#models_table th:nth-child(12) { width: 64px; }
-
-#models_table td:nth-child(1) {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.role-cell-col {
-    text-align: center;
-}
-
-#models_table th,
-#models_table td {
-    padding: 5px 6px;
-    white-space: nowrap;
-}
-
-#models_table td code {
-    font-size: 11px;
-}
-
 .header-actions {
     gap: 12px;
-}
-
-.actions-cell {
-    display: flex;
-    gap: 4px;
-    align-items: center;
-}
-
-.action-btn {
-  background: none;
-  border: 1px solid var(--border-strong);
-  color: var(--text-primary);
-  border-radius: 3px;
-  padding: 2px 5px;
-  cursor: pointer;
-  font-size: 12px;
-  transition: border-color 0.2s, color 0.2s, background-color 0.2s;
-}
-
-.action-btn:hover {
-  border-color: var(--accent-primary);
-  color: var(--accent-primary);
-}
-
-.action-btn.delete-btn {
-  border-color: var(--negative);
-  color: var(--negative);
-}
-
-.action-btn.delete-btn:hover {
-  border-color: var(--negative);
-  color: var(--bg-surface);
-  background-color: var(--negative);
 }
 
 .form-row {
     display: flex;
     gap: 16px;
+    flex-wrap: wrap;
 }
 
 .form-row .form-group {
     flex: 1;
+    min-width: 0;
 }
 
 #model_modal .modal-content {
@@ -135,33 +65,6 @@
     font-weight: 600;
 }
 
-.role-badge {
-    display: inline-block;
-    padding: 0 4px;
-    border-radius: 3px;
-    font-size: 9px;
-    font-weight: 700;
-    vertical-align: middle;
-    margin-right: 2px;
-}
-
-.role-badge.role-intent {
-    background: var(--accent-subtle);
-    color: var(--accent-primary);
-}
-
-.role-badge.role-testing {
-    background: var(--tier-pro-bg);
-    color: var(--accent-primary);
-    border: 1px solid var(--accent-primary);
-}
-
-.role-badge.role-thinking {
-    background: var(--tier-free-bg);
-    color: var(--accent-primary);
-    border: 1px solid var(--accent-primary);
-}
-
 .form-help {
     display: block;
     font-size: 12px;
@@ -172,4 +75,73 @@
 .required {
     color: var(--negative);
     margin-left: 2px;
+}
+
+/* Models table. */
+#models_table {
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+  font-size: 12px;
+}
+
+#models_table th:nth-child(1)  { width: 170px; }
+#models_table th:nth-child(2)  { width: 40px; }
+#models_table th:nth-child(3)  { width: 130px; }
+#models_table th:nth-child(4)  { width: 70px; }
+#models_table th:nth-child(5)  { width: 62px; }
+#models_table th:nth-child(6)  { width: 64px; }
+#models_table th:nth-child(7)  { width: 64px; }
+#models_table th:nth-child(8)  { width: 58px; }
+#models_table th:nth-child(9)  { width: 52px; }
+#models_table th:nth-child(10) { width: 58px; }
+#models_table th:nth-child(11) { width: 72px; }
+#models_table th:nth-child(12) { width: 70px; }
+
+#models_table td:nth-child(1) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.role-cell-col {
+  text-align: center;
+}
+
+#models_table th,
+#models_table td {
+  padding: 5px 6px;
+  white-space: nowrap;
+}
+
+#models_table td code {
+  font-size: 11px;
+}
+
+/* Role badges (Models table). */
+.role-badge {
+  display: inline-block;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  vertical-align: middle;
+  margin-right: 2px;
+}
+
+.role-badge.role-intent {
+  background: var(--accent-subtle);
+  color: var(--accent-primary);
+}
+
+.role-badge.role-testing {
+  background: var(--tier-pro-bg);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
+}
+
+.role-badge.role-thinking {
+  background: var(--tier-free-bg);
+  color: var(--accent-primary);
+  border: 1px solid var(--accent-primary);
 }

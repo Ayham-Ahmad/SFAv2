@@ -91,8 +91,16 @@ async def run_lookup(
     if result is None:
         return LookupAnswer("I could not generate a query for your request.")
 
-    if tent_ids and result.tent_id not in tent_ids:
-        return LookupAnswer(f"The selected database (ID {result.tent_id}) is not available. Available IDs: {tent_ids}")
+    # Hard tenant isolation: only ever query a database this run actually
+    # selected (schema_cache here is the company-scoped filtered schema). The
+    # check is unconditional so a hallucinated cross-company tent_id cannot
+    # reach the DB seam even when the tents stage returned nothing.
+    if result.tent_id not in schema_cache:
+        available = sorted(schema_cache) or (sorted(tent_ids) if tent_ids else [])
+        return LookupAnswer(
+            f"The selected database (ID {result.tent_id}) is not available. "
+            f"Available IDs: {available}"
+        )
 
     tent_schema = schema_cache.get(result.tent_id, {})
     if isinstance(tent_schema, dict) and tent_schema.get("db_type") == "mongodb":

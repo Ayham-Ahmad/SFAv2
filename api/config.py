@@ -16,6 +16,7 @@ class StaticSettings(BaseSettings):
     DATABASE_URL:               str   = "sqlite:///./api/database/data/sfa_database.db"
     TIMEOUT_SECONDS:            int   = 180
     ROW_LIMIT:                  int   = 100
+    AGGREGATE_ROW_LIMIT:        int   = 500
     MAX_GRAPHS:                 int   = 1000
     CONNECTION_TTL_MINUTES:     int   = 30
     MAX_CACHED_CONNECTIONS:     int   = 100
@@ -26,20 +27,21 @@ class StaticSettings(BaseSettings):
     MAX_CONCURRENT_TOOLS:       int   = 4
     ADMIN_PAGE_MAX_LIMIT:       int   = 100
     RESET_TOKEN_EXPIRE_MINUTES: int   = 30
-    FRONTEND_URL:               str   = "http://localhost:8000"
+    FRONTEND_URL:               str   = "http://localhost:8888"
     TENT_FILE_ROOT:             str   = "backend/data/tent_files"
-    ALLOWED_ORIGINS:            str   = "http://127.0.0.1:8000,http://localhost:8000"
+    ALLOWED_ORIGINS:            str   = "http://127.0.0.1:8888,http://localhost:8888"
     SMTP_HOST:                  str   = "localhost"
     SMTP_PORT:                  int   = 1025
     SMTP_TLS:                   bool  = False
     SMTP_FROM:                  str   = "noreply@sfa.local"
     SMTP_USER:                  str   = ""
     SMTP_PASSWORD:              str   = ""
+    PINNED_GRAPH_POLL_SECONDS:  int   = 5
 
 class EnvSettings(BaseSettings):
     SECRET_KEY:        str = Field(default_factory=lambda: os.getenv("SECRET_KEY", ""))
     DB_ENCRYPTION_KEY: str = Field(default_factory=lambda: os.getenv("DB_ENCRYPTION_KEY", ""))
-    SENTRY_SDK_DNS:    str = Field(default_factory=lambda: os.getenv("SENTRY_SDK_DNS", ""))
+    SENTRY_DSN:        str = Field(default_factory=lambda: os.getenv("SENTRY_DSN") or os.getenv("SENTRY_SDK_DNS", ""))
     GROQ_API_KEY:      str = Field(default_factory=lambda: os.getenv("GROQ_API_KEY", ""))
     OPENAI_API_KEY:    str = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
     DEEPSEEK_API_KEY:  str = Field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))

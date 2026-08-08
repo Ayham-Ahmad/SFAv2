@@ -3,6 +3,7 @@ from .builder import (
     build_schema_context,
     rank_tables_by_relevance,
     tent_tables,
+    strip_sample_annotation,
 )
 
 __all__ = [
@@ -10,4 +11,5 @@ __all__ = [
     "build_schema_context",
     "rank_tables_by_relevance",
     "tent_tables",
+    "strip_sample_annotation",
 ]

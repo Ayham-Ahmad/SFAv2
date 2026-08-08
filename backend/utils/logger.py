@@ -2,7 +2,7 @@ import os
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
-from datetime import datetime, timezone
+from datetime import datetime
 
 
 LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
@@ -22,7 +22,7 @@ class SFAFormatter(logging.Formatter):
     RESET = "\033[0m"
 
     def format(self, record):
-        ts = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         level = record.levelname.ljust(7)
         color = self.COLORS.get(record.levelno, "")
         msg = record.getMessage()
@@ -54,7 +54,7 @@ def setup_logging(level=logging.DEBUG):
     file_handler.setFormatter(SFAFormatter())
     root.addHandler(file_handler)
 
-    for name in ("urllib3", "httpx", "httpcore", "groq", "openai", "langchain", "chromadb", "sentence_transformers", "asyncio", "python_multipart"):
+    for name in ("urllib3", "httpx", "httpcore", "groq", "openai", "langchain", "chromadb", "sentence_transformers", "asyncio", "python_multipart", "pymongo"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 

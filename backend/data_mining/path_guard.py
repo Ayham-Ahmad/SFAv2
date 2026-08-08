@@ -1,5 +1,7 @@
 import os
 
+import sentry_sdk
+
 from api.config import settings
 
 # Directory that holds the platform's own live SQLite DB and other runtime
@@ -42,7 +44,8 @@ def db_path_error(path: str, db_type: str, company_id: int | None = None) -> str
 
     try:
         real = os.path.realpath(path)
-    except Exception:
+    except Exception as e:
+        sentry_sdk.capture_exception(e)
         return "PATH could not be resolved."
 
     platform_dir = os.path.realpath(PLATFORM_DATA_DIR)

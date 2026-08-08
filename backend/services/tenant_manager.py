@@ -180,12 +180,12 @@ class MultiTenantDBManager:
     async def _settle_and_disconnect(manager: Any, task: asyncio.Task) -> None:
         try:
             await asyncio.shield(task)
-        except Exception:
-            pass
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
         try:
             await asyncio.to_thread(manager.disconnect)
-        except Exception:
-            pass
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
 
     @staticmethod
     async def get_manager_for_tent(tent: TentDatabase) -> Optional[Any]:
@@ -201,15 +201,18 @@ class MultiTenantDBManager:
                 cached_manager, _ = cached
                 expected_class = DB_MANAGERS.get(tent.db_type.lower())
                 if isinstance(cached_manager, expected_class) and cached_manager.is_connected:
-                    ok = await MultiTenantDBManager._connect_manager_guarded(
-                        cached_manager,
-                        timeout=MultiTenantDBManager._connect_timeout_for(tent.db_type),
+                    # Trust the cached connection. Never probe it with a
+                    # connect()/SELECT 1 here: this runs outside the per-tent
+                    # lock and would race an in-flight execute_query() worker
+                    # thread on the SAME connection, and psycopg2's libpq
+                    # deadlocks on concurrent use of one connection. Staleness
+                    # is handled lazily and safely: execute_query()/
+                    # get_full_schema() call connect() themselves under their
+                    # own serialization and reconnect if the connection died.
+                    MultiTenantDBManager._active_managers[tent.db_id] = (
+                        cached_manager, datetime.now(timezone.utc)
                     )
-                    if ok:
-                        MultiTenantDBManager._active_managers[tent.db_id] = (
-                            cached_manager, datetime.now(timezone.utc)
-                        )
-                        return cached_manager
+                    return cached_manager
                 MultiTenantDBManager._disconnect_unsafe(tent.db_id)
 
             if len(MultiTenantDBManager._active_managers) >= settings.MAX_CACHED_CONNECTIONS:

@@ -2,6 +2,8 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 from typing import Dict, Any
 
+import sentry_sdk
+
 from .base import BaseDataManager
 from ..utils.responses import create_response
 from api.config import settings
@@ -43,7 +45,8 @@ class PostgreSQLManager(BaseDataManager):
                     with self.conn.cursor() as cursor:
                         cursor.execute("SELECT 1")
                     return True
-                except Exception:
+                except Exception as e:
+                    sentry_sdk.capture_exception(e)
                     self.conn.close()
                     self.conn = None
                     self.is_connected = False
@@ -51,7 +54,8 @@ class PostgreSQLManager(BaseDataManager):
             self.conn = psycopg2.connect(**self._get_connection_params())
             self.is_connected = True
             return True
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             self.is_connected = False
             return False
 

@@ -2,6 +2,8 @@ import mysql.connector
 from mysql.connector import Error
 from typing import Dict, Any
 
+import sentry_sdk
+
 from .base import BaseDataManager
 from ..utils.responses import create_response
 from api.config import settings
@@ -109,7 +111,8 @@ class MySQLManager(BaseDataManager):
                     cursor.execute(f"SELECT COUNT(*) as cnt FROM `{t_name}`")
                     count_res = cursor.fetchone()
                     schema_map[t_name]["row_count"] = count_res["cnt"]
-                except Exception:
+                except Exception as e:
+                    sentry_sdk.capture_exception(e)
                     schema_map[t_name]["row_count"] = -1
 
             cursor.close()
@@ -120,6 +123,7 @@ class MySQLManager(BaseDataManager):
             )
 
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="MySQL Schema Extraction Failed", error=str(e)
             )

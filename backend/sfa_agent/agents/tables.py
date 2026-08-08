@@ -12,7 +12,9 @@ TABLES_PROMPT = (
     "relevant to answering the query. Be precise — include a table only if at "
     "least one of its columns is likely needed.\n"
     "Prefer the FEWEST tables that fully answer the query: every extra table "
-    "means extra joins and wasted tokens downstream. Usually one table is enough."
+    "means extra joins and wasted tokens downstream. Usually one table is enough.\n"
+    "IMPORTANT — 'tent_id' must be the bare integer id shown after the word "
+    "'Tent' (e.g. 6 for \"Tent 6 tables\"), never the label text itself."
 )
 
 

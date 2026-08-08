@@ -1,5 +1,7 @@
 from typing import Dict, Any, Optional
 
+import sentry_sdk
+
 from .sqlite_manager import SQLiteManager
 from .csv_manager import CSVManager
 from .mysql_manager import MySQLManager
@@ -69,6 +71,7 @@ class DataCollectionManager:
 
             return manager.get_full_schema()
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(False, f"Unexpected Error: {str(e)}")
         finally:
             manager.disconnect()
@@ -87,6 +90,7 @@ class DataCollectionManager:
 
             return manager.execute_query(query)
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(False, f"Execution Error: {str(e)}")
         finally:
             manager.disconnect()

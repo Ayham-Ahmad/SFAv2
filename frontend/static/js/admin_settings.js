@@ -1,7 +1,8 @@
-import { showToast, fetchJSON, fetchCompany, formatDateCell } from "./base.js";
+import { showToast, fetchJSON, fetchCompany, formatDateCell, escapeHtml } from "./base.js";
 import { PLAN_LIMITS } from "./types.js";
 let companyData = null;
 let activeGraphIndex = 1;
+let schemaTree = [];
 let graphDrafts = { 1: {}, 2: {} };
 loadCompany();
 // ── Load & Populate ───────────────────────────────────────────────────────────
@@ -13,7 +14,17 @@ async function loadCompany() {
     }
     companyData = data;
     populateAll(data);
+    await loadSchemaTree();
     loadGraphForm(1);
+}
+async function loadSchemaTree() {
+    try {
+        const data = await fetchJSON("/api/chat/schema-tree", { toastErrors: false });
+        schemaTree = data?.tents || [];
+    }
+    catch {
+        schemaTree = [];
+    }
 }
 function populateAll(data) {
     setInputValue("company_name", data.company_name);
@@ -103,23 +114,95 @@ function loadGraphForm(idx) {
     const source = { ...saved, ...draft };
     setSelectValue("graph_type", source.graph_type ?? "bar");
     setInputValue("graph_title", source.title ?? "");
-    setInputValue("graph_x_column", source.x_column ?? "");
     setSelectValue("graph_x_format", source.x_format ?? "text");
-    setInputValue("graph_y_column", source.y_column ?? "");
     setSelectValue("graph_y_format", source.y_format ?? "currency");
+    setSelectValue("graph_y2_format", source.y2_format ?? "percent");
+    setSelectValue("graph_x2_format", source.x2_format ?? "text");
     setSelectValue("graph_range_mode", source.data_range_mode ?? "all");
     setInputValue("graph_range_limit", source.data_range_limit ?? 12);
+    setInputValue("graph_x2_every_n", source.x2_every_n ?? "");
+    setInputValue("graph_x_every_n", source.x_every_n ?? "");
+    setCheckValue("graph_horizontal", !!source.horizontal);
+    setCheckValue("graph_stacked", !!source.stacked);
+    populateGraphPickers(source);
     applyGraphFieldVisibility();
 }
+function populateGraphPickers(source) {
+    const tentSel = document.getElementById("graph_tent");
+    const tableSel = document.getElementById("graph_table");
+    if (!tentSel || !tableSel)
+        return;
+    const currentTent = Number(source.tent_id) || 0;
+    tentSel.innerHTML = '<option value="">Select database...</option>' +
+        schemaTree.map((t) => `<option value="${t.tent_id}">${escapeHtml(t.tent_name)}</option>`).join("");
+    tentSel.value = String(currentTent);
+    // Force the "Select database..." placeholder when nothing is configured.
+    if (!tentSel.value)
+        tentSel.selectedIndex = 0;
+    const selectedTable = source.table || "";
+    tableSel.innerHTML = '<option value="">Select table...</option>' +
+        (tentFor(currentTent)?.tables || []).map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("");
+    tableSel.value = selectedTable;
+    if (!tableSel.value)
+        tableSel.selectedIndex = 0;
+    populateColumnOptions(currentTent, selectedTable, source);
+    setSelectValue("graph_x_column", source.x_column ?? "");
+    setSelectValue("graph_y_column", source.y_column ?? "");
+    setSelectValue("graph_x2_column", source.x2_column ?? "");
+}
+function tentFor(tentId) {
+    return schemaTree.find((t) => t.tent_id === tentId);
+}
+function populateColumnOptions(tentId, tableName, source) {
+    const table = tentFor(tentId)?.tables.find((t) => t.name === tableName);
+    const cols = table?.columns || [];
+    fillColumnSelect("graph_x_column", cols);
+    fillColumnSelect("graph_y_column", cols);
+    fillColumnSelect("graph_x2_column", cols, true);
+    fillColumnSelect("graph_y2_columns", cols, true);
+    setSelectValue("graph_y2_columns", (source?.y2_columns || [])[0] ?? "");
+}
+function fillColumnSelect(id, cols, allowNone = false) {
+    const sel = document.getElementById(id);
+    if (!sel)
+        return;
+    const options = allowNone ? '<option value="">None</option>' : '<option value="">Select column...</option>';
+    sel.innerHTML = options + cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+}
+const graphTentSel = document.getElementById("graph_tent");
+const graphTableSel = document.getElementById("graph_table");
+graphTentSel?.addEventListener("change", () => {
+    const tentId = Number(graphTentSel.value) || 0;
+    if (graphTableSel) {
+        graphTableSel.innerHTML = '<option value="">Select table...</option>' +
+            (tentFor(tentId)?.tables || []).map((t) => `<option value="${escapeHtml(t.name)}">${escapeHtml(t.name)}</option>`).join("");
+        graphTableSel.value = "";
+    }
+    populateColumnOptions(tentId, "");
+});
+graphTableSel?.addEventListener("change", () => {
+    const tentId = Number(graphTentSel?.value) || 0;
+    populateColumnOptions(tentId, graphTableSel.value || "");
+});
 function saveGraphDraft() {
     const idx = activeGraphIndex;
     graphDrafts[idx] = {
         graph_type: getSelectVal("graph_type"),
         title: getVal("graph_title") || null,
-        x_column: getVal("graph_x_column") || null,
+        tent_id: getNum("graph_tent") || null,
+        table: getVal("graph_table") || null,
+        x_column: getSelectVal("graph_x_column") || null,
         x_format: getSelectVal("graph_x_format"),
-        y_column: getVal("graph_y_column") || null,
+        x_every_n: getNum("graph_x_every_n") || null,
+        y_column: getSelectVal("graph_y_column") || null,
         y_format: getSelectVal("graph_y_format"),
+        y2_columns: (() => { const v = getSelectVal("graph_y2_columns"); return v ? [v] : []; })(),
+        y2_format: getSelectVal("graph_y2_format"),
+        x2_column: getSelectVal("graph_x2_column") || null,
+        x2_format: getSelectVal("graph_x2_format"),
+        x2_every_n: getNum("graph_x2_every_n") || null,
+        horizontal: getCheckVal("graph_horizontal"),
+        stacked: getCheckVal("graph_stacked"),
         data_range_mode: getSelectVal("graph_range_mode"),
         data_range_limit: getNum("graph_range_limit"),
     };
@@ -190,8 +273,14 @@ async function saveCompanyInfo() {
         companyData.company_name = name;
 }
 async function saveGraph() {
-    const x = getVal("graph_x_column");
-    const y = getVal("graph_y_column");
+    const tentId = getNum("graph_tent");
+    const table = getVal("graph_table");
+    if (!tentId || !table) {
+        showToast("Database and Table are required.", "error");
+        return;
+    }
+    const x = getSelectVal("graph_x_column");
+    const y = getSelectVal("graph_y_column");
     if (!x || !y) {
         showToast("X Column and Y Column are required.", "error");
         return;
@@ -273,4 +362,12 @@ function getNum(id) {
 }
 function getSelectVal(id) {
     return document.getElementById(id)?.value ?? "";
+}
+function getCheckVal(id) {
+    return document.getElementById(id)?.checked ?? false;
+}
+function setCheckValue(id, value) {
+    const el = document.getElementById(id);
+    if (el)
+        el.checked = value;
 }

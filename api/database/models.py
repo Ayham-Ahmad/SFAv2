@@ -1,9 +1,29 @@
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON, Float, Text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import relationship
 
 from .database import Base
+
+
+class UTCDateTime(TypeDecorator):
+    """DateTime that reattaches UTC tzinfo on read.
+
+    SQLite (via the default DateTime column) stores datetimes without a
+    timezone marker, so aware UTC values come back naive. Reattaching the
+    timezone on read keeps server-side comparisons consistent and makes
+    pydantic serialize timestamps with a UTC offset, so clients can convert
+    to their local time correctly.
+    """
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value
 
 class User(Base):
     __tablename__ = "users"
@@ -18,11 +38,11 @@ class User(Base):
     avatar = Column(String, nullable=True)
     
     is_active = Column(Boolean, default=True)
-    last_login = Column(DateTime, nullable=True)
+    last_login = Column(UTCDateTime, nullable=True)
     reset_token = Column(String, nullable=True)
-    reset_token_expires = Column(DateTime, nullable=True)
-    user_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    chat_cleared_at = Column(DateTime, nullable=True)
+    reset_token_expires = Column(UTCDateTime, nullable=True)
+    user_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    chat_cleared_at = Column(UTCDateTime, nullable=True)
 
     company_id = Column(Integer, ForeignKey("companies.company_id"))
 
@@ -44,7 +64,7 @@ class Company(Base):
     total_tables_count = Column(Integer, default=0)
     total_storage_mb = Column(Float, default=0)
     managers_count = Column(Integer, default=0)
-    company_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    company_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
 
     managers = relationship("User", back_populates="user_company")
     tents = relationship("TentDatabase", back_populates="db_company")
@@ -59,11 +79,11 @@ class TentDatabase(Base):
 
     connection_config = Column(JSON, nullable=True)
     cached_schema = Column(JSON, nullable=True, default=list) 
-    last_synced = Column(DateTime, nullable=True)
+    last_synced = Column(UTCDateTime, nullable=True)
     is_connected = Column(Boolean, default=False)
-    last_ping = Column(DateTime, nullable=True)
+    last_ping = Column(UTCDateTime, nullable=True)
     is_active = Column(Boolean, default=True)
-    db_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    db_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     # Background file-import lifecycle for CSV tents: "" | "converting" | "ready" | "error"
     db_status = Column(String, default="")
 
@@ -76,8 +96,8 @@ class Session(Base):
     session_id = Column(Integer, primary_key=True, index=True)
     is_active = Column(Boolean, default=True)
     stop_requested = Column(Boolean, default=False)
-    session_created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    session_ended_at = Column(DateTime, nullable=True)
+    session_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    session_ended_at = Column(UTCDateTime, nullable=True)
 
     user_id = Column(Integer, ForeignKey("users.user_id"))
     user_session = relationship("User", back_populates="active_sessions")
@@ -98,7 +118,7 @@ class Interaction(Base):
     response_time = Column(Float, nullable=True)
     api_call_count = Column(Integer, nullable=True)
     memory_usage = Column(Float, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
 
     session_id = Column(Integer, ForeignKey("sessions.session_id"))
     session = relationship("Session", back_populates="interactions")
@@ -113,7 +133,7 @@ class Modification(Base):
     previous_value = Column(JSON, nullable=True)
     snapshot = Column(JSON, nullable=True)
     is_last_modified = Column(Boolean, default=True)
-    modified_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    modified_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
 
     user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True, index=True)
     actor = relationship("User", back_populates="modifications")
@@ -131,7 +151,7 @@ class GeneratedGraphs(Base):
     source_query    = Column(Text,                 nullable=True)
     source_expression = Column(Text,               nullable=True)
 
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     
     user_id    = Column(Integer, ForeignKey("users.user_id"),        index=True)
     session_id = Column(Integer, ForeignKey("sessions.session_id"),  index=True, nullable=True)
@@ -158,7 +178,7 @@ class ModelConfig(Base):
     role = Column(String, default="")
     is_intent_model = Column(Boolean, default=False)
     thinking_enabled = Column(Boolean, default=False)
-    added_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    added_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     total_tokens_used = Column(Integer, default=0)
     total_api_calls = Column(Integer, default=0)
     rating = Column(Float, default=0.0)
@@ -173,7 +193,7 @@ class SystemNotification(Base):
     source = Column(String, nullable=True)
     details = Column(Text, nullable=True)
     entity_id = Column(Integer, nullable=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     read = Column(Boolean, default=False)
     # Notification routing (feature: contact + messaging + announcements).
     # "all"  → every user's bell + super-admin dashboard (system events, announcements)
@@ -182,7 +202,7 @@ class SystemNotification(Base):
     scope = Column(String, default="all")
     recipient_id = Column(Integer, nullable=True)
     thread_id = Column(String, nullable=True)
-    read_at = Column(DateTime, nullable=True)
+    read_at = Column(UTCDateTime, nullable=True)
 
 
 class NotificationRead(Base):
@@ -191,7 +211,7 @@ class NotificationRead(Base):
     id = Column(Integer, primary_key=True, index=True)
     notification_id = Column(Integer, index=True)
     user_id = Column(Integer, index=True)
-    read_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    read_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
     # True = the user dismissed it from their bell window ("clear all").
     # Reading (mark-read / mark-all-read) keeps it visible; dismissing hides it.
     dismissed = Column(Boolean, default=False)

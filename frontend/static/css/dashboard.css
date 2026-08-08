@@ -27,9 +27,60 @@
 
 /* ── Notifications ───────────────────────────────────────────────────────── */
 
+.notif-table-wrap {
+  margin-top: 10px;
+  width: 100%;
+  overflow-x: auto;
+}
+
+.notif-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.notif-table th,
+.notif-table td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-default);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notif-table th {
+  color: var(--accent-primary);
+  font-weight: bold;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.notif-table tbody tr.notif-unread {
+  background-color: transparent;
+  background-color: color-mix(in srgb, var(--accent-primary) 6%, transparent);
+}
+
+.notif-table tbody tr.notif-read {
+  opacity: 0.6;
+}
+
+.notif-table tbody tr {
+  cursor: pointer;
+}
+
+.notif-table tbody tr:hover {
+  background-color: transparent;
+  background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
 .notif-header {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   width: 100%;
 }
@@ -78,56 +129,6 @@
 .notif-clear-all:hover {
   background-color: var(--negative);
   color: var(--bg-base);
-}
-
-.notif-table-wrap {
-  margin-top: 10px;
-  width: 100%;
-  overflow: hidden;
-}
-
-.notif-table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-  color: var(--text-primary);
-  font-size: 13px;
-}
-
-.notif-table th,
-.notif-table td {
-  padding: 9px 12px;
-  text-align: left;
-  border-bottom: 1px solid var(--border-default);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.notif-table th {
-  color: var(--accent-primary);
-  font-weight: bold;
-  font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.notif-table tbody tr.notif-unread {
-  background-color: transparent;
-  background-color: color-mix(in srgb, var(--accent-primary) 6%, transparent);
-}
-
-.notif-table tbody tr.notif-read {
-  opacity: 0.6;
-}
-
-.notif-table tbody tr {
-  cursor: pointer;
-}
-
-.notif-table tbody tr:hover {
-  background-color: transparent;
-  background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
 }
 
 .notif-level {

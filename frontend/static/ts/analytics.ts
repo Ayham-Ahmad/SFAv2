@@ -1,5 +1,6 @@
 import { showToast, escapeHtml, confirmDoubleAction, sanitizeHtml, fetchJSON, getCsrfToken } from "./base.js";
-import type { ChartConfig, TrackingTag, ChatStreamEvent, HistoryEntry, MetaFooter, StepCounts, ChartInstance } from "./types.js";
+import { buildChartJsConfig } from "./graphs.js";
+import type { ChartConfig, TrackingTag, ChatStreamEvent, HistoryEntry, MetaFooter, StepCounts, ChartInstance, SchemaSelection, SchemaTent, SchemaTable } from "./types.js";
 
 declare const Chart: any;
 declare const marked: { parse(text: string, options?: { breaks?: boolean; gfm?: boolean }): string; };
@@ -10,20 +11,17 @@ let stopRequested = false;
 let stopFallbackTimer: number | null = null;
 const STOP_FALLBACK_MS = 10000;
 let charts: ChartInstance[] = [];
-let graphBuffer: ChartConfig[] = [];
 let hasDatabases = false;
 let chatLockReason: string | null = null;
 let loadingRemoved = false;
 let historyLoaded = false;
 let savedGraphCount = 0;
+const renderedGraphIds = new Set<string>();
 let trackingHistory: TrackingTag[] = [];
 let generationSeq = 0;
-
-function flushGraphBuffer() {
-    if (graphBuffer.length === 0) return;
-    renderGraphs(graphBuffer);
-    graphBuffer = [];
-}
+let schemaTree: SchemaTent[] = [];
+let schemaSelection: SchemaSelection | null = null;
+let schemaDrawerOpen = false;
 
 function refreshGraphsCount() {
     const container = document.getElementById("graphs_container");
@@ -32,10 +30,6 @@ function refreshGraphsCount() {
     const n = container ? container.querySelectorAll(".graph-card").length : 0;
     if (count) count.textContent = n > 0 ? `${n} chart${n > 1 ? "s" : ""}` : "";
     if (empty) empty.style.display = n > 0 ? "none" : "flex";
-}
-
-function cssVar(name: string): string {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
 const errorMessages: Record<string, string> = {
@@ -222,6 +216,8 @@ function collectTrackingTags(eventLog: ChatStreamEvent[]): TrackingTag[] {
             tags.push({ name: "TABLES", label: `Identified ${tableCount} table${tableCount !== 1 ? "s" : ""}` });
         } else if (event.type === "plan") {
             tags.push({ name: "PLAN", label: "Created analysis plan" });
+        } else if (event.type === "specialist") {
+            tags.push({ name: "SPECIALIST", label: event.label || event.specialist || "" });
         } else if (event.type === "tool_call") {
             const toolName = (event.tool || "TOOL").toUpperCase();
             tags.push({ name: toolName, label: event.friendly || "" });
@@ -660,6 +656,7 @@ function buildSuggestions() {
 function clearGraphs() {
     for (const c of charts) c.destroy();
     charts = [];
+    renderedGraphIds.clear();
     const container = document.getElementById("graphs_container");
     if (container) container.innerHTML = "";
     const count = document.getElementById("graphs_count");
@@ -693,7 +690,25 @@ function buildGraphSourceCaption(g: ChartConfig): HTMLElement | null {
     return cap.children.length ? cap : null;
 }
 
-function renderGraphs(graphs: ChartConfig[]) {
+// A "NEW" pill on freshly generated graph cards. Clicking it jumps the graphs
+// panel to that card and flashes it, so the user can tell the just-made chart
+// apart from older saved ones.
+function buildNewGraphBadge(card: HTMLElement): HTMLElement {
+    const badge = document.createElement("button");
+    badge.type = "button";
+    badge.className = "graph-card-new";
+    badge.title = "Newly generated graph — click to jump to it";
+    badge.textContent = "NEW";
+    badge.addEventListener("click", () => {
+        card.scrollIntoView({ behavior: "smooth", block: "center" });
+        card.classList.remove("graph-card-flash");
+        void card.offsetWidth; // restart the flash animation
+        card.classList.add("graph-card-flash");
+    });
+    return badge;
+}
+
+function renderGraphs(graphs: ChartConfig[], opts: { prepend?: boolean; isNew?: boolean } = {}) {
     if (!graphs || graphs.length === 0) return;
     const container = document.getElementById("graphs_container");
     const empty = document.getElementById("graphs_empty");
@@ -701,15 +716,11 @@ function renderGraphs(graphs: ChartConfig[]) {
     if (!container) return;
     if (empty) empty.style.display = "none";
     if (count) count.textContent = `${graphs.length} chart${graphs.length > 1 ? "s" : ""}`;
-    const accentRgb = cssVar("--accent-primary-rgb");
-    const gridColor = `rgba(${accentRgb}, 0.12)`;
-    const textColor = cssVar("--text-secondary");
-    const accentColor = cssVar("--accent-primary");
-    const baseColor = cssVar("--bg-base");
 
     for (const g of graphs) {
         const card = document.createElement("div");
         card.className = "graph-card";
+        if (opts.isNew) card.classList.add("graph-card-new-added");
         const titleRow = document.createElement("div");
         titleRow.className = "graph-card-title-row";
         const titleEl = document.createElement("div");
@@ -721,6 +732,7 @@ function renderGraphs(graphs: ChartConfig[]) {
         delBtn.title = "Delete this graph";
         delBtn.textContent = "\u00d7";
         titleRow.appendChild(titleEl);
+        if (opts.isNew) titleRow.appendChild(buildNewGraphBadge(card));
         titleRow.appendChild(delBtn);
         card.appendChild(titleRow);
 
@@ -728,160 +740,47 @@ function renderGraphs(graphs: ChartConfig[]) {
         card.appendChild(canvas);
         const caption = buildGraphSourceCaption(g);
         if (caption) card.appendChild(caption);
-        container.appendChild(card);
 
-        const labels = g.labels || [];
-        const datasets = g.datasets || [];
-        const axis = g.axis_labels || {};
-        const opts = g.options || {};
-
-        let chartType = g.chart_type;
-        if (chartType === "area") chartType = "line";
-
-        const colors = ["#ffc107", "#198754", "#0d6efd", "#dc3545", "#6f42c1", "#fd7e14", "#20c997", "#d63384"];
-        const isSingle = datasets.length <= 1;
-
-        const chartDatasets = datasets.map((ds, i) => {
-            const ci = colors[i % colors.length];
-            const d: Record<string, unknown> = { label: ds.label || "Value", data: ds.values || [] };
-
-            if (ds.axis === "y2") d.yAxisID = "y2";
-
-            if (chartType === "line") {
-                const multi = datasets.length > 1;
-                d.borderColor = multi ? ci : accentColor;
-                d.borderWidth = 2;
-                d.tension = opts.smooth ? 0.3 : 0;
-                d.fill = opts.fill_area ? true : false;
-                d.pointRadius = opts.show_points ? 3 : 0;
-                d.pointBackgroundColor = multi ? ci : accentColor;
-                d.backgroundColor = opts.fill_area ? `rgba(${accentRgb}, 0.15)` : "transparent";
-            } else if (chartType === "bar") {
-                d.backgroundColor = isSingle ? accentColor : ci;
-                d.borderColor = isSingle ? accentColor : ci;
-                d.borderWidth = 1;
-            } else if (chartType === "pie") {
-                d.backgroundColor = labels.map((_, j) => colors[j % colors.length]);
-                d.borderColor = baseColor;
-                d.borderWidth = 2;
-            } else if (chartType === "radar") {
-                d.backgroundColor = `rgba(${accentRgb}, 0.15)`;
-                d.borderColor = ci;
-                d.pointBackgroundColor = ci;
-                d.borderWidth = 2;
-            } else if (chartType === "scatter") {
-                d.backgroundColor = accentColor;
-                d.pointRadius = 4;
-                d.borderColor = accentColor;
-            }
-
-            return d;
-        });
-
-        const config: Record<string, any> = {
-            type: chartType,
-            data: { labels: chartType === "scatter" ? [] : labels, datasets: chartDatasets },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        display: chartType === "pie" || chartType === "radar" || datasets.length > 1,
-                        labels: { color: textColor, font: { family: "monospace", size: 11 } },
-                    },
-                },
-            },
-        };
-
-        if (chartType !== "pie" && chartType !== "radar" && chartType !== "scatter") {
-            config.options.scales = {
-                x: {
-                    title: { display: !!axis.x, text: axis.x || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45 },
-                    grid: { color: gridColor },
-                },
-                y: {
-                    title: { display: !!axis.y, text: axis.y || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                    grid: { color: gridColor },
-                },
-            };
-            if (axis.y2) {
-                config.options.scales.y2 = {
-                    position: "right",
-                    title: { display: true, text: axis.y2 || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                    grid: { drawOnChartArea: false },
-                };
-            }
-            if (axis.x2 && !opts.horizontal) {
-                config.options.scales.x2 = {
-                    position: "top",
-                    title: { display: true, text: axis.x2 || "" },
-                    labels: axis.x2_labels || [],
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45 },
-                    grid: { drawOnChartArea: false },
-                };
-            }
-        } else if (chartType === "scatter") {
-            config.options.scales = {
-                x: {
-                    type: "linear", position: "bottom",
-                    title: { display: !!axis.x, text: axis.x || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                    grid: { color: gridColor },
-                },
-                y: {
-                    title: { display: !!axis.y, text: axis.y || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                    grid: { color: gridColor },
-                },
-            };
-            if (axis.y2) {
-                config.options.scales.y2 = {
-                    position: "right",
-                    title: { display: true, text: axis.y2 || "" },
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 } },
-                    grid: { drawOnChartArea: false },
-                };
-            }
-        } else if (chartType === "radar") {
-            config.options.scales = {
-                r: {
-                    ticks: { color: textColor, font: { family: "monospace", size: 10 }, backdropColor: "transparent" },
-                    grid: { color: gridColor },
-                    pointLabels: { color: textColor, font: { family: "monospace", size: 11 } },
-                },
-            };
+        // Live graphs (prepend) go to the TOP of the panel, matching where the
+        // newest saved graph sits after a reload; saved-graph loads keep the
+        // server's newest-first order (append in array order).
+        if (opts.prepend && container.firstChild) {
+            container.insertBefore(card, container.firstChild);
+        } else {
+            container.appendChild(card);
         }
 
-        if (g.chart_type === "bar" && opts.horizontal) {
-            config.options.indexAxis = "y";
-            if (config.options.scales && config.options.scales.x && config.options.scales.y) {
-                const xTitle = config.options.scales.x.title;
-                const yTitle = config.options.scales.y.title;
-                config.options.scales.x.title = { display: !!axis.y, text: axis.y || "" };
-                config.options.scales.y.title = { display: !!axis.x, text: axis.x || "" };
-            }
-            if (config.options.scales) delete config.options.scales.x2;
+        try {
+            const chart = new Chart(canvas, buildChartJsConfig(g));
+            charts.push(chart);
+            delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
+            if (g.graph_id != null) renderedGraphIds.add(String(g.graph_id));
+        } catch (err) {
+            // One bad payload must never take down the other (already saved)
+            // graphs — drop just this card and move on.
+            console.error("renderGraphs: skipping graph card", err, g);
+            card.remove();
         }
-
-        if (g.chart_type === "pie" && opts.show_donut) {
-            config.type = "doughnut";
-        }
-
-        if (g.chart_type === "area" && opts.stacked && config.options.scales) {
-            const s = config.options.scales;
-            if (s.x) s.x.stacked = true;
-            if (s.y) s.y.stacked = true;
-        }
-
-        const chart = new Chart(canvas, config);
-        charts.push(chart);
-        delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
     }
 
     refreshGraphsCount();
+    if (opts.prepend && container.scrollTop !== undefined) {
+        container.scrollTop = 0;
+    }
+}
+
+// Live-render reconciliation: every graph is rendered from its SSE `graph`
+// event, but if a frame was dropped mid-stream (bad payload, hiccup) the saved
+// graph would only appear after a reload. At end of stream, render any saved
+// graph whose graph_id we never rendered live — by id, so nothing duplicates.
+async function renderMissingSavedGraphs() {
+    if (renderedGraphIds.size === 0 && savedGraphCount === 0) return;
+    try {
+        const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session");
+        const graphs = data?.data?.graphs || [];
+        const missing = graphs.filter((g) => g.graph_id != null && !renderedGraphIds.has(String(g.graph_id)));
+        if (missing.length > 0) renderGraphs(missing, { prepend: true, isNew: true });
+    } catch { /* ignore */ }
 }
 
 function updateGraphsDeleteBtn() {
@@ -1029,7 +928,6 @@ async function sendMessage() {
     loadingRemoved = false;
     stopRequested = false;
     trackingHistory = [];
-    graphBuffer = [];
     generationSeq++;
     const staleWidget = document.getElementById("tracking_widget");
     if (staleWidget) staleWidget.remove();
@@ -1037,11 +935,17 @@ async function sendMessage() {
     stopController = new AbortController();
 
     try {
+        const selection = buildSelectionPayload();
         const res = await fetch("/api/chat", {
             method: "POST",
             credentials: "include",
             headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
-            body: JSON.stringify({ message: text, model: selectedModel, thinking: thinkingToggle?.getAttribute("aria-pressed") === "true" }),
+            body: JSON.stringify({
+                message: text,
+                model: selectedModel,
+                thinking: thinkingToggle?.getAttribute("aria-pressed") === "true",
+                ...(selection ? { selection } : {}),
+            }),
             signal: stopController.signal,
         });
 
@@ -1070,23 +974,22 @@ async function sendMessage() {
             if (event.type === "tracking") {
                 removeLoadingOnce();
                 if (event.tag) updateTrackingTag(event.tag);
+            } else if (event.type === "specialist") {
+                removeLoadingOnce();
+                updateTrackingTag({ name: "SPECIALIST", label: event.label || event.specialist || "" });
             } else if (event.type === "graph") {
-                graphBuffer.push(event.chart_config || (event as ChartConfig));
+                renderGraphs([event.chart_config || (event as ChartConfig)], { prepend: true, isNew: true });
             } else if (event.type === "answer") {
-                flushGraphBuffer();
                 finalizeTrackingTag();
                 renderAnswer(event.message || "(empty response)", event.meta?.interaction_id, undefined, event.citations);
                 // F-L5: graphs were already rendered live from the SSE graph events — no reload/re-render.
             } else if (event.type === "done") {
-                flushGraphBuffer();
                 finalizeTrackingTag();
             } else if (event.type === "stopped") {
-                flushGraphBuffer();
                 removeLoading();
                 finalizeTrackingTag();
                 renderStepLine("STOPPED", "system", event.message || "Generation stopped by user.");
             } else if (event.type === "error") {
-                flushGraphBuffer();
                 finalizeTrackingTag();
                 const code = event.code || "";
                 const msg = errorMessages[code] || event.message || "An error occurred.";
@@ -1121,7 +1024,6 @@ async function sendMessage() {
             }
         }
 
-        flushGraphBuffer();
     } catch {
         removeLoading();
         finalizeTrackingTag();
@@ -1134,6 +1036,7 @@ async function sendMessage() {
 
     setProcessing(false);
     setStatus("Ready", false);
+    await renderMissingSavedGraphs();
     await refreshSavedGraphCount();
 }
 
@@ -1235,11 +1138,344 @@ function syncThinkingToggle(): void {
     }
 }
 
+// ── Schema helper drawer (SFAv2) ────────────────────────────────────────────
+
+function initSchemaMenu(): void {
+    const toggle = document.getElementById("schema_menu_toggle");
+    const clearBtn = document.getElementById("schema_clear_btn");
+    const selectAllBtn = document.getElementById("schema_select_all_btn");
+    const body = document.getElementById("schema_drawer_body");
+    if (!toggle || !clearBtn || !body) return;
+
+    // Let the toggle get clicks without starting a panel drag.
+    for (const type of ["mousedown", "touchstart"]) {
+        toggle.addEventListener(type, (e: Event) => e.stopPropagation());
+    }
+    toggle.addEventListener("click", toggleSchemaDrawer);
+    clearBtn.addEventListener("click", clearSchemaSelection);
+    selectAllBtn?.addEventListener("click", selectAllSchema);
+
+    body.addEventListener("change", onSchemaCheckChange);
+    body.addEventListener("click", onSchemaRowClick);
+
+    loadSchemaTree();
+}
+
+async function loadSchemaTree(): Promise<void> {
+    const body = document.getElementById("schema_drawer_body");
+    try {
+        const resp = await fetchJSON<{ tents: SchemaTent[] }>("/api/chat/schema-tree", { toastErrors: false });
+        schemaTree = resp?.tents || [];
+    } catch {
+        schemaTree = [];
+    }
+    if (!body) return;
+    body.innerHTML = "";
+    if (schemaTree.length === 0) {
+        const note = document.createElement("div");
+        note.className = "schema-drawer-empty";
+        note.textContent = "No connected databases to show.";
+        body.appendChild(note);
+    } else {
+        for (const tent of schemaTree) body.appendChild(buildSchemaTent(tent));
+    }
+    const selectAllBtn = document.getElementById("schema_select_all_btn") as HTMLButtonElement | null;
+    if (selectAllBtn) selectAllBtn.disabled = schemaTree.length === 0;
+    updateSchemaFooter();
+}
+
+function toggleSchemaDrawer(): void {
+    const drawer = document.getElementById("schema_drawer");
+    const toggle = document.getElementById("schema_menu_toggle");
+    schemaDrawerOpen = !schemaDrawerOpen;
+    if (drawer) drawer.classList.toggle("open", schemaDrawerOpen);
+    if (toggle) {
+        toggle.classList.toggle("open", schemaDrawerOpen);
+        toggle.setAttribute("aria-expanded", String(schemaDrawerOpen));
+    }
+}
+
+function buildSchemaTent(tent: SchemaTent): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "schema-tent";
+    wrap.dataset.tent = String(tent.tent_id);
+
+    const row = document.createElement("div");
+    row.className = "schema-tent-row";
+    row.appendChild(makeCaret());
+    row.appendChild(makeCheck("tent", String(tent.tent_id)));
+    const name = document.createElement("span");
+    name.textContent = tent.tent_name;
+    row.appendChild(name);
+    const meta = document.createElement("span");
+    meta.className = "schema-tent-meta";
+    meta.textContent = tent.db_type;
+    row.appendChild(meta);
+
+    const children = document.createElement("div");
+    children.className = "schema-children";
+    for (const table of tent.tables) children.appendChild(buildSchemaTable(tent, table));
+
+    wrap.appendChild(row);
+    wrap.appendChild(children);
+    return wrap;
+}
+
+function buildSchemaTable(tent: SchemaTent, table: SchemaTable): HTMLElement {
+    const wrap = document.createElement("div");
+    wrap.className = "schema-table";
+    wrap.dataset.tent = String(tent.tent_id);
+    wrap.dataset.table = table.name;
+
+    const row = document.createElement("div");
+    row.className = "schema-table-row";
+    row.appendChild(makeCaret());
+    row.appendChild(makeCheck("table", String(tent.tent_id), table.name));
+    const name = document.createElement("span");
+    name.textContent = table.name;
+    row.appendChild(name);
+    const meta = document.createElement("span");
+    meta.className = "schema-table-meta";
+    meta.textContent = table.row_count != null ? `${table.row_count} rows` : "";
+    row.appendChild(meta);
+
+    const children = document.createElement("div");
+    children.className = "schema-children";
+    for (const col of table.columns) {
+        const crow = document.createElement("div");
+        crow.className = "schema-column-row";
+        crow.dataset.tent = String(tent.tent_id);
+        crow.dataset.table = table.name;
+        crow.dataset.col = col;
+        crow.appendChild(makeCheck("column", String(tent.tent_id), table.name, col));
+        const cname = document.createElement("span");
+        cname.textContent = col;
+        crow.appendChild(cname);
+        children.appendChild(crow);
+    }
+    if (table.columns.length === 0) {
+        const note = document.createElement("div");
+        note.className = "schema-empty-note";
+        note.textContent = "No column metadata";
+        children.appendChild(note);
+    }
+
+    wrap.appendChild(row);
+    wrap.appendChild(children);
+    return wrap;
+}
+
+function makeCaret(): HTMLElement {
+    const caret = document.createElement("span");
+    caret.className = "schema-caret";
+    caret.textContent = "▶";
+    return caret;
+}
+
+function makeCheck(
+    kind: "tent" | "table" | "column",
+    tent: string,
+    table?: string,
+    col?: string,
+): HTMLInputElement {
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "schema-check";
+    check.dataset.kind = kind;
+    check.dataset.tent = tent;
+    if (table !== undefined) check.dataset.table = table;
+    if (col !== undefined) check.dataset.col = col;
+    return check;
+}
+
+function onSchemaRowClick(e: MouseEvent): void {
+    const target = e.target as HTMLElement;
+    if (target.classList.contains("schema-caret")) {
+        e.preventDefault();
+        e.stopPropagation();
+        const row = target.closest<HTMLElement>(".schema-tent-row, .schema-table-row");
+        if (!row) return;
+        const wrap = row.parentElement;
+        const children = wrap?.querySelector<HTMLElement>(":scope > .schema-children");
+        if (!children) return;
+        const open = children.classList.toggle("open");
+        target.classList.toggle("open", open);
+        return;
+    }
+    const row = target.closest<HTMLElement>(".schema-tent-row, .schema-table-row, .schema-column-row");
+    if (!row) return;
+    const check = row.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
+    if (check && target !== check) check.click();
+}
+
+function onSchemaCheckChange(e: Event): void {
+    const check = e.target as HTMLInputElement;
+    if (!check.matches('input[type="checkbox"]')) return;
+    const kind = check.dataset.kind;
+    if (kind === "tent") {
+        const tentEl = check.closest<HTMLElement>(".schema-tent");
+        if (tentEl) setDescendantChecks(tentEl, check.checked);
+    } else if (kind === "table") {
+        const tableEl = check.closest<HTMLElement>(".schema-table");
+        if (tableEl) setDescendantColumnChecks(tableEl, check.checked);
+    }
+    syncTentStates();
+    syncRowChecks();
+    updateSchemaFooter();
+}
+
+function setDescendantChecks(wrap: HTMLElement, checked: boolean): void {
+    for (const input of wrap.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+        input.checked = checked;
+        input.indeterminate = false;
+    }
+}
+
+function setDescendantColumnChecks(wrap: HTMLElement, checked: boolean): void {
+    for (const input of wrap.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-kind="column"]')) {
+        input.checked = checked;
+        input.indeterminate = false;
+    }
+}
+
+function syncTentStates(): void {
+    const body = document.getElementById("schema_drawer_body");
+    if (!body) return;
+    for (const tentEl of body.querySelectorAll<HTMLElement>(".schema-tent")) {
+        const tentCheck = tentEl.querySelector<HTMLInputElement>(':scope > .schema-tent-row input[type="checkbox"]');
+        if (!tentCheck) continue;
+        const tableChecks = Array.from(tentEl.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-kind="table"]'));
+        const checkedCount = tableChecks.filter((c) => c.checked).length;
+        if (checkedCount === 0) {
+            tentCheck.checked = false;
+            tentCheck.indeterminate = false;
+        } else if (checkedCount === tableChecks.length && tableChecks.length > 0) {
+            tentCheck.checked = true;
+            tentCheck.indeterminate = false;
+        } else {
+            tentCheck.checked = false;
+            tentCheck.indeterminate = true;
+        }
+    }
+}
+
+function syncRowChecks(): void {
+    const body = document.getElementById("schema_drawer_body");
+    if (!body) return;
+    for (const row of body.querySelectorAll<HTMLElement>(".schema-tent-row, .schema-table-row, .schema-column-row")) {
+        const check = row.querySelector<HTMLInputElement>(':scope > input[type="checkbox"]');
+        row.classList.toggle("checked", !!check && check.checked);
+    }
+}
+
+function clearSchemaSelection(): void {
+    const body = document.getElementById("schema_drawer_body");
+    if (body) {
+        for (const input of body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+            input.checked = false;
+            input.indeterminate = false;
+        }
+    }
+    syncRowChecks();
+    updateSchemaFooter();
+}
+
+function selectAllSchema(): void {
+    const body = document.getElementById("schema_drawer_body");
+    if (!body) return;
+    for (const input of body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
+        input.checked = true;
+        input.indeterminate = false;
+    }
+    syncRowChecks();
+    updateSchemaFooter();
+}
+
+function updateSchemaFooter(): void {
+    const footer = document.getElementById("schema_drawer_footer");
+    const clearBtn = document.getElementById("schema_clear_btn") as HTMLButtonElement | null;
+    const badge = document.getElementById("schema_count_badge");
+    const selection = buildSelectionPayload();
+
+    const tentSet = new Set<number>();
+    let tableCount = 0;
+    let colCount = 0;
+    if (selection) {
+        for (const id of selection.tent_ids || []) tentSet.add(id);
+        for (const k of Object.keys(selection.tables || {})) tentSet.add(Number(k));
+        for (const k of Object.keys(selection.columns || {})) tentSet.add(Number(k));
+        tableCount = Object.values(selection.tables || {}).reduce((n, arr) => n + arr.length, 0);
+        colCount = Object.values(selection.columns || {}).reduce(
+            (n, perTable) => n + Object.values(perTable).reduce((m, arr) => m + arr.length, 0),
+            0,
+        );
+    }
+
+    if (footer) {
+        if (!selection) {
+            footer.textContent = "No selection — the pipeline chooses automatically.";
+        } else {
+            const parts: string[] = [];
+            if (tentSet.size > 0) parts.push(`${tentSet.size} database${tentSet.size > 1 ? "s" : ""}`);
+            if (tableCount > 0) parts.push(`${tableCount} table${tableCount > 1 ? "s" : ""}`);
+            if (colCount > 0) parts.push(`${colCount} column${colCount > 1 ? "s" : ""}`);
+            footer.textContent = parts.join(", ") + " — sent with your next message";
+        }
+    }
+    if (badge) {
+        const total = tentSet.size + tableCount + colCount;
+        badge.textContent = String(total);
+        badge.hidden = total === 0;
+    }
+    const toggle = document.getElementById("schema_menu_toggle");
+    if (toggle) {
+        toggle.classList.toggle("has-selection", !!selection);
+        toggle.setAttribute(
+            "data-tooltip",
+            selection ? "Schema selection active — database search is skipped" : "Database schema helper",
+        );
+    }
+    if (clearBtn) clearBtn.disabled = !selection;
+}
+
+function buildSelectionPayload(): SchemaSelection | null {
+    const body = document.getElementById("schema_drawer_body");
+    if (!body) return null;
+    const tentIds: number[] = [];
+    const tables: Record<number, string[]> = {};
+    const columns: Record<number, Record<string, string[]>> = {};
+
+    for (const input of body.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-kind="tent"]:checked')) {
+        const id = parseInt(input.dataset.tent || "", 10);
+        if (isFinite(id) && !tentIds.includes(id)) tentIds.push(id);
+    }
+    for (const input of body.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-kind="table"]:checked')) {
+        const id = parseInt(input.dataset.tent || "", 10);
+        const name = input.dataset.table || "";
+        if (!isFinite(id) || !name) continue;
+        (tables[id] = tables[id] || []).push(name);
+    }
+    for (const input of body.querySelectorAll<HTMLInputElement>('input[type="checkbox"][data-kind="column"]:checked')) {
+        const id = parseInt(input.dataset.tent || "", 10);
+        const tableName = input.dataset.table || "";
+        const col = input.dataset.col || "";
+        if (!isFinite(id) || !tableName || !col) continue;
+        columns[id] = columns[id] || {};
+        (columns[id][tableName] = columns[id][tableName] || []).push(col);
+    }
+
+    const hasAny = tentIds.length > 0 || Object.keys(tables).length > 0 || Object.keys(columns).length > 0;
+    if (!hasAny) return null;
+    return {
+        tent_ids: tentIds.length > 0 ? tentIds : null,
+        tables: Object.keys(tables).length > 0 ? tables : null,
+        columns: Object.keys(columns).length > 0 ? columns : null,
+    };
+}
+
 const SPLITTER_KEY = "sfa-chat-panel-pct";
 const SPLITTER_MIN_PCT = 25;
-const SPLITTER_MAX_PCT = 75;
-
-function initPanelSplitter(): void {
+const SPLITTER_MAX_PCT = 75;function initPanelSplitter(): void {
     const splitter = document.getElementById("panel_splitter");
     const layout = document.querySelector<HTMLElement>(".analytics-layout");
     if (!splitter || !layout) return;
@@ -1303,6 +1539,7 @@ function init() {
     const stopBtn = document.getElementById("chat_stop_btn");
 
     initPanelSplitter();
+    initSchemaMenu();
 
     if (input) {
         input.addEventListener("input", () => autoResize(input));

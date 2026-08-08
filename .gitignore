@@ -34,3 +34,5 @@ logs/
 *.log
 *.db
 *.txt
+backend/data/
+*.drawio

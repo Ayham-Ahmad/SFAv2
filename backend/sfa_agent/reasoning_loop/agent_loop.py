@@ -10,6 +10,7 @@ import hashlib
 import inspect
 import json
 import logging
+import re
 import time
 
 from langchain.agents import create_agent
@@ -19,8 +20,9 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMe
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
-from ..agents.verifier import _deterministic_numeric_check, adjudicate_claims
+from ..agents.verifier import _deterministic_numeric_check
 from ..contracts import Complexity
+from ..contracts.intent import Specialist
 from ..contracts.tools import (
     RetrievalQuery,
     ToolCall,
@@ -48,7 +50,8 @@ from ..llm_client.ratelimit import (
 )
 from ..metrics import metrics
 from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
-from ..tools import ToolsManager
+from ..specialists import get_profile, specialist_ceiling
+from ..tools import ToolsManager, allowed_tool_names
 from ..tools.graph import _coerce_bool
 from ..constants import STOPPED_ANSWER
 from ...providers import GROQ_PROVIDER, ModelSpec, get_provider
@@ -67,10 +70,17 @@ SOFT_BUDGET_FRACTION = 0.7
 
 # Tools that bring data into the conversation. When one of these fails, the
 # answer may be missing real numbers and is reported as "degraded" so the UI
-# can warn the user. run_sql is the only data-access tool: MongoDB tents are
+# can warn the user. run_sql covers every database: MongoDB tents are
 # auto-dispatched through it, so a failed Mongo query surfaces as a run_sql
-# error. Chart/calculation/advisory failures never set the flag.
-DATA_RETRIEVAL_TOOLS = frozenset({"run_sql"})
+# error. The SFAv2 market tools are live data-retrieval too (SFAv2), so a
+# failed fetch also flags the answer as degraded. Chart/calculation/advisory
+# failures never set the flag.
+DATA_RETRIEVAL_TOOLS = frozenset({
+    "run_sql",
+    "fetch_market_data",
+    "fetch_company_financials",
+    "fetch_exchange_rates",
+})
 
 
 def get_budget(complexity: Complexity) -> tuple[int, int]:
@@ -78,8 +88,19 @@ def get_budget(complexity: Complexity) -> tuple[int, int]:
     soft_point = int(ceiling * SOFT_BUDGET_FRACTION)
     return soft_point, ceiling
 
-MAX_VERIFICATION_RETRIES = 2
 MAX_CORRECTIONS = 3
+
+# Injected after every content-only answer whose static numeric scan flags
+# claims: the flags come from code (no LLM), so they may be false positives
+# and the agent judges which to fix. No retry cap is applied — the static
+# scan costs no tokens, and the iteration budget hard-stops the loop.
+STATIC_VERIFY_FEEDBACK = (
+    "A static code scan (no LLM) of your answer flagged these potential "
+    "issues against the retrieved data: {issues}. These flags are produced "
+    "by automated code checks, so a flag can be a false positive. Check each "
+    "one against the retrieved data and fix your answer only where the "
+    "issue is real; ignore invalid flags."
+)
 
 # An empty completion that consumed at least this many completion tokens is
 # treated as a wasted expensive generation: we advance to the next model
@@ -125,18 +146,29 @@ class RunContext:
     tool closures and middlewares so nothing leaks across runs.
     """
 
-    def __init__(self, tools_manager, complexity, event_bus=None, stop_check=None):
+    def __init__(self, tools_manager, complexity, event_bus=None, stop_check=None, specialist=None):
         self.tools_manager = tools_manager
         self.complexity = complexity
+        self.specialist = specialist
         self.event_bus = event_bus
         self.stop_check = stop_check
         self.prior_tool_results: list[dict] = []
+        # Serializes tool execution so results append to prior_tool_results in
+        # the order the model emitted the calls (langgraph dispatches multiple
+        # tool calls from one message concurrently; without this, fast local SQL
+        # finished before slow market fetches and source_query_index pointed at
+        # the wrong result).
+        self._tool_lock = asyncio.Lock()
         self.successful_retrieval = False
         self.sql_errored = False
         self.final_answer: str | None = None
-        self.verification_feedback_count = 0
         self.model_exhausted = False
         self.tool_errors: dict[str, int] = {}
+        # Values the static numeric gate already flagged on an earlier pass.
+        # After the model rebuts them they are skipped so the gate does not
+        # re-flag the same numbers forever (rebuttal ping-pong); only NEW
+        # flags keep the loop iterating.
+        self.prior_verification_flags: set[float] = set()
 
     @property
     def any_successful_retrieval(self) -> bool:
@@ -418,24 +450,23 @@ class VerificationExitGateMiddleware(AgentMiddleware):
     """Inline loop-exit gates (Phase 1c carry-over).
 
     after_model runs on every content-only answer: structural block when no
-    data was retrieved, the bounded deterministic numeric gate, and the
+    data was retrieved, the static deterministic numeric gate, and the
     empty-answer guard. On a gate hit it injects a HumanMessage and jumps back
     to the model node so the answer is re-produced. Always returns an explicit
     jump_to because the graph does not clear a stale jump_to on its own.
 
-    The deterministic numeric gate is deliberately strict (it must not miss a
-    real hallucination), so a strict adjudication LLM reviews each flagged
-    number against the actual data — including date/label strings — and only
-    the claims it confirms as unsupported are fed back as corrections. This
-    prevents legitimate figures (a year inside a date value, quoted SQL
-    literals, derived row counts) from trapping the loop in an
-    ALL_MODELS_EXHAUSTED death spiral.
+    The numeric gate is deliberately strict (it must not miss a real
+    hallucination) and is pure code — no LLM, no tokens. Every content-only
+    answer is scanned; any flags are fed back verbatim in a HumanMessage that
+    tells the agent the flags came from static code, so it fixes only the real
+    ones and may dismiss false positives. There is no feedback retry cap
+    (scanning is free); the iteration budget in BudgetMiddleware hard-stops
+    the loop, and ctx.final_answer is recorded on every content answer so the
+    model's last answer ships even if the gate never clears.
     """
 
-    def __init__(self, ctx: RunContext, client=None, user_query: str = ""):
+    def __init__(self, ctx: RunContext):
         self.ctx = ctx
-        self.client = client
-        self.user_query = user_query
 
     @hook_config(can_jump_to=["model"])
     async def aafter_model(self, state, runtime):
@@ -453,32 +484,22 @@ class VerificationExitGateMiddleware(AgentMiddleware):
         if not ctx.any_successful_retrieval:
             return {"jump_to": "model", "messages": [HumanMessage(content=STRUCTURAL_BLOCK)]}
 
+        ctx.final_answer = last_ai.content
         if len(text) > 10:
-            if ctx.verification_feedback_count < MAX_VERIFICATION_RETRIES:
-                issues = _deterministic_numeric_check(text, ctx.prior_tool_results)
-                if issues:
-                    issues = await adjudicate_claims(
-                        self.client,
-                        self.user_query,
-                        text,
-                        ctx.prior_tool_results,
-                        issues,
-                    )
-                if issues:
-                    ctx.verification_feedback_count += 1
-                    logger.info(
-                        "loop.agent.verification_feedback | round=%d | issues=%s",
-                        ctx.verification_feedback_count, issues,
-                    )
-                    return {
-                        "jump_to": "model",
-                        "messages": [HumanMessage(content=(
-                            "Your answer could not be verified against the retrieved data: "
-                            + "; ".join(issues)
-                            + " Re-check the retrieved data and correct your answer."
-                        ))],
-                    }
-            ctx.final_answer = last_ai.content
+            issues = _deterministic_numeric_check(
+                text, ctx.prior_tool_results, previously_flagged=ctx.prior_verification_flags
+            )
+            if issues:
+                ctx.prior_verification_flags |= _flagged_values(issues)
+                logger.info(
+                    "loop.agent.verification_feedback | issues=%s", issues,
+                )
+                return {
+                    "jump_to": "model",
+                    "messages": [HumanMessage(content=STATIC_VERIFY_FEEDBACK.format(
+                        issues="; ".join(issues),
+                    ))],
+                }
             return {"jump_to": None}
 
         return {"jump_to": "model", "messages": [HumanMessage(content=EMPTY_ANSWER)]}
@@ -487,40 +508,52 @@ class VerificationExitGateMiddleware(AgentMiddleware):
 async def _execute_tool(ctx: RunContext, name: str, arguments: dict) -> ToolResult:
     """Execute one tool call, converting a crash into a per-tool ToolResult error (M12).
 
+    Serialized on ctx._tool_lock so tool calls the model emitted in one message
+    execute — and append to prior_tool_results — in the model's order. Without
+    this, parallel SQL/market fetches completed out of order and
+    source_query_index could point at the wrong result (charts built from the
+    wrong ticker).
+
     A crashing tool must not reach the run's broad exception handler, which would
     mislabel a data-source failure as model exhaustion. Model-tier errors
     (LocalLLMError, HardAccountError) still propagate so their own handlers run.
     """
-    try:
-        return await ctx.tools_manager.execute(
-            ToolCall(name=name, arguments=arguments),
-            ctx.prior_tool_results,
-            ctx.complexity,
-        )
-    except asyncio.CancelledError:
-        raise
-    except (LocalLLMError, HardAccountError):
-        raise
-    except Exception as e:
-        logger.warning("loop.agent.tool_crash | tool=%s | err=%s", name, e, exc_info=True)
-        return ToolResult(
-            tool_call_id="",
-            name=name,
-            content="",
-            error=f"Tool {name} failed during execution.",
-        )
+    async with ctx._tool_lock:
+        try:
+            result = await ctx.tools_manager.execute(
+                ToolCall(name=name, arguments=arguments),
+                ctx.prior_tool_results,
+                ctx.complexity,
+                specialist=ctx.specialist,
+            )
+        except asyncio.CancelledError:
+            raise
+        except (LocalLLMError, HardAccountError):
+            raise
+        except Exception as e:
+            logger.warning("loop.agent.tool_crash | tool=%s | err=%s", name, e, exc_info=True)
+            result = ToolResult(
+                tool_call_id="",
+                name=name,
+                content="",
+                error=f"Tool {name} failed during execution.",
+            )
+        _append_prior_result(ctx, result)
+        return result
 
 
 def _make_tools(ctx: RunContext) -> list:
-    """Build the six @tool wrappers that delegate to ToolsManager.
+    """Build the @tool wrappers that delegate to ToolsManager.
 
     The wrappers are created per run so they close over the run's RunContext
-    (prior_tool_results, successful_retrieval, event_bus, ...).
+    (prior_tool_results, successful_retrieval, event_bus, ...). Only the tools
+    the current complexity + specialist is allowed to use are returned, so the
+    model never sees (or calls) a tool outside its profile.
     """
 
     @tool
     async def run_sql(queries: list[RetrievalQuery]) -> str:
-        """Execute one or more read-only queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the query text. Results are capped at 100 rows; if truncated, re-query with OFFSET to fetch the next page. For a MongoDB tent (db: mongodb) MongoDB does not speak SQL: put a JSON Mongo query in 'sql' instead, e.g. {"collection": "...", "operation": "find|count", "filter": {...}, "limit": 100}."""
+        """Execute one or more read-only queries against the company's connected database(s). Use this whenever you need actual data — never state a number you have not retrieved this way. Each query requires a tent_id (the connected database id) and the query text. ONE tent_id per query: every database has its own dialect and exact column names, so read the schema for that tent before writing columns (e.g. 'close' vs '4. close' differ between tables) — a failed query in one tent fails the whole call. To compare two DIFFERENT databases on one chart, run a SEPARATE run_sql call per tent, note each result's index, then overlay them with make_chart source_query_indices. On PostgreSQL, unquoted identifiers fold to lowercase, so double-quote mixed-case column names exactly as they appear in the schema (e.g. "Date", "Close") — the query is auto-fixed when you do not. Results are capped at 100 rows; if truncated, re-query with OFFSET to fetch the next page. Write the exact WHERE filter for the requested window up front (e.g. last 4 years) — prefer a single query over repeated re-queries that narrow down. Any time-series or comparison you will chart MUST have a WHERE window, and the SAME window for every compared source: a capped result keeps only the first rows, so without a window it holds the OLDEST data (e.g. the 1980s), not the period you want to compare. If a result reports it was capped, re-query with a window or aggregate to the needed granularity. For a MongoDB tent (db: mongodb) MongoDB does not speak SQL: put a JSON Mongo query in 'sql' instead, e.g. {"collection": "...", "operation": "find|count|distinct|aggregate", "filter": {...}, "limit": 100}. Use operation "aggregate" with a "pipeline" list for grouping/time-series (e.g. monthly averages) — allowed stages: $match, $group, $sort, $project, $limit, $unwind — keep the $group "_id" a single scalar so labels stay readable (e.g. $project a scalar "year"/"month" field first, then group by that field). Use operation "distinct" with a "key" field for distinct values. Row values are shown in the results for small queries; read them (e.g. exact min/max) before charting instead of guessing. Aggregation results are capped at 500 rows — when a result reports WARNING truncation, narrow the query (extra $match or $limit) instead of charting partial data."""
         arguments = {"queries": [q.model_dump() for q in queries]}
         await _emit_tool_call(ctx, "run_sql", arguments)
         result = await _execute_tool(ctx, "run_sql", arguments)
@@ -541,12 +574,26 @@ def _make_tools(ctx: RunContext) -> list:
         return _tool_result_content(result)
 
     @tool
+    async def financial_ratios(source_query_index: int, ratios: list[str]) -> str:
+        """Compute standard financial ratios (gross_margin, operating_margin, net_margin, current_ratio, quick_ratio, debt_to_equity, debt_ratio, return_on_assets, return_on_equity, asset_turnover, inventory_turnover) from a previous run_sql result. The tool finds the required columns by conventional names (revenue, cost, gross_profit, operating_income, net_income, total_assets, total_liabilities, total_equity, current_assets, current_liabilities, inventory, cost_of_goods_sold). Ratios whose input columns are missing are skipped and reported. Prefer this over hand-writing the same formulas in calculate."""
+        arguments = {
+            "source_query_index": source_query_index,
+            "ratios": ratios,
+        }
+        await _emit_tool_call(ctx, "financial_ratios", arguments)
+        result = await _execute_tool(ctx, "financial_ratios", arguments)
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
     async def make_chart(
         source_query_index: int,
         chart_type: str,
         title: str = "",
+        source_query_indices: list[int] | None = None,
         x_column: str = "",
         y_column: str = "",
+        x_columns: list[str] | None = None,
         x_label: str = "",
         y_label: str = "",
         label_column: str = "",
@@ -554,6 +601,10 @@ def _make_tools(ctx: RunContext) -> list:
         value_columns: list[str] | None = None,
         y2_columns: list[str] | None = None,
         x2_column: str = "",
+        x_format: str = "",
+        y_format: str = "",
+        y2_format: str = "",
+        x2_format: str = "",
         description: str = "",
         show_points: bool = False,
         smooth: bool = False,
@@ -562,13 +613,15 @@ def _make_tools(ctx: RunContext) -> list:
         horizontal: bool = False,
         show_donut: bool = False,
     ) -> str:
-        """Generate a chart from a previous run_sql result. Supported chart_type values: bar, line, area, scatter, pie, radar. Per-type required inputs: bar/line/area/scatter require x_column + y_column (use value_columns[] instead of y_column for multi-series); pie requires label_column + value_column; radar requires label_column + value_columns[]. All types require description: a 1-2 sentence non-technical caption (what the chart shows and the takeaway) shown under the title. All types accept title (chart heading), x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut. Multi-axis: y2_columns[] lists columns to plot on a secondary right y-axis (bar/line/area/scatter); x2_column names a second x column plotted on a top twin x-axis (bar/line/area only)."""
+        """Generate a chart from a previous run_sql result. Supported chart_type values: bar, line, area, scatter, pie, radar. Per-type required inputs: bar/line/area/scatter require x_column + y_column (use value_columns[] instead of y_column for multi-series); pie requires label_column + value_column; radar requires label_column + value_columns[]. All types require description: a 1-2 sentence non-technical caption (what the chart shows and the takeaway) shown under the title. All types accept title (chart heading), x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut. Multi-axis: y2_columns[] lists columns to plot on a secondary right y-axis (bar/line/area/scatter); x2_column names a second x column plotted on a top twin x-axis (bar/line/area only). x_column must match the requested granularity — for "by quarter" use x_column="quarter", not the year. For multi-year periods pass x_columns=["year", "quarter"] (bar/line/area only) to get composite labels like "2022 / Q1". Money columns (revenue/profit/cost/sales/price/amount/...) are formatted as currency automatically — do NOT pass y_format for them; only pass y_format to deliberately override (percent, compact, number, date, text). COMPARISONS: to overlay two or more sources on ONE chart (e.g. AAPL vs GOOGL close), pass source_query_indices (a list of the source_query_index values to compare) INSTEAD of source_query_index. Each source needs the same x_column/x_columns and value_columns/y_columns; a line/bar/area chart is emitted with one series per source. Every number in source_query_indices is the position of a prior tool result in THIS conversation — ALL results count (failed ones and other tools too), in the order they were returned. Each index must point at a DISTINCT result that actually contains the x and y columns; two indices that hit the same result (or a result lacking those columns) cannot be charted. Confirm the indices against the tool results you actually received — count the positions yourself — before calling make_chart. Both compared sources MUST be restricted to the SAME date window (filter each query with the same WHERE range) so the overlay actually overlaps. When the two series' values differ by orders of magnitude (e.g. AAPL ~$250 vs GOOGL ~$3,000 pre-split, or adjusted vs unadjusted prices), do NOT mix them on one raw axis — index both to a common base (100 at window start) via calculate, or chart a percentage change; never plot split-adjusted against unadjusted prices together. Keep the raw-price caveat in the description if you show raw prices."""
         arguments = {
             "source_query_index": source_query_index,
+            "source_query_indices": source_query_indices,
             "chart_type": chart_type,
             "title": title,
             "x_column": x_column,
             "y_column": y_column,
+            "x_columns": x_columns or [],
             "x_label": x_label,
             "y_label": y_label,
             "label_column": label_column,
@@ -576,6 +629,10 @@ def _make_tools(ctx: RunContext) -> list:
             "value_columns": value_columns or [],
             "y2_columns": y2_columns or [],
             "x2_column": x2_column,
+            "x_format": x_format,
+            "y_format": y_format,
+            "y2_format": y2_format,
+            "x2_format": x2_format,
             "description": description,
             "show_points": show_points,
             "smooth": smooth,
@@ -591,9 +648,15 @@ def _make_tools(ctx: RunContext) -> list:
             try:
                 payload = json.loads(result.content)
                 if isinstance(payload, dict) and "error" not in payload:
+                    # Provenance must point at the result the chart was ACTUALLY
+                    # built from. execute_graph may fall back from the model's
+                    # source_query_index to a later result whose columns match,
+                    # so trust its resolved_source_index over the raw argument.
+                    resolved = payload.get("resolved_source_index")
+                    source_index = resolved if isinstance(resolved, int) else source_query_index
                     source = (
-                        ctx.prior_tool_results[source_query_index]
-                        if 0 <= source_query_index < len(ctx.prior_tool_results)
+                        ctx.prior_tool_results[source_index]
+                        if 0 <= source_index < len(ctx.prior_tool_results)
                         else None
                     )
                     payload["provenance"] = _graph_provenance(source)
@@ -629,11 +692,54 @@ def _make_tools(ctx: RunContext) -> list:
         await _after_tool(ctx, arguments, result)
         return _tool_result_content(result)
 
-    return [run_sql, calculate, make_chart, search_knowledge, select_tents, select_tables]
+    @tool
+    async def fetch_market_data(ticker: str, field: str = "close", period: str = "1y", interval: str = "1d") -> str:
+        """Fetch live historical market data for a public stock ticker (e.g. AAPL, MSFT, TSLA) from Yahoo Finance. Returns daily rows of date/open/high/low/close/volume for the requested period. Use this only when the question needs real market data — never for questions about the company's own connected databases."""
+        arguments = {"ticker": ticker, "field": field, "period": period, "interval": interval}
+        await _emit_tool_call(ctx, "fetch_market_data", arguments)
+        result = await _execute_tool(ctx, "fetch_market_data", arguments)
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def fetch_company_financials(ticker: str, statement: str = "income", period: str = "annual") -> str:
+        """Fetch summary financial statements for a public company ticker from Yahoo Finance. statement is one of income | balance | cashflow; period is annual | quarterly. Returns the key line items for the most recent periods. Use only when the question is about a public company's published statements."""
+        arguments = {"ticker": ticker, "statement": statement, "period": period}
+        await _emit_tool_call(ctx, "fetch_company_financials", arguments)
+        result = await _execute_tool(ctx, "fetch_company_financials", arguments)
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    @tool
+    async def fetch_exchange_rates(base: str = "EUR", symbols: str = "USD,EUR,GBP") -> str:
+        """Fetch current European Central Bank reference exchange rates from frankfurter.app (free, no API key). base is a 3-letter currency code (default EUR); symbols is a comma-separated list (default USD,EUR,GBP). Returns today's rate per unit of the base currency. Use only for real currency-conversion questions."""
+        arguments = {"base": base, "symbols": symbols}
+        await _emit_tool_call(ctx, "fetch_exchange_rates", arguments)
+        result = await _execute_tool(ctx, "fetch_exchange_rates", arguments)
+        await _after_tool(ctx, arguments, result)
+        return _tool_result_content(result)
+
+    all_wrappers = {
+        "run_sql": run_sql,
+        "calculate": calculate,
+        "make_chart": make_chart,
+        "financial_ratios": financial_ratios,
+        "search_knowledge": search_knowledge,
+        "select_tents": select_tents,
+        "select_tables": select_tables,
+        "fetch_market_data": fetch_market_data,
+        "fetch_company_financials": fetch_company_financials,
+        "fetch_exchange_rates": fetch_exchange_rates,
+    }
+    allowed_names = allowed_tool_names(ctx.complexity, ctx.specialist)
+    return [all_wrappers[name] for name in all_wrappers if name in allowed_names]
 
 
 async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> None:
-    """Mirror _process_tool_calls(): state flags, events, prior results."""
+    """Mirror _process_tool_calls(): state flags and events. Prior results are
+    appended in _append_prior_result (called from _execute_tool under the tool
+    lock) so append order is deterministic when the model emits several tool
+    calls in one message."""
     if result.error:
         ctx.tool_errors[result.name] = ctx.tool_errors.get(result.name, 0) + 1
     if result.name == "run_sql":
@@ -654,6 +760,11 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
             summary["fixes_applied"] = result.fixes_applied
         await _emit(ctx.event_bus, "tool_result", summary)
 
+
+def _append_prior_result(ctx: RunContext, result: ToolResult) -> None:
+    """Store a successful tool result into ctx.prior_tool_results so later tool
+    calls can reference it by source_query_index. Runs under the tool lock in
+    _execute_tool to keep the index order identical to the model's call order."""
     if result.error is None:
         if result.name == "run_sql":
             prov_by_index = {p.get("query_index"): p for p in (result.provenance or [])}
@@ -667,6 +778,22 @@ async def _after_tool(ctx: RunContext, arguments: dict, result: ToolResult) -> N
                     "truncated": bool(qr.get("truncated", False)),
                 })
         elif result.name == "calculate":
+            ctx.prior_tool_results.append({
+                "data": result.raw_data or [],
+                "columns": result.columns or [],
+                "provenance": (result.provenance or [{}])[0],
+                "truncated": False,
+            })
+        elif result.name == "financial_ratios":
+            ctx.prior_tool_results.append({
+                "data": result.raw_data or [],
+                "columns": result.columns or [],
+                "provenance": (result.provenance or [{}])[0],
+                "truncated": False,
+            })
+        elif result.name in ("fetch_market_data", "fetch_company_financials"):
+            # Live market/financials results are chartable like a query result
+            # (source_query_index in make_chart counts every stored result).
             ctx.prior_tool_results.append({
                 "data": result.raw_data or [],
                 "columns": result.columns or [],
@@ -696,7 +823,9 @@ def build_reasoning_agent(
     user_query: str = "",
 ):
     """Build the create_agent graph with the four middlewares and the tools."""
-    soft_point, ceiling = get_budget(ctx.complexity)
+    _, ceiling = get_budget(ctx.complexity)
+    ceiling = specialist_ceiling(ctx.specialist, ctx.complexity, ceiling)
+    soft_point = int(ceiling * SOFT_BUDGET_FRACTION)
     primary = _primary_model(tier, api_key, reasoning_effort, model_factory, model_specs)
     return create_agent(
         model=primary,
@@ -711,7 +840,7 @@ def build_reasoning_agent(
                 ctx=ctx, tier=tier, api_key=api_key, reasoning_effort=reasoning_effort,
                 model_factory=model_factory, client=client, model_specs=model_specs,
             ),
-            VerificationExitGateMiddleware(ctx=ctx, client=client, user_query=user_query),
+            VerificationExitGateMiddleware(ctx=ctx),
         ],
     )
 
@@ -771,12 +900,17 @@ async def run_reasoning_agent(
     stop_check=None,
     connected_tents: list[dict] | None = None,
     model_factory=None,
+    specialist: Specialist | None = None,
 ) -> tuple[str, list[dict], bool, bool]:
     """Run the reasoning loop for the pipeline's Stage 6.
 
     Returns (final_answer, prior_tool_results, model_exhausted, degraded).
     """
-    logger.info("loop.agent.start | complexity=%s", complexity.value)
+    profile = get_profile(specialist)
+    logger.info(
+        "loop.agent.start | complexity=%s | specialist=%s",
+        complexity.value, profile.name.value,
+    )
 
     tools_manager = ToolsManager(
         data_mining=data_mining,
@@ -791,6 +925,7 @@ async def run_reasoning_agent(
         complexity=complexity,
         event_bus=event_bus,
         stop_check=stop_check,
+        specialist=profile.name,
     )
 
     tier = client.reasoning_tier
@@ -809,9 +944,11 @@ async def run_reasoning_agent(
         dialect_notes=build_dialect_notes(schema_cache),
         available_tents=sorted((allowed_tables or {}).keys()),
         provider=primary_provider,
+        specialist=profile.name,
     )
 
-    reasoning_effort = REASONING_EFFORT_MAP.get(complexity.value.lower(), "low")
+    base_effort = REASONING_EFFORT_MAP.get(complexity.value.lower(), "low")
+    reasoning_effort = profile.reasoning_effort or base_effort
     api_key = getattr(client.client, "api_key", None)
 
     agent = build_reasoning_agent(
@@ -948,6 +1085,23 @@ def _content_text(content) -> str:
     return "".join(parts)
 
 
+_FLAGGED_VALUE_RE = re.compile(r"\(=(-?\d+(?:\.\d+)?)\)")
+
+
+def _flagged_values(issues: list[str]) -> set[float]:
+    """The numeric values the static gate flagged in its issue strings.
+
+    Issue strings embed the claimed value as "(=91.8)". Tracking these across
+    loop passes lets the gate skip values the model has already rebutted
+    instead of re-flagging them forever.
+    """
+    values: set[float] = set()
+    for issue in issues:
+        for m in _FLAGGED_VALUE_RE.finditer(issue):
+            values.add(float(m.group(1)))
+    return values
+
+
 def _extract_reasoning(content):
     """Pull the reasoning trace out of an AIMessage for the thought event."""
     if isinstance(content, list):
@@ -970,10 +1124,14 @@ def _tool_friendly_name(tool_name: str, arguments: dict) -> str:
     friendly = {
         "run_sql": "Querying database",
         "calculate": "Computing values",
+        "financial_ratios": "Computing financial ratios",
         "make_chart": "Generating chart",
         "search_knowledge": "Searching knowledge base",
         "select_tents": "Selecting relevant databases",
         "select_tables": "Selecting relevant tables",
+        "fetch_market_data": "Fetching market data",
+        "fetch_company_financials": "Fetching company financials",
+        "fetch_exchange_rates": "Fetching exchange rates",
     }
     return friendly.get(tool_name, f"Running {tool_name}")
 
@@ -995,6 +1153,18 @@ def _graph_provenance(source: dict | None) -> dict | None:
         return None
     prov = source.get("provenance") or {}
 
+    # Charts drawn from live market/financials data (SFAv2 specialists) carry
+    # their own source_type; there is no SQL behind them.
+    if prov.get("source_type") == "market_data":
+        return {
+            "tent_id": None,
+            "tables": [],
+            "columns": prov.get("columns") or [],
+            "source_type": "market_data",
+            "source_query": prov.get("ticker"),
+            "source_expression": None,
+        }
+
     base = _deepest_sql(prov)
     expression = prov.get("expression")
 
@@ -1002,6 +1172,10 @@ def _graph_provenance(source: dict | None) -> dict | None:
         source_type = "sql+math"
     elif expression is not None:
         source_type = "math"
+    elif base is not None and "collection" in base:
+        # MongoDB provenance: the "sql" field holds the JSON Mongo query and
+        # the collection identifies the source collection instead of tables.
+        source_type = "mongo"
     elif base is not None:
         source_type = "sql"
     else:

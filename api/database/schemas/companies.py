@@ -10,13 +10,35 @@ from .tents import TentStatusSchema
 class GraphConfig(BaseModel):
     graph_type: GraphType = GraphType.BAR
     title: Optional[str] = "Performance Overview"
-    
+
+    # Source: the tent + table the pinned graph is materialized from.
+    tent_id: Optional[int] = None
+    table: Optional[str] = None
+
     x_column: Optional[str] = None
     x_format: MetricFormat = MetricFormat.TEXT
-    
+    # Blank the main x-axis label except every Nth point (e.g. a year only
+    # once per group of 4 quarters). Applied client-side so tooltips keep the
+    # real label.
+    x_every_n: Optional[int] = None
+
     y_column: Optional[str] = None
     y_format: MetricFormat = MetricFormat.CURRENCY
-    
+
+    # Secondary series on a right-hand axis; comma-separated in the form.
+    y2_columns: Optional[List[str]] = None
+    y2_format: MetricFormat = MetricFormat.PERCENT
+
+    # Secondary x column on a top twin axis. x2_every_n blanks out the top-axis
+    # labels except every Nth point (e.g. quarters on x, a year every 4 points).
+    x2_column: Optional[str] = None
+    x2_format: MetricFormat = MetricFormat.TEXT
+    x2_every_n: Optional[int] = None
+
+    # Presentation toggles (bar horizontal / area+bar stacked).
+    horizontal: Optional[bool] = False
+    stacked: Optional[bool] = False
+
     data_range_mode: Optional[str] = "all"
     data_range_limit: Optional[int] = 12
 

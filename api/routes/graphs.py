@@ -1,10 +1,20 @@
+import asyncio
+import json
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from ..deps import get_db, get_current_active_user
 from ..database.models import User
+from ..database.events import CompanyCRUD
 from ..database.events.graphs_events import GraphsCRUD
+from ..config import settings
 from backend.utils.responses import create_response
+from backend.services.pinned_graphs import (
+    materialize_pinned_graphs,
+    graph_signature,
+)
 
 router = APIRouter(prefix="/api/graphs", tags=["Graphs"])
 
@@ -37,6 +47,66 @@ async def get_session_graphs(
     graphs = GraphsCRUD.get_graphs_by_user(db, current_user.user_id)
     flattened = [_build_graph_payload(g) for g in graphs]
     return create_response(True, data={"graphs": flattened})
+
+
+@router.get("/pinned")
+async def get_pinned_graphs(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Materialize the two admin-configured pinned graphs for this company.
+
+    Every graph returns a stable "pinned-1"/"pinned-2" id plus a state of
+    "ok" | "not configured" | "error" so the dashboard can always render the
+    card shell and swap the body.
+    """
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    graphs = await materialize_pinned_graphs(db, company)
+    return create_response(True, data={"graphs": graphs})
+
+
+@router.get("/live")
+async def live_pinned_graphs(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """SSE feed of the pinned graphs, refreshed every N seconds.
+
+    Pushes a `graph_update` frame only when a graph's rendered content changed
+    (signature diff); heartbeats keep the connection alive otherwise. The
+    generator is torn down when the client disconnects.
+    """
+    company = CompanyCRUD.get_by_id(db, current_user.company_id)
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+
+    async def event_stream():
+        last_signatures = {}
+        try:
+            while True:
+                graphs = await materialize_pinned_graphs(db, company)
+                for graph in graphs:
+                    graph_id = graph.get("graph_id", "")
+                    signature = graph_signature(graph)
+                    if last_signatures.get(graph_id) != signature:
+                        last_signatures[graph_id] = signature
+                        yield f"data: {json.dumps({'type': 'graph_update', **graph})}\n\n"
+                yield ": ping\n\n"
+                await asyncio.sleep(settings.PINNED_GRAPH_POLL_SECONDS)
+        except (asyncio.CancelledError, GeneratorExit):
+            pass
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.delete("/{graph_id}")

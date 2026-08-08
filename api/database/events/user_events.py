@@ -131,7 +131,12 @@ class UserCRUD:
     def is_reset_token_valid(user: User, token: str) -> bool:
         if user.reset_token != token:
             return False
-        if not user.reset_token_expires or datetime.now(timezone.utc) > user.reset_token_expires:
+        if not user.reset_token_expires:
+            return False
+        expires = user.reset_token_expires
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if datetime.now(timezone.utc) > expires:
             return False
         return True
 

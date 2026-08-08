@@ -5,6 +5,8 @@ import time
 import uuid
 from typing import Dict, Any, Optional
 
+import sentry_sdk
+
 from .base import BaseDataManager
 from .sqlite_manager import SQLiteManager
 from ..utils.responses import create_response
@@ -123,6 +125,7 @@ class CSVManager(BaseDataManager):
 
         except Exception as e:
             logger.error("CSV connect error: %s", e)
+            sentry_sdk.capture_exception(e)
             self.is_connected = False
             if self.temp_db_path and os.path.exists(self.temp_db_path):
                 try:
@@ -147,6 +150,7 @@ class CSVManager(BaseDataManager):
                 data={"table": self.table_name, "headers": headers},
             )
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="CSV Read Error", error=str(e)
             )

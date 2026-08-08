@@ -5,10 +5,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 from .config import settings
 from backend.utils.logger import logging
-
-logger = logging.getLogger("sfa.main")
 
 from api.routes.auth        import router as auth_router
 from api.routes.tents       import router as tents_router
@@ -22,6 +21,8 @@ from api.routes.pages       import router as pages_router
 from api.routes.views       import router as views_router
 
 from .database.database import engine, Base
+
+logger = logging.getLogger("sfa.main")
 
 # Lightweight idempotent migrations for SQLite (no alembic in this project).
 # Each entry: table -> list of (column_name, column_sql). Columns already present
@@ -177,7 +178,14 @@ async def lifespan(app: FastAPI):
         
     logger.info("Shutdown complete.")
 
-sentry_sdk.init(dsn=settings.SENTRY_SDK_DNS, send_default_pii=False)
+if settings.SENTRY_DSN:
+    sentry_sdk.init(
+        dsn=settings.SENTRY_DSN,
+        send_default_pii=False,
+        integrations=[LoggingIntegration(level=logging.ERROR, event_level=logging.ERROR)],
+        traces_sample_rate=0.05,
+        profiles_sample_rate=0.05,
+    )
 
 app = FastAPI(title="SFA", version="3.11", lifespan=lifespan)
 

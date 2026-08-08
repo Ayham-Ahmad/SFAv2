@@ -118,7 +118,7 @@ async function login(): Promise<void> {
     if (data.user.role === "superadmin") {
       window.location.href = "/super-admin/dashboard";
     } else {
-      window.location.href = "/analytics";
+      window.location.href = "/company/dashboard";
     }
   } catch (e) {
     const errorElement = document.getElementById("error_message");

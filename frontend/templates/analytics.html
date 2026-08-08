@@ -48,7 +48,28 @@
     </div>
 
     <div class="panel-splitter" id="panel_splitter" role="separator" aria-orientation="vertical"
-        data-tooltip="Drag to resize"></div>
+        data-tooltip="Drag to resize">
+        <button id="schema_menu_toggle" class="schema-menu-toggle" type="button"
+            data-tooltip="Database schema helper" aria-expanded="false"
+            aria-controls="schema_drawer">&#9664;</button>
+    </div>
+
+    <div class="schema-drawer" id="schema_drawer" role="region" aria-label="Database schema helper">
+        <div class="schema-drawer-header">
+            <span class="schema-drawer-title">Schema Helper</span>
+            <span id="schema_count_badge" class="schema-count-badge" hidden></span>
+            <button id="schema_select_all_btn" class="schema-select-all" type="button">Select all</button>
+            <button id="schema_clear_btn" class="schema-drawer-clear" type="button">Clear</button>
+        </div>
+        <div class="schema-drawer-desc">
+            Pick the databases, tables and columns to analyze. Your selection is sent with every
+            message, so the agent skips searching and answers faster &mdash; <strong>saving tokens for you</strong>.
+        </div>
+        <div class="schema-drawer-body" id="schema_drawer_body">
+            <div class="schema-drawer-empty" id="schema_drawer_empty">Loading databases...</div>
+        </div>
+        <div class="schema-drawer-footer" id="schema_drawer_footer"></div>
+    </div>
 
     <div class="graphs-panel" id="graphs_panel">
         <div class="graphs-header">

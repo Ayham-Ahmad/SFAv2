@@ -508,7 +508,7 @@ window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", ()
   if (!saved || saved === "auto") applyTheme();
 });
 
-const isLoginPage = window.location.pathname === "/login";
-if (!isLoginPage && !localStorage.getItem("user")) {
+const PUBLIC_PATHS = new Set(["/login", "/forgot-password", "/reset-password"]);
+if (!PUBLIC_PATHS.has(window.location.pathname) && !localStorage.getItem("user")) {
   window.location.href = "/login";
 }

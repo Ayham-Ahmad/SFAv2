@@ -4,6 +4,7 @@ from typing import Union, Optional, List, Dict
 from pydantic import BaseModel
 from datetime import datetime, timezone
 import os
+import sentry_sdk
 
 from ..models import TentDatabase, Company
 from .modify_events import record_modification, get_current_snapshot
@@ -344,7 +345,8 @@ class TentCRUD:
             return
         try:
             config = decrypt_config(tent_record.connection_config)
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             return
         path = config.get("PATH") or config.get("path")
         if not path:
@@ -352,7 +354,8 @@ class TentCRUD:
         try:
             root = os.path.realpath(settings.TENT_FILE_ROOT)
             real = os.path.realpath(path)
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             return
         if real.startswith(root + os.sep) and os.path.isfile(real):
             try:

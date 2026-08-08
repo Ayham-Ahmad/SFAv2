@@ -2,11 +2,23 @@ import json
 
 from .shared import DATA_INTEGRITY_OATH, SQL_GUIDANCE, LOOP_RULES, PRESENTATION_NOTE
 from ..sql_safety.dialects import get_dialect_notes
+from ..specialists import get_profile
 
 
 SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {company_name}.
 
 {DATA_INTEGRITY_OATH}
+
+{loop_rules}
+
+{PRESENTATION_NOTE}
+
+## Role
+{specialist_block}
+
+{SQL_GUIDANCE}
+
+{dialect_notes}
 
 ## Available data
 {schema_context}
@@ -16,14 +28,6 @@ SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {c
 
 ## Plan (suggested — you may deviate if the data leads you elsewhere)
 {plan_steps}
-
-{SQL_GUIDANCE}
-
-{dialect_notes}
-
-{loop_rules}
-
-{PRESENTATION_NOTE}
 
 {few_shot}"""
 
@@ -38,10 +42,28 @@ DEEPSEEK_LOOP_RULES = LOOP_RULES + """
   lists — the target is reached in the first query, always.
 - If you genuinely need a preview before committing to the target query, keep it
   tiny: one small query with a small LIMIT (e.g. 20-50). Then commit.
-- The `source_query_index` of make_chart and calculate is the position of the
-  run_sql result in THIS conversation: 0 = first run_sql result, 1 = second,
-  and so on. It MUST point at the exact result containing the columns you want.
-  If those columns came from the Nth query you ran, pass N - 1.
+- The `source_query_index` of make_chart and calculate is the position of a
+  tool result in THIS conversation: 0 = first result of the run, 1 = second,
+  and so on — EVERY result counts (run_sql, fetch_market_data, calculate, even
+  failed ones), in the order they were returned. It MUST point at the exact
+  result containing the columns you want. Count the positions from the tool
+  outputs you actually received; never assume the index equals the call number.
+- To overlay two sources on one chart (e.g. AAPL vs GOOGL), run each source in
+  its own tool call, then pass make_chart source_query_indices=[i, j] where i
+  and j are the DISTINCT positions of those two results. Each index must point
+  at a different result that has the chart's x/y columns — two indices that
+  resolve to the same result make the chart fail, not compare.
+- One database per run_sql call (one tent_id); a failed query in one tent fails
+  the whole call, and every database has its own column names.
+- Every time-series query you will chart MUST filter with a WHERE window; when a
+  result is capped, re-query with the window (same window for every compared
+  source) instead of charting a truncated sample.
+- When two series' scales differ by orders of magnitude (AAPL ~$250 vs GOOGL
+  ~$3,000 pre-split), index both to 100 at the window start via calculate or
+  chart the percentage change — never mix adjusted and unadjusted prices on one
+  raw axis.
+- Never claim periods do not overlap or that data is out of range unless a
+  retrieved result shows it — run one MIN/MAX date query to check instead.
 - Read prior tool results before querying again. Never re-run a query you
   already have a result for — reuse it via source_query_index.
 - Follow the plan's tent/table choices. Do not switch to a different database
@@ -62,6 +84,7 @@ def build_loop_system_prompt(
     dialect_notes: str = "",
     available_tents: list[int] | None = None,
     provider: str | None = None,
+    specialist=None,
 ) -> str:
     dialect_block = f"## Dialect notes\n{dialect_notes}" if dialect_notes else ""
     if available_tents:
@@ -73,9 +96,16 @@ def build_loop_system_prompt(
     else:
         tents_block = "(no databases available — call select_tents to select one)"
     is_deepseek = provider == "deepseek"
+    profile = get_profile(specialist)
+    specialist_block = (
+        f"{profile.label}.\n"
+        f"{profile.description}\n"
+        f"{profile.prompt_addendum}"
+    )
     return SYSTEM_PROMPT_TEMPLATE.format(
         company_name=company_name,
         DATA_INTEGRITY_OATH=DATA_INTEGRITY_OATH,
+        specialist_block=specialist_block,
         schema_context=schema_context,
         plan_steps=plan_steps or "(no plan — proceed step by step)",
         SQL_GUIDANCE=SQL_GUIDANCE,
@@ -161,6 +191,18 @@ Assistant: [calls make_chart(source_query_index=1, chart_type="line", title="Mon
 Tool: [returns chart config]
 Assistant: The monthly trend is now charted from the second query result (index 1), because index 0 holds quarterly data with different columns."""
 
+DEEPSEEK_COMPARISON_EXAMPLE = """
+Example — two sources on ONE chart (distinct-index discipline):
+
+User: Compare Apple and Google on a single chart.
+Assistant: [calls run_sql(tent_id={tent_a}, sql="SELECT date, close FROM aapl_prices ORDER BY date")]
+Tool: [returns 250 rows: date/close]             <- index 0
+Assistant: [calls run_sql(tent_id={tent_b}, sql="SELECT date, close FROM googl_prices ORDER BY date")]
+Tool: [returns 250 rows: date/close]             <- index 1
+Assistant: [calls make_chart(source_query_indices=[0, 1], chart_type="line", title="Apple vs Google — Closing Price", x_column="date", y_column="close", description="Daily closing prices for both stocks on one chart.")]
+Tool: [returns chart config with one series per source]
+Assistant: Charting both tickers on one line chart; each series comes from a different result (index 0 and index 1), never the same one."""
+
 DEEPSEEK_LOOKUP_EXAMPLE = LOOKUP_EXAMPLE
 
 DEEPSEEK_COMPUTATION_EXAMPLE = """
@@ -183,4 +225,13 @@ def _get_deepseek_few_shot(complexity: str, available_tents: list[int] | None = 
         return DEEPSEEK_LOOKUP_EXAMPLE.replace("tent_id=1", example)
     elif complexity == "COMPUTATION":
         return DEEPSEEK_COMPUTATION_EXAMPLE.replace("tent_id=1", example)
-    return DEEPSEEK_ANALYSIS_EXAMPLE.replace("tent_id=1", example)
+    tent_a = available_tents[0] if available_tents else 1
+    tent_b = (
+        available_tents[1]
+        if available_tents and len(available_tents) > 1
+        else tent_a
+    )
+    return (
+        DEEPSEEK_ANALYSIS_EXAMPLE.replace("tent_id=1", example)
+        + DEEPSEEK_COMPARISON_EXAMPLE.format(tent_a=tent_a, tent_b=tent_b)
+    )

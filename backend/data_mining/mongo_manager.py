@@ -4,8 +4,10 @@ from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure
 from bson import json_util
 
+import sentry_sdk
+
 from .base import BaseDataManager
-from .mongo_safety import mongo_filter_error
+from .mongo_safety import mongo_filter_error, mongo_pipeline_error
 from ..utils.responses import create_response
 from api.config import settings
 
@@ -37,6 +39,7 @@ class MongoManager(BaseDataManager):
                 self.is_connected = True
                 return True
             except Exception as e:
+                sentry_sdk.capture_exception(e)
                 self.is_connected = False
                 self.disconnect()
                 return False
@@ -67,7 +70,8 @@ class MongoManager(BaseDataManager):
         except ConnectionFailure:
             self.disconnect()
             return False
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             self.disconnect()
             return False
 
@@ -85,6 +89,7 @@ class MongoManager(BaseDataManager):
                 data={"version": server_info.get("version")},
             )
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="Connection Error", error=str(e)
             )
@@ -120,6 +125,7 @@ class MongoManager(BaseDataManager):
             )
 
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="MongoDB Schema Extraction Failed", error=str(e)
             )
@@ -168,6 +174,53 @@ class MongoManager(BaseDataManager):
                     },
                 )
 
+            if operation == "distinct":
+                key = query_dict.get("key")
+                if not isinstance(key, str) or not key or key.startswith("$"):
+                    return create_response(
+                        success=False,
+                        message="Operation 'distinct' requires a plain 'key' field name.",
+                    )
+                values = self.db[target_collection].distinct(key, db_filter)
+                rows = [{key: value} for value in values]
+                return create_response(
+                    success=True,
+                    data={
+                        "columns": [key],
+                        "rows": rows,
+                        "row_count": len(rows),
+                    },
+                )
+
+            if operation == "aggregate":
+                pipeline = query_dict.get("pipeline")
+                if not isinstance(pipeline, list):
+                    return create_response(
+                        success=False,
+                        message="Operation 'aggregate' requires a 'pipeline' list of stages.",
+                    )
+                pipeline_error = mongo_pipeline_error(pipeline)
+                if pipeline_error:
+                    return create_response(
+                        success=False, message=f"Security: {pipeline_error}"
+                    )
+                limit = int(query_dict.get("limit", settings.AGGREGATE_ROW_LIMIT))
+                limit = max(1, min(limit, settings.AGGREGATE_ROW_LIMIT))
+                cursor = self.db[target_collection].aggregate(pipeline)
+                rows = json.loads(json_util.dumps(list(cursor)))
+                truncated = len(rows) > limit
+                rows = rows[:limit]
+                columns = list(rows[0].keys()) if rows else []
+                return create_response(
+                    success=True,
+                    data={
+                        "columns": columns,
+                        "rows": rows,
+                        "row_count": len(rows),
+                        "truncated": truncated,
+                    },
+                )
+
             limit = int(query_dict.get("limit", 100))
             limit = max(1, min(limit, settings.ROW_LIMIT))
             cursor = self.db[target_collection].find(db_filter, {"_id": 0}).limit(limit)
@@ -181,6 +234,7 @@ class MongoManager(BaseDataManager):
             )
 
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="Query Execution Failed", error=str(e)
             )

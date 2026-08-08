@@ -73,85 +73,167 @@
             </div>
         </div>
         <hr>
-        <div class="form-grid">
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_type">Graph Type</label>
-                <select id="graph_type" name="graph_type">
-                    <option value="bar">Bar</option>
-                    <option value="line">Line</option>
-                    <option value="pie">Pie</option>
-                    <option value="area">Area</option>
-                </select>
+        <div class="graph-sections">
+
+            <div class="graph-section">
+                <h4 class="graph-section-title">Source</h4>
+                <div class="form-grid">
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_tent">Database</label>
+                        <select id="graph_tent" name="graph_tent" required>
+                            <option value="">Select database...</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_table">Table</label>
+                        <select id="graph_table" name="graph_table" required>
+                            <option value="">Select table...</option>
+                        </select>
+                        <span class="field-hint">Columns below are populated from this table.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_type">Graph Type</label>
+                        <select id="graph_type" name="graph_type">
+                            <option value="bar">Bar</option>
+                            <option value="line">Line</option>
+                            <option value="area">Area</option>
+                            <option value="pie">Pie</option>
+                            <option value="doughnut">Doughnut</option>
+                            <option value="radar">Radar</option>
+                            <option value="scatter">Scatter</option>
+                            <option value="polararea">Polar Area</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_title">Title</label>
+                        <input type="text" id="graph_title" name="graph_title" placeholder="Performance Overview" maxlength="100">
+                    </div>
+                </div>
             </div>
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_title">Title</label>
-                <input type="text" id="graph_title" name="graph_title" placeholder="Performance Overview" maxlength="100">
+
+            <div class="graph-section">
+                <h4 class="graph-section-title">X Axis</h4>
+                <div class="form-grid">
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_x_column">X Column</label>
+                        <select id="graph_x_column" name="graph_x_column" required>
+                            <option value="">Select column...</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                        <label for="graph_x_format">X Format</label>
+                        <select id="graph_x_format" name="graph_x_format">
+                            <option value="text">Text</option>
+                            <option value="number">Number</option>
+                            <option value="compact">Compact</option>
+                            <option value="currency">Currency</option>
+                            <option value="percent">Percent</option>
+                            <option value="date">Date</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="bar line area" id="graph_x_every_n_group">
+                        <label for="graph_x_every_n">X Label Every N Points</label>
+                        <input type="number" id="graph_x_every_n" name="graph_x_every_n" min="1" placeholder="e.g. 4 (year per 4 quarters)">
+                        <span class="field-hint">Show the main x-axis label only every Nth point.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="bar line area">
+                        <label for="graph_x2_column">Secondary X Column</label>
+                        <select id="graph_x2_column" name="graph_x2_column">
+                            <option value="">None</option>
+                        </select>
+                        <span class="field-hint">Plotted on a top twin axis.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="bar line area" id="graph_x2_format_group">
+                        <label for="graph_x2_format">Secondary X Format</label>
+                        <select id="graph_x2_format" name="graph_x2_format">
+                            <option value="text">Text</option>
+                            <option value="number">Number</option>
+                            <option value="compact">Compact</option>
+                            <option value="currency">Currency</option>
+                            <option value="percent">Percent</option>
+                            <option value="date">Date</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="bar line area" id="graph_x2_every_n_group">
+                        <label for="graph_x2_every_n">Secondary X Label Every N Points</label>
+                        <input type="number" id="graph_x2_every_n" name="graph_x2_every_n" min="1" placeholder="e.g. 4 (year per 4 quarters)">
+                        <span class="field-hint">Show the top-axis label only every Nth point.</span>
+                    </div>
+                </div>
             </div>
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_x_column">X Column</label>
-                <input type="text" id="graph_x_column" name="graph_x_column" required>
+
+            <div class="graph-section">
+                <h4 class="graph-section-title">Y Axis</h4>
+                <div class="form-grid">
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_y_column">Y Column</label>
+                        <select id="graph_y_column" name="graph_y_column" required>
+                            <option value="">Select column...</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="all">
+                        <label for="graph_y_format">Y Format</label>
+                        <select id="graph_y_format" name="graph_y_format">
+                            <option value="text">Text</option>
+                            <option value="number">Number</option>
+                            <option value="compact">Compact</option>
+                            <option value="currency" selected>Currency</option>
+                            <option value="percent">Percent</option>
+                            <option value="date">Date</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                        <label for="graph_y2_columns">Secondary Y Column</label>
+                        <select id="graph_y2_columns" name="graph_y2_columns">
+                            <option value="">None</option>
+                        </select>
+                        <span class="field-hint">Plotted on a right-hand axis.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="!pie !doughnut !polararea" id="graph_y2_format_group">
+                        <label for="graph_y2_format">Secondary Y Format</label>
+                        <select id="graph_y2_format" name="graph_y2_format">
+                            <option value="text">Text</option>
+                            <option value="number">Number</option>
+                            <option value="compact">Compact</option>
+                            <option value="currency">Currency</option>
+                            <option value="percent" selected>Percent</option>
+                            <option value="date">Date</option>
+                        </select>
+                    </div>
+                </div>
             </div>
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_x_format">X Format</label>
-                <select id="graph_x_format" name="graph_x_format">
-                    <option value="text">Text</option>
-                    <option value="currency">Currency</option>
-                    <option value="percent">Percent</option>
-                    <option value="number">Number</option>
-                </select>
+
+            <div class="graph-section" data-graph-for="bar area">
+                <h4 class="graph-section-title">Chart Style</h4>
+                <div class="graph-style-options">
+                    <label class="graph-check-label" data-graph-for="bar" for="graph_horizontal">
+                        <input type="checkbox" id="graph_horizontal" name="graph_horizontal">
+                        <span>Horizontal bars</span>
+                    </label>
+                    <label class="graph-check-label" data-graph-for="bar area" for="graph_stacked">
+                        <input type="checkbox" id="graph_stacked" name="graph_stacked">
+                        <span>Stacked series</span>
+                    </label>
+                </div>
             </div>
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_y_column">Y Column</label>
-                <input type="text" id="graph_y_column" name="graph_y_column" required>
+
+            <div class="graph-section" data-graph-for="!pie !doughnut !polararea">
+                <h4 class="graph-section-title">Data Range</h4>
+                <div class="form-grid">
+                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                        <label for="graph_range_mode">Data Range</label>
+                        <select id="graph_range_mode" name="graph_range_mode">
+                            <option value="all">All</option>
+                            <option value="limit">Limit</option>
+                        </select>
+                    </div>
+                    <div class="form-group" data-graph-for="!pie !doughnut !polararea" id="range_limit_group">
+                        <label for="graph_range_limit">Range Limit</label>
+                        <input type="number" id="graph_range_limit" name="graph_range_limit" min="1" value="12">
+                    </div>
+                </div>
             </div>
-            <div class="form-group" data-graph-for="all">
-                <label for="graph_y_format">Y Format</label>
-                <select id="graph_y_format" name="graph_y_format">
-                    <option value="text">Text</option>
-                    <option value="currency" selected>Currency</option>
-                    <option value="percent">Percent</option>
-                    <option value="number">Number</option>
-                </select>
-            </div>
-            <div class="form-group" data-graph-for="!pie">
-                <label for="graph_y2_columns">Secondary Y Columns</label>
-                <input type="text" id="graph_y2_columns" name="graph_y2_columns" placeholder="e.g. growth_pct, margin" maxlength="200">
-                <span class="field-hint">Comma-separated. Plotted on a right-hand axis.</span>
-            </div>
-            <div class="form-group" data-graph-for="!pie" id="graph_y2_format_group">
-                <label for="graph_y2_format">Secondary Y Format</label>
-                <select id="graph_y2_format" name="graph_y2_format">
-                    <option value="text">Text</option>
-                    <option value="currency">Currency</option>
-                    <option value="percent" selected>Percent</option>
-                    <option value="number">Number</option>
-                </select>
-            </div>
-            <div class="form-group" data-graph-for="!pie !scatter">
-                <label for="graph_x2_column">Secondary X Column</label>
-                <input type="text" id="graph_x2_column" name="graph_x2_column" placeholder="e.g. fiscal_year" maxlength="100">
-                <span class="field-hint">Plotted on a top twin axis.</span>
-            </div>
-            <div class="form-group" data-graph-for="!pie !scatter" id="graph_x2_format_group">
-                <label for="graph_x2_format">Secondary X Format</label>
-                <select id="graph_x2_format" name="graph_x2_format">
-                    <option value="text">Text</option>
-                    <option value="currency">Currency</option>
-                    <option value="percent">Percent</option>
-                    <option value="number">Number</option>
-                </select>
-            </div>
-            <div class="form-group" data-graph-for="!pie">
-                <label for="graph_range_mode">Data Range</label>
-                <select id="graph_range_mode" name="graph_range_mode">
-                    <option value="all">All</option>
-                    <option value="limit">Limit</option>
-                </select>
-            </div>
-            <div class="form-group" data-graph-for="!pie" id="range_limit_group">
-                <label for="graph_range_limit">Range Limit</label>
-                <input type="number" id="graph_range_limit" name="graph_range_limit" min="1" value="12">
-            </div>
+
         </div>
         <div class="settings-card-footer">
             <button type="button" class="settings-save" data-card="graph">Save</button>

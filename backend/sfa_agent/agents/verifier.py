@@ -1,3 +1,4 @@
+import bisect
 import logging
 import re
 import math
@@ -134,8 +135,9 @@ def _is_date_fragment(text: str, start: int, end: int) -> bool:
     """True when the number is part of an ISO-like date such as "2024-12-31".
 
     A number is a date fragment when it is directly joined to another digit by
-    a date separator ("-", "/", ":"). Genuine negatives (e.g. "-31" preceded by
-    whitespace) are left untouched.
+    a date separator ("-", "/", ":") — including en/em-dashes, so year ranges
+    like "1996–2020" are not misread as claim values. Genuine negatives (e.g.
+    "-31" preceded by whitespace) are left untouched.
     """
     before = text[start - 1] if start > 0 else ""
     after = text[end] if end < len(text) else ""
@@ -146,9 +148,9 @@ def _is_date_fragment(text: str, start: int, end: int) -> bool:
         return True
     if after.isdigit():
         return True
-    if before in "-/:" and prev_before.isdigit():
+    if before in "-/–—:" and prev_before.isdigit():
         return True
-    if after in "-/:" and next_after.isdigit():
+    if after in "-/–—:" and next_after.isdigit():
         return True
     return False
 
@@ -172,15 +174,54 @@ def _is_top_rank(text: str, start: int) -> bool:
     return re.search(r"\btop\s+$", text[:start].lower()) is not None
 
 
+_MONTH_NAME_RE = re.compile(
+    r"(?i)\b(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|"
+    r"aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b"
+)
+
+
+def _is_ordinal_list_marker(text: str, start: int, end: int) -> bool:
+    """True when the number is an ordered-list/heading marker ("1. The most
+    crucial") or an ordinal adjective ("2nd largest") rather than a claim
+    value.
+
+    NUMBER_PATTERN greedily consumes the trailing dot, so the marker form is
+    matched either as "1" + "." or "1." outright. It requires a bare integer
+    that opens its line (optionally behind markdown heading/bullet/table
+    syntax), so "5.88%." and mid-sentence integers like "There were 3." are
+    never misread as markers.
+    """
+    raw = text[start:end]
+    if not re.fullmatch(r"-?\d+\.?", raw):
+        return False
+    after = text[end : end + 3].lstrip()
+    if after[:2].lower() in ("st", "nd", "rd", "th"):
+        return True
+    if not (raw.endswith(".") or after.startswith(".")):
+        return False
+    line_start = text.rfind("\n", 0, start)
+    prefix = text[line_start + 1 : start]
+    return re.fullmatch(r"[\s#>*|\-]*", prefix) is not None
+
+
+def _is_month_day(text: str, start: int, end: int) -> bool:
+    """True when the number is a day-of-month ("as of Sept 30, 2023")."""
+    before = text[max(0, start - 12) : start].rstrip()
+    m = re.search(r"([A-Za-z]+)\s*$", before)
+    return bool(m and _MONTH_NAME_RE.fullmatch(m.group(1)))
+
+
 def _extract_numbers(text: str) -> list[tuple[float, str, int, int]]:
     """Extract every number-like token from text with its surrounding context.
 
     Returns ``(value, context, start, end)`` tuples where ``start``/``end``
     are the value's absolute offsets within ``text``. Numbers embedded in
     identifiers ("Bit20"), fragments of ISO-like dates ("2024-12-31"), numbers
-    inside hyphenated compound words ("42-coin", "project-42"), and rank
-    descriptors ("top 15") are skipped — they are not claim values. Currency,
-    percentages, decimals, and standalone integers are kept.
+    inside hyphenated compound words ("42-coin", "project-42"), rank
+    descriptors ("top 15"), ordered-list markers ("1. ..."), ordinals
+    ("2nd largest"), and days-of-month ("Sept 30") are skipped — they are not
+    claim values. Currency, percentages, decimals, and standalone integers are
+    kept.
     """
     results = []
     for m in NUMBER_PATTERN.finditer(text):
@@ -196,13 +237,17 @@ def _extract_numbers(text: str) -> list[tuple[float, str, int, int]]:
             continue
         if _is_top_rank(text, start):
             continue
+        if _is_ordinal_list_marker(text, start, end):
+            continue
         context = text[max(0, start - 40):end + 20].strip()
         cleaned = raw.replace("$", "").replace(",", "").replace("%", "")
         try:
             value = float(cleaned)
-            results.append((value, context, start, end))
         except ValueError:
             continue
+        if _is_month_day(text, start, end) and 1 <= value <= 31:
+            continue
+        results.append((value, context, start, end))
     return results
 
 
@@ -329,6 +374,65 @@ def _collect_year_anchored_values(tool_outputs: list[dict]) -> dict[int, list[fl
         for values in col_values.values():
             anchored.setdefault(y, []).append(sum(values) / len(values))
     return anchored
+
+
+def _collect_year_labeled_values(tool_outputs: list[dict]) -> set[float]:
+    """Raw values from tool results that carry year labels.
+
+    Only data rows labeled with a year can bind a claimed value to a year.
+    Values whose source rows carry no year label (e.g. a ``calculate`` output
+    that computes a headline figure) tell us nothing about which year the
+    value belongs to, so year-anchor binding must not be applied to them.
+    """
+    labeled: set[float] = set()
+    for entry in tool_outputs:
+        if not isinstance(entry, dict):
+            continue
+        data = entry.get("data", [])
+        if not isinstance(data, list):
+            continue
+        if not any(isinstance(row, dict) and _row_years(row) for row in data):
+            continue
+        for row in data:
+            if not isinstance(row, dict):
+                continue
+            for v in row.values():
+                if isinstance(v, (int, float)):
+                    labeled.add(float(v))
+    return labeled
+
+
+_RATIO_SIGNAL_RE = re.compile(
+    r"[%×]|\b(?:times|ratio|share|portion|multiple)\b|\d+x\b", re.I
+)
+
+
+def _has_ratio_signal(context: str) -> bool:
+    return _RATIO_SIGNAL_RE.search(context) is not None
+
+
+def _is_ratio_derivable(candidate: float, available: list[float]) -> bool:
+    """True when the claimed value is a ratio of two available values.
+
+    Covers part-to-whole percentages ("91.8% of queries" -> a/(a+b) where the
+    numerator/denominator appear as counts in the data) and multipliers ("grew
+    3.6x" -> a/b). Only invoked when the claim context signals a ratio or
+    percentage, so bare integers are never excused by a coincidental quotient.
+    """
+    pool = [a for a in available[:300] if a != 0]
+    if len(pool) < 2:
+        return False
+    for i, a in enumerate(pool):
+        for b in pool[i + 1:]:
+            if math.isclose(candidate, a / b, rel_tol=0.02):
+                return True
+            if math.isclose(candidate, b / a, rel_tol=0.02):
+                return True
+            if math.isclose(candidate, a / (a + b), rel_tol=0.02):
+                return True
+            if math.isclose(candidate, b / (a + b), rel_tol=0.02):
+                return True
+    return False
 
 
 def _extract_claim_year(context: str, value_start: int, value_end: int) -> int | None:
@@ -498,10 +602,17 @@ def _build_verifier_context(
 def _deterministic_numeric_check(
     answer_text: str,
     tool_outputs: list[dict],
+    previously_flagged: set[float] | None = None,
 ) -> list[str]:
     """Cross-check every number in the answer against tool results.
 
     Returns a list of issue strings (empty = clean).
+
+    ``previously_flagged`` is the set of values this gate already flagged on an
+    earlier loop pass. Re-flagging the same value after the model has rebutted
+    it is a no-op that only re-triggers the same HumanMessage feedback
+    (rebuttal ping-pong); previously flagged values are skipped so a pass that
+    introduces no NEW flags counts as clean.
 
     When any tool result was truncated (rows > ROW_LIMIT), a missing number is
     NOT proof of hallucination — the covering rows may simply not have been
@@ -513,6 +624,7 @@ def _deterministic_numeric_check(
     identifiers = _collect_tool_identifiers(tool_outputs)
     row_counts = _collect_row_counts(tool_outputs)
     year_anchored = _collect_year_anchored_values(tool_outputs)
+    year_labeled_values = _collect_year_labeled_values(tool_outputs)
     any_truncated = any(
         isinstance(entry, dict) and entry.get("truncated")
         for entry in tool_outputs
@@ -525,8 +637,11 @@ def _deterministic_numeric_check(
             "Answer contains numbers but no tool results with numeric data exist."
         ]
 
+    skip_values = previously_flagged or set()
     issues = []
     for value, context, value_start, value_end in claimed:
+        if value in skip_values:
+            continue
         supported = _is_supported(
             value,
             context,
@@ -539,6 +654,15 @@ def _deterministic_numeric_check(
                 continue
             if any_truncated:
                 continue
+            # Percentages and multipliers are frequently derived from counts
+            # that never appear as a single raw cell ("91.8% of queries" =
+            # a/(a+b), "grew 3.6x" = a/b). Only ratio-signaled claims get this
+            # escape, so a bare integer is still checked strictly.
+            if _has_ratio_signal(context) and any(
+                _is_ratio_derivable(candidate, available)
+                for candidate, _ in _normalize_claimed_value(value, context)
+            ):
+                continue
             issues.append(
                 f"Answer states '{context}' (={value}) but no tool result supports this value."
             )
@@ -547,6 +671,18 @@ def _deterministic_numeric_check(
         # A margin of 13.17 retrieved for 2022 is still wrong when the answer
         # attributes it to 2019 (the Q4/Q5 misalignment failure mode).
         if any_truncated or not year_anchored:
+            continue
+        # The claimed value itself is a year (a range endpoint or coverage
+        # descriptor like "1996–2020"): binding it to a nearby year is
+        # meaningless and only produces false positives. The global value
+        # check above still applies.
+        if value.is_integer() and 1900 <= int(value) <= 2100:
+            continue
+        # The matching value comes from a result without year labels (e.g. a
+        # `calculate` output): nothing in the data ties it to a specific year,
+        # so binding it to the year named in the claim is speculative and only
+        # produces false positives.
+        if value not in year_labeled_values:
             continue
         claim_year = _extract_claim_year(context, value_start, value_end)
         if claim_year is None:
@@ -603,7 +739,7 @@ async def adjudicate_claims(
         ),
         output_model=AdjudicationResult,
         reasoning_effort="high",
-        max_tokens=1024,
+        max_tokens=2048,
     )
     if result is None:
         return flagged
@@ -619,6 +755,16 @@ async def run_verifier(
     charts: list[dict] | None = None,
 ) -> VerifierResult:
     deterministic_issues = _deterministic_numeric_check(proposed_answer, tool_outputs)
+
+    # Chart answers are grounded in the data used to build the chart, and the
+    # deterministic check already found nothing to flag — another LLM pass only
+    # re-reads the same numbers and burns tokens. Skip it entirely.
+    if charts and not deterministic_issues:
+        return VerifierResult(
+            verified=True,
+            issues=[],
+            corrected_answer="",
+        )
 
     if complexity == Complexity.LOOKUP:
         verified = len(deterministic_issues) == 0
@@ -655,7 +801,7 @@ async def run_verifier(
         ),
         output_model=VerifierVerdict,
         reasoning_effort="medium",
-        max_tokens=4096,
+        max_tokens=8192,
     )
 
     if llm_result is not None:

@@ -1,5 +1,6 @@
 import codecs
 import csv
+import io
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -102,7 +103,17 @@ def csv_to_sqlite(
         encoding = detected
 
     try:
-        with open(csv_path, "r", encoding=encoding, newline="") as f:
+        # Decode the whole file in memory so a UTF-16 file with a truncated
+        # trailing byte can be repaired instead of aborting the import.
+        with open(csv_path, "rb") as f:
+            raw = f.read()
+        if encoding == "utf-16" and len(raw) % 2 != 0:
+            # Odd-length UTF-16 (after the 2-byte BOM the remaining byte count
+            # must be even) is a truncated export; drop the dangling byte.
+            raw = raw[:-1]
+        text = raw.decode(encoding, errors="replace")
+
+        with io.StringIO(text) as f:
             reader = csv.reader(f, delimiter=delimiter)
             try:
                 headers = next(reader)

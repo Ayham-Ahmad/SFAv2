@@ -1,0 +1,247 @@
+.dashboard-layout {
+    height: calc(100vh - 80px);
+    overflow-y: auto;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    background: var(--bg-content);
+}
+
+.dashboard-section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.dashboard-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.dashboard-section-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dashboard-section-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.dashboard-section-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+/* ── Pinned graphs ─────────────────────────────────────────────────────── */
+
+.pinned-graphs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+.pinned-graph-card {
+    min-height: 220px;
+}
+
+.pinned-graph-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pinned-graph-body canvas {
+    width: 100% !important;
+    max-height: 260px;
+}
+
+.pinned-graph-status {
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    padding: 12px;
+    border-radius: 6px;
+    background: var(--bg-content);
+    border: 1px dashed var(--border-default);
+}
+
+.pinned-state-error .pinned-graph-status {
+    color: var(--negative);
+    border-color: var(--negative);
+    background: color-mix(in srgb, var(--negative) 8%, var(--bg-surface));
+}
+
+.pinned-state-empty .pinned-graph-status {
+    color: var(--text-muted);
+    border-color: var(--border-strong);
+    background: var(--bg-content);
+}
+
+/* ── Graph cards (shared with analytics page) ──────────────────────────── */
+
+.graph-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-default);
+    border-radius: 8px;
+    padding: 16px;
+    flex-shrink: 0;
+}
+
+.graph-card-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.graph-card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent-primary);
+    margin-bottom: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.graph-card-delete {
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    line-height: 18px;
+    text-align: center;
+    padding: 0;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.graph-card-delete:hover {
+    color: var(--negative);
+    border-color: var(--negative);
+}
+
+.graph-card canvas {
+    width: 100% !important;
+    max-height: 280px;
+}
+
+.graph-card-source {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-default);
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.graph-card-source-snippet {
+    font-family: monospace;
+    opacity: 0.85;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ── Empty state + count / delete-all ──────────────────────────────────── */
+
+.graphs-container {
+    display: grid;
+    grid-template-columns: repeat(var(--graph-cols, 1), minmax(0, 1fr));
+    gap: 16px;
+    align-content: start;
+}
+
+.graphs-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 48px 16px;
+    text-align: center;
+    gap: 8px;
+    border: 1px dashed var(--border-default);
+    border-radius: 8px;
+    background: var(--bg-content);
+    grid-column: 1 / -1;
+}
+
+.graphs-empty-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.graphs-empty-subtitle {
+    font-size: 12px;
+    color: var(--text-muted);
+    max-width: 280px;
+}
+
+.graphs-count {
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.graphs-delete-all {
+    padding: 4px 10px;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.graphs-delete-all:hover {
+    color: var(--negative);
+    border-color: var(--negative);
+}
+
+.graphs-col-switch {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border-default);
+    border-radius: 4px;
+}
+
+.graphs-col-btn {
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-secondary);
+    background: none;
+    border: none;
+    border-radius: 3px;
+    padding: 3px 8px;
+    cursor: pointer;
+    font-family: monospace;
+}
+
+.graphs-col-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.graphs-col-btn.active {
+    background: var(--accent-primary);
+    color: var(--bg-surface);
+}
+
+@media (max-width: 900px) {
+    .pinned-graphs-grid {
+        grid-template-columns: 1fr;
+    }
+}

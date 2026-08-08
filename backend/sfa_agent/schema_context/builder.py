@@ -29,10 +29,12 @@ def build_schema_context(
     # Dedup: when the same table is re-selected (Phase 4), append once instead
     # of repeating its block.
     seen_tables: set[tuple[int, str]] = set()
+    hinted_mongo_tents: set[int] = set()
 
     for tent_id in sorted(schema.keys()):
         entry = schema[tent_id] if isinstance(schema.get(tent_id), dict) else {}
         db_label = _db_label(entry)
+        is_mongo = entry.get("db_type") == "mongodb"
         ranked = rank_tables_by_relevance(tent_tables(entry), query)
         for table in ranked:
             key = (tent_id, table["name"])
@@ -40,6 +42,9 @@ def build_schema_context(
                 continue
             seen_tables.add(key)
             block = _render_table_block(tent_id, table, db_label)
+            if is_mongo and tent_id not in hinted_mongo_tents:
+                block += "\n" + _MONGO_HINT
+                hinted_mongo_tents.add(tent_id)
             cost = _estimate_tokens(block)
             if used + cost > token_budget:
                 continue
@@ -104,8 +109,30 @@ def _db_label(entry: dict) -> str:
     return ""
 
 
+# Appended once per MongoDB tent so the model knows collections are reached via
+# run_sql's JSON contract (no SQL), and that aggregation for grouping/time-series
+# is available through a whitelisted pipeline.
+_MONGO_HINT = (
+    "  Mongo: query this collection with run_sql using a JSON query in 'sql': "
+    '{"collection": "<name>", "operation": "find|count|distinct|aggregate", '
+    '"filter": {...}, "limit": 100}. For grouping/time-series (e.g. monthly '
+    "averages) use operation \"aggregate\" with a \"pipeline\" list of "
+    "$match/$group/$sort/$project/$limit/$unwind stages; for distinct values use "
+    'operation "distinct" with a "key" field. Keep the $group "_id" a single '
+    "scalar (group by one field, or $project a scalar year/month field first "
+    "and group by that) so the chart labels stay readable."
+)
+
+
 def _strip_samples(column: str) -> str:
     return _SAMPLE_ANNOTATION_RE.sub("", column)
+
+
+def strip_sample_annotation(column: str) -> str:
+    """Strip the M14 sample-cell annotation from a cached column string, e.g.
+    ``"revenue (e.g., '15000')"`` -> ``"revenue"``. Used for display and for
+    matching user column selections against the cached schema."""
+    return _strip_samples(column)
 
 
 def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:

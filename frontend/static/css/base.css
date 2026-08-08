@@ -210,6 +210,8 @@ body {
 
 .card-text {
   color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .card-header {
@@ -221,8 +223,13 @@ body {
 
 .card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
   gap: 1.5rem;
+}
+
+/* Grid children must be allowed to shrink below their content width. */
+.card-grid > .card {
+  min-width: 0;
 }
 
 a {
@@ -375,13 +382,13 @@ body.nav-collapsed .nav-header-text {
 }
 
 .nav-section-label {
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--text-dim);
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--border-default);
-  margin-top: 5px;
+  height: 1px;
+  margin: 4px 8px;
+  padding: 0;
+  border: none;
+  background: var(--border-default);
+  font-size: 0;
+  overflow: hidden;
 }
 
 .nav-body a,
@@ -416,8 +423,7 @@ body.nav-collapsed .nav-header-text {
   flex-shrink: 0;
 }
 
-/* Collapsed: icon-only rail. Hide labels and section headers, show icons. */
-body.nav-collapsed .nav-section-label,
+/* Collapsed: icon-only rail. Hide labels, show icons. */
 body.nav-collapsed .nav-label {
   display: none;
 }
@@ -869,6 +875,7 @@ body.nav-collapsed .nav .notif-bell:hover::after {
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 20px;
 }
@@ -876,6 +883,7 @@ body.nav-collapsed .nav .notif-bell:hover::after {
 .page-title {
   color: var(--accent-primary);
   margin: 0;
+  min-width: 0;
 }
 
 .page-count {
@@ -903,7 +911,8 @@ body.nav-collapsed .nav .notif-bell:hover::after {
 }
 
 .simple-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   color: var(--text-primary);
   font-size: 14px;
@@ -923,6 +932,46 @@ body.nav-collapsed .nav .notif-bell:hover::after {
 
 .simple-table tr:hover {
   background-color: var(--bg-hover);
+}
+
+/* Tables keep their content width and the card scrolls when the window is
+   narrow, instead of the columns being crushed. */
+.card:has(> .simple-table) {
+  overflow-x: auto;
+}
+
+/* Row action buttons shared by the Models and Tents tables. */
+.actions-cell {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.action-btn {
+  background: none;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  border-radius: 3px;
+  padding: 2px 5px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+}
+
+.action-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+
+.action-btn.delete-btn {
+  border-color: var(--negative);
+  color: var(--negative);
+}
+
+.action-btn.delete-btn:hover {
+  border-color: var(--negative);
+  color: var(--bg-surface);
+  background-color: var(--negative);
 }
 
 .dt-cell {
@@ -1124,3 +1173,61 @@ label:has(~ textarea[required]):not(:has(> .required))::after {
   color: var(--negative);
   margin-left: 1px;
 }
+
+/* ── Responsive / small screens (shared across all pages) ─────────────── */
+
+/* Long words and values must wrap instead of pushing the page wider. */
+.card-text,
+.cell-truncate,
+.role-cell-col,
+.page-title,
+.notif-bell-item .nb-title,
+.notif-bell-item .nb-details {
+  overflow-wrap: anywhere;
+}
+
+/* Keep fixed-width popovers inside the viewport. */
+.notif-bell-dropdown {
+  max-width: calc(100vw - var(--nav-width) - 30px);
+}
+
+.toast {
+  max-width: calc(100vw - 60px);
+  min-width: 240px;
+}
+
+/* Tighten chrome padding on very small screens so content keeps room. */
+@media (max-width: 768px) {
+  .main {
+    padding: 12px;
+    margin: 6px;
+  }
+
+  .page-container {
+    padding: 12px;
+    margin: 6px;
+    max-width: calc(100% - 12px);
+  }
+
+  .modal-content {
+    width: 100%;
+    padding: 20px 16px;
+  }
+
+  .header-actions {
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .header-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .header-actions .page-count {
+    margin-left: 0;
+  }
+}
+

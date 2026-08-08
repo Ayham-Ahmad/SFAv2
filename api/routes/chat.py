@@ -1,9 +1,11 @@
 import json
 import time
 import asyncio
+import math
 import threading
 import tracemalloc
 from collections import Counter, deque
+import sentry_sdk
 from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, StreamingResponse
@@ -26,6 +28,7 @@ from backend.providers import DEEPSEEK_PROVIDER, ModelSpec
 from backend.providers.groq import QWN_MODELS
 from backend.providers.deepseek import DEFAULT_TIMEOUT as DEEPSEEK_TIMEOUT
 from backend.sfa_agent.pipeline import run_pipeline
+from backend.sfa_agent.schema_context import strip_sample_annotation
 from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
 from backend.utils.encryption import decrypt_local_llm_config
@@ -213,6 +216,19 @@ def _graph_is_empty(chart_data: dict) -> bool:
     return all(not (ds.get("values") or []) for ds in datasets)
 
 
+def _sanitize_jsonable(value):
+    """Replace non-finite floats (NaN/Infinity) with None so every SSE frame
+    stays valid JSON — `JSON.parse` in the browser rejects a NaN token and
+    silently drops the whole frame (charts, answers)."""
+    if isinstance(value, float):
+        return None if not math.isfinite(value) else value
+    if isinstance(value, dict):
+        return {k: _sanitize_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_jsonable(v) for v in value]
+    return value
+
+
 def _flatten_event(event_name: str, data: dict) -> dict:
     handler_map = {
         "session": {"type": "session", "session_id": data.get("session_id", ""), "query_echo": data.get("query_echo", "")},
@@ -275,6 +291,56 @@ async def chat_status(
         "active_count": active_count,
         "locked": total_count == 0 or active_count == 0,
     }
+
+
+@router.get("/schema-tree")
+async def chat_schema_tree(
+    current_user: User = Depends(get_current_active_user),
+    db: Session = Depends(get_db),
+):
+    """Tents -> tables -> columns for the chat schema helper drawer.
+
+    Mirrors exactly what the pipeline can see (active + connected tents, cached
+    schemas) so the drawer never shows a tent/table the agent could not use.
+    Column names are returned bare — the M14 `` (e.g., 'VALUE')`` sample
+    annotation is stripped for display and for matching user selections against
+    the cached schema.
+    """
+    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    connected = [t for t in tents if t.is_active and t.is_connected]
+    tree = []
+    for tent in connected:
+        raw = tent.cached_schema or {}
+        data = raw.get("data") if isinstance(raw, dict) and "data" in raw else raw
+        tables = data.get("tables", {}) if isinstance(data, dict) else {}
+        table_list = []
+        for name, info in tables.items():
+            if isinstance(info, dict):
+                columns = info.get("columns") or []
+                row_count = info.get("row_count")
+            elif isinstance(info, list):
+                columns = info
+                row_count = None
+            else:
+                columns = []
+                row_count = None
+            if isinstance(columns, list):
+                columns = [
+                    strip_sample_annotation(c) if isinstance(c, str) else c
+                    for c in columns
+                ]
+            table_list.append({
+                "name": name,
+                "row_count": row_count,
+                "columns": columns,
+            })
+        tree.append({
+            "tent_id": tent.db_id,
+            "tent_name": tent.db_name,
+            "db_type": tent.db_type,
+            "tables": table_list,
+        })
+    return {"tents": tree}
 
 
 @router.post("")
@@ -408,6 +474,8 @@ async def chat_endpoint(
     async def generate():
         pipeline_task = None
         event_bus_sub = event_bus.subscribe()
+        sentry_sdk.set_context("chat", {"session_id": session.session_id, "company_id": company.company_id})
+        sentry_sdk.set_user({"id": str(current_user.user_id)})
         try:
             event_log.append({"type": "user_message", "message": payload.message})
 
@@ -464,6 +532,7 @@ async def chat_endpoint(
                         session_id=str(session.session_id),
                         stop_check=_check_stop,
                         model_factory=model_factory,
+                        selection=payload.selection,
                     )
                 )
 
@@ -501,7 +570,7 @@ async def chat_endpoint(
                 tag = _build_tracking_tag(ev, data, flat)
                 if tag:
                     tag_queue.append(tag)
-                    yield f"data: {json.dumps({'type': 'tracking', 'tag': tag})}\n\n"
+                    yield f"data: {json.dumps(_sanitize_jsonable({'type': 'tracking', 'tag': tag}))}\n\n"
 
                 if ev == "tool_call":
                     tool = data.get("tool", "")
@@ -524,9 +593,9 @@ async def chat_endpoint(
                         flat["meta"]["citations"] = data["citations"]
                     if data.get("degraded"):
                         answer_degraded = True
-                    yield f"data: {json.dumps(flat)}\n\n"
+                    yield f"data: {json.dumps(_sanitize_jsonable(flat))}\n\n"
                 else:
-                    yield f"data: {json.dumps(flat)}\n\n"
+                    yield f"data: {json.dumps(_sanitize_jsonable(flat))}\n\n"
 
                 if _should_check_stop() and await _check_stop():
                     stopped = True
@@ -548,6 +617,7 @@ async def chat_endpoint(
             return
         except Exception as e:
             logger.exception("chat.error | session=%s", session.session_id)
+            sentry_sdk.capture_exception(e)
             yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': 'The pipeline failed. Please try again.'})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         finally:

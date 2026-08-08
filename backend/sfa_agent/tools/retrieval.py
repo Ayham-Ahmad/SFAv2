@@ -24,6 +24,21 @@ async def execute_retrieval(
     async def run_one(i: int, q: dict) -> dict:
         tent_id = q["tent_id"]
         raw_sql = q["sql"]
+        # Hard tenant isolation: schema_cache only ever holds THIS company's
+        # connected+active tents (built per-company in chat.py). Any tent_id
+        # outside it is another company's database, so reject unconditionally —
+        # whatever the agent emitted — before anything reaches the DB seam.
+        if tent_id not in schema_cache:
+            valid = sorted(schema_cache)
+            return {
+                "query_index": i,
+                "error": (
+                    f"Query rejected: tent {tent_id} is not one of this company's "
+                    f"connected databases. Available database IDs: {valid}. "
+                    "Re-run run_sql with one of these tent_ids."
+                ),
+                "fixes_applied": [],
+            }
         # Bound the query to the tents the pipeline actually selected. Without
         # this gate a hallucinated tent_id (e.g. 1 instead of the real 4) sails
         # through the allowlist lookup — allowed_tables.get() returns None for
@@ -122,7 +137,7 @@ def _parse_mongo_query(i: int, tent_id: int, raw: str) -> dict:
 
     Returns ``{"query": {...}}`` on success or ``{"error": str}`` when the
     field is not valid JSON shaped like the Mongo contract
-    (``collection``/``operation``/``filter``/``limit``).
+    (``collection``/``operation``/``filter``/``limit``/``pipeline``).
     """
     try:
         parsed = json.loads(raw)
@@ -131,7 +146,8 @@ def _parse_mongo_query(i: int, tent_id: int, raw: str) -> dict:
             "error": (
                 f"Tent {tent_id} is a MongoDB source; MongoDB does not speak SQL. "
                 "For a MongoDB tent, the 'sql' field must be a JSON Mongo query like "
-                '{"collection": "...", "operation": "find|count", "filter": {...}, "limit": 20} '
+                '{"collection": "...", "operation": "find|count|distinct|aggregate", '
+                '"filter": {...}, "limit": 20, "pipeline": [...]} '
                 f"but got non-JSON: {str(raw)[:100]!r}"
             )
         }

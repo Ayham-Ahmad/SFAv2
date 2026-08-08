@@ -2,6 +2,8 @@ import sqlite3
 import os
 from typing import Dict, Any
 
+import sentry_sdk
+
 from .base import BaseDataManager
 from ..utils.responses import create_response
 from api.config import settings
@@ -35,7 +37,8 @@ class SQLiteManager(BaseDataManager):
 
             self.is_connected = True
             return True
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             self.is_connected = False
             return False
 
@@ -64,6 +67,7 @@ class SQLiteManager(BaseDataManager):
                 data={"tables": tables},
             )
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="SQLite Connection Error", error=str(e)
             )
@@ -113,6 +117,7 @@ class SQLiteManager(BaseDataManager):
                 },
             )
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="SQLite Schema Error", error=str(e)
             )
@@ -149,6 +154,7 @@ class SQLiteManager(BaseDataManager):
                 },
             )
         except Exception as e:
+            sentry_sdk.capture_exception(e)
             return create_response(
                 success=False, message="Query Execution Failed", error=str(e)
             )

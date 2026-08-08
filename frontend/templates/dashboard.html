@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - SFA{% endblock %}
+
+{% block sheet %}
+<link rel="stylesheet" href="/static/css/company_dashboard.css">
+{% endblock %}
+
+{% block main %}
+<div class="dashboard-layout">
+    <section class="dashboard-section">
+        <div class="dashboard-section-header">
+            <span class="dashboard-section-title">Pinned Graphs</span>
+            <span class="dashboard-section-subtitle">Company-wide charts updated live</span>
+        </div>
+        <div class="pinned-graphs-grid" id="pinned_graphs_container">
+            <div class="graphs-empty">
+                <div class="graphs-empty-title">Loading pinned graphs...</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="dashboard-section">
+        <div class="dashboard-section-header">
+            <span class="dashboard-section-title">Visualizations</span>
+            <div class="dashboard-section-actions">
+                <span class="graphs-count" id="graphs_count"></span>
+                <div class="graphs-col-switch" data-tooltip="Graphs per row">
+                    <button class="graphs-col-btn active" data-cols="1" title="1 per row">1</button>
+                    <button class="graphs-col-btn" data-cols="2" title="2 per row">2</button>
+                    <button class="graphs-col-btn" data-cols="3" title="3 per row">3</button>
+                    <button class="graphs-col-btn" data-cols="4" title="4 per row">4</button>
+                </div>
+                <button class="graphs-delete-all" id="graphs_delete_all" data-tooltip="Delete all graphs">Delete all</button>
+            </div>
+        </div>
+        <div class="graphs-container" id="graphs_container">
+            <div class="graphs-empty" id="graphs_empty">
+                <div class="graphs-empty-title">No graphs yet</div>
+                <div class="graphs-empty-subtitle">
+                    Ask a question on the Analytics page that requires data visualization
+                </div>
+            </div>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block script %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script type="module" src="/static/js/company_dashboard.js"></script>
+{% endblock %}

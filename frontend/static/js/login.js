@@ -81,7 +81,7 @@ async function login() {
             window.location.href = "/super-admin/dashboard";
         }
         else {
-            window.location.href = "/analytics";
+            window.location.href = "/company/dashboard";
         }
     }
     catch (e) {

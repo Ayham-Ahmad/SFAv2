@@ -3,6 +3,7 @@ import base64
 import os
 from typing import Dict, List
 
+import sentry_sdk
 from cryptography.fernet import Fernet, InvalidToken
 
 from api.config import settings
@@ -82,8 +83,10 @@ def decrypt_config(encrypted_data: str) -> Dict:
             return json.loads(decrypted_bytes.decode())
         except InvalidToken:
             continue
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             continue
+    sentry_sdk.capture_exception(InvalidToken("Could not decrypt with any configured key (current or legacy)."))
     raise InvalidToken("Could not decrypt with any configured key (current or legacy).")
 
 def encrypt_secret(value: str) -> str:

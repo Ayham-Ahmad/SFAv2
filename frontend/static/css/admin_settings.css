@@ -10,6 +10,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .settings-card-header .settings-card-title {
@@ -55,6 +57,7 @@
 .settings-card-footer {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 15px;
   padding-top: 15px;
@@ -204,6 +207,54 @@
   gap: 8px;
   cursor: pointer;
   font-size: 14px;
+}
+
+.graph-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.graph-section {
+  border-top: 1px dashed var(--border-default);
+  padding-top: 12px;
+}
+
+.graph-section:first-child {
+  border-top: none;
+  padding-top: 0;
+}
+
+.graph-section-title {
+  margin: 0 0 10px 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-primary);
+}
+
+.graph-style-options {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+
+.graph-check-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.graph-check-label input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
 }
 
 .toggle-label input[type="checkbox"] {

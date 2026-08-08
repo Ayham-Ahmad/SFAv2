@@ -89,12 +89,18 @@ class GraphType(str, Enum):
     LINE = "line"
     PIE = "pie"
     AREA = "area"
+    DOUGHNUT = "doughnut"
+    RADAR = "radar"
+    SCATTER = "scatter"
+    POLARAREA = "polararea"
 
 class MetricFormat(str, Enum):
     TEXT = "text"
     CURRENCY = "currency"
     PERCENT = "percent"
     NUMBER = "number"
+    COMPACT = "compact"
+    DATE = "date"
 
 FORBIDDEN_KEYWORDS = [
     "DROP", "DELETE", "INSERT", "UPDATE", "ALTER", "TRUNCATE", 

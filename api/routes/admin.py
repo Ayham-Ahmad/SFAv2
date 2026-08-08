@@ -136,6 +136,7 @@ async def test_local_llm(
     except httpx.TimeoutException:
         return create_response(False, f"Connection to {base_url} timed out.")
     except Exception as e:
+        sentry_sdk.capture_exception(e)
         return create_response(False, f"Error: {str(e)}")
 
 # --- USER MANAGEMENT ---

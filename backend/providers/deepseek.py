@@ -36,6 +36,15 @@ _JSON_FIELD_GUARD = (
     "others: {keys}. Missing, misspelled, or extra keys are rejected."
 )
 
+# DeepSeek's API rejects ``max_tokens`` above 8192. Formatter/verifier windows
+# are sized for Groq gpt-oss (up to 16K), and a DeepSeek model can become the
+# classification tier, so every DeepSeek request is clamped to this ceiling.
+DEEPSEEK_MAX_OUTPUT_TOKENS = 8192
+
+
+def clamp_max_output_tokens(max_tokens: int) -> int:
+    return min(int(max_tokens), DEEPSEEK_MAX_OUTPUT_TOKENS)
+
 
 def resolve_reasoning_effort(model_id: str, effort: str) -> str:
     """Map a SFA effort level (low/medium/high) to a deepseek-v4-* value.
@@ -138,7 +147,7 @@ class DeepSeekProvider:
             "model": model_id,
             "base_url": self.resolve_base_url(spec),
             "timeout": spec.timeout or DEFAULT_TIMEOUT,
-            "max_tokens": max_tokens,
+            "max_tokens": clamp_max_output_tokens(max_tokens),
             "extra_body": self._extra_body(spec, thinking=thinking),
         }
         if thinking:
@@ -169,7 +178,7 @@ class DeepSeekProvider:
             "model": model_id,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": clamp_max_output_tokens(max_tokens),
             "response_format": {"type": "json_object"},
             "extra_body": self._extra_body(spec, thinking=thinking),
         }
@@ -198,7 +207,7 @@ class DeepSeekProvider:
             "model": model_id,
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": clamp_max_output_tokens(max_tokens),
             "extra_body": self._extra_body(spec, thinking=thinking),
         }
         if tools is not None:

@@ -13,10 +13,20 @@ export interface UserOut {
 export interface GraphConfig {
   graph_type: string;
   title: string | null;
+  tent_id: number | null;
+  table: string | null;
   x_column: string | null;
   x_format: string;
+  x_every_n: number | null;
   y_column: string | null;
   y_format: string;
+  y2_columns: string[] | null;
+  y2_format: string;
+  x2_column: string | null;
+  x2_format: string;
+  x2_every_n: number | null;
+  horizontal: boolean | null;
+  stacked: boolean | null;
   data_range_mode: string | null;
   data_range_limit: number | null;
 }
@@ -104,6 +114,7 @@ export interface ChartAxisLabels {
   y2?: string;
   x2?: string;
   x2_labels?: string[];
+  x2_values?: string[];
 }
 
 export interface ChartOptions {
@@ -113,6 +124,8 @@ export interface ChartOptions {
   horizontal?: boolean;
   show_donut?: boolean;
   stacked?: boolean;
+  x_every_n?: number;
+  formats?: { x?: string; y?: string; y2?: string; x2?: string };
 }
 
 export interface ChartProvenance {
@@ -124,7 +137,7 @@ export interface ChartProvenance {
 }
 
 export interface ChartConfig {
-  graph_id?: number;
+  graph_id?: number | string;
   chart_type: string;
   title?: string;
   description?: string;
@@ -133,6 +146,11 @@ export interface ChartConfig {
   axis_labels?: ChartAxisLabels;
   options?: ChartOptions;
   provenance?: ChartProvenance;
+}
+
+export interface PinnedGraph extends ChartConfig {
+  state: "ok" | "not configured" | "error";
+  message?: string;
 }
 
 export interface StepCounts {
@@ -186,6 +204,7 @@ export interface ChatStreamEvent {
   verified?: boolean;
   title?: string;
   tag?: TrackingTag;
+  label?: string;
   chart_config?: ChartConfig;
   graphs?: ChartConfig[];
   meta?: AnswerMeta;
@@ -201,7 +220,27 @@ export interface ChatStreamEvent {
   axis_labels?: ChartAxisLabels;
   options?: ChartOptions;
   provenance?: ChartProvenance;
+  specialist?: string;
   [key: string]: unknown;
+}
+
+export interface SchemaSelection {
+  tent_ids: number[] | null;
+  tables: Record<number, string[]> | null;
+  columns: Record<number, Record<string, string[]>> | null;
+}
+
+export interface SchemaTable {
+  name: string;
+  row_count: number | null;
+  columns: string[];
+}
+
+export interface SchemaTent {
+  tent_id: number;
+  tent_name: string;
+  db_type: string;
+  tables: SchemaTable[];
 }
 
 export const MANAGER_LIMITS: Record<string, number> = {

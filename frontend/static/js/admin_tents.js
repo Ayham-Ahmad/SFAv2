@@ -1,4 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell } from "./base.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell, } from "./base.js";
 import { PLAN_LIMITS } from "./types.js";
 let databasesLimit = 1;
 let databasesCount = 0;
@@ -55,7 +55,11 @@ typeSelect?.addEventListener("change", () => {
 async function uploadTentFile(file, dbType) {
     const form = new FormData();
     form.append("file", file);
-    const result = await fetchJSON(`/api/tents/upload?db_type=${encodeURIComponent(dbType)}`, { method: "POST", body: form, toastErrors: false });
+    const result = await fetchJSON(`/api/tents/upload?db_type=${encodeURIComponent(dbType)}`, {
+        method: "POST",
+        body: form,
+        toastErrors: false,
+    });
     if (!result.success || !result.data?.path) {
         throw new Error(result.message || "Upload failed.");
     }
@@ -114,7 +118,8 @@ function buildConnectionConfig() {
             PORT: parseInt(document.getElementById("tent_port")?.value.trim() || "3306", 10),
             DATABASE: document.getElementById("tent_database")?.value.trim() || "",
             USER: document.getElementById("tent_user")?.value.trim() || "",
-            PASSWORD: document.getElementById("tent_password")?.value || "",
+            PASSWORD: document.getElementById("tent_password")?.value ||
+                "",
             CHARSET: document.getElementById("tent_charset")?.value.trim() || "utf8mb4",
             CONNECT_TIMEOUT: parseInt(document.getElementById("tent_connect_timeout")?.value.trim() || "10", 10),
         };
@@ -125,8 +130,10 @@ function buildConnectionConfig() {
             PORT: parseInt(document.getElementById("tent_pg_port")?.value.trim() || "5432", 10),
             DATABASE: document.getElementById("tent_pg_database")?.value.trim() || "",
             USER: document.getElementById("tent_pg_user")?.value.trim() || "",
-            PASSWORD: document.getElementById("tent_pg_password")?.value || "",
-            SSL_MODE: document.getElementById("tent_pg_ssl_mode")?.value || "prefer",
+            PASSWORD: document.getElementById("tent_pg_password")
+                ?.value || "",
+            SSL_MODE: document.getElementById("tent_pg_ssl_mode")
+                ?.value || "prefer",
         };
     }
     if (type === "sqlite") {
@@ -138,7 +145,8 @@ function buildConnectionConfig() {
     if (type === "csv") {
         return {
             PATH: uploadedPathFor("csv"),
-            DELIMITER: document.getElementById("tent_csv_delimiter")?.value || ",",
+            DELIMITER: document.getElementById("tent_csv_delimiter")
+                ?.value || ",",
             ENCODING: document.getElementById("tent_csv_encoding")?.value.trim() || "utf-8",
         };
     }
@@ -192,7 +200,11 @@ function getFormData() {
             return null;
         }
     }
-    return { db_name: dbName, db_type: dbType, connection_config: buildConnectionConfig() };
+    return {
+        db_name: dbName,
+        db_type: dbType,
+        connection_config: buildConnectionConfig(),
+    };
 }
 testBtn?.addEventListener("click", async () => {
     const data = getFormData();
@@ -226,7 +238,11 @@ async function handleSubmit(e) {
         submitBtn.textContent = "Adding...";
     }
     try {
-        const created = await fetchJSON("/api/tents/", { method: "POST", body: data, toastErrors: false });
+        const created = await fetchJSON("/api/tents/", {
+            method: "POST",
+            body: data,
+            toastErrors: false,
+        });
         // CSV conversion runs in the background, so the modal closes right away
         // and the new row shows "Converting..." until the import finishes.
         closeModal();
@@ -266,7 +282,10 @@ refreshAllBtn?.addEventListener("click", async () => {
         dot.dataset.tip = "Checking...";
     });
     try {
-        const data = await fetchJSON("/api/tents/check-all", { method: "POST", toastErrors: false });
+        const data = await fetchJSON("/api/tents/check-all", {
+            method: "POST",
+            toastErrors: false,
+        });
         for (const r of data.results) {
             updateConnStatus(r.db_id, r.is_connected);
         }
@@ -299,7 +318,11 @@ editForm?.addEventListener("submit", async (e) => {
     if (!id || !name)
         return;
     try {
-        await fetchJSON(`/api/tents/${id}`, { method: "PATCH", body: { db_name: name }, toastErrors: false });
+        await fetchJSON(`/api/tents/${id}`, {
+            method: "PATCH",
+            body: { db_name: name },
+            toastErrors: false,
+        });
         showToast("Database renamed.", "success");
         closeEditModal();
         updateRowName(id, name);
@@ -336,7 +359,9 @@ async function loadTents(silent = false) {
         return;
     tableBody.innerHTML = "<tr><td colspan='9'>Loading...</td></tr>";
     try {
-        const tents = await fetchJSON("/api/tents/", { toastErrors: false });
+        const tents = await fetchJSON("/api/tents/", {
+            toastErrors: false,
+        });
         renderTents(tents);
     }
     catch (e) {
@@ -360,7 +385,9 @@ function startConversionPoll() {
     stopConversionPoll();
     conversionPollId = window.setTimeout(async () => {
         try {
-            const tents = await fetchJSON("/api/tents/", { toastErrors: false });
+            const tents = await fetchJSON("/api/tents/", {
+                toastErrors: false,
+            });
             renderTents(tents);
         }
         catch {
@@ -374,8 +401,7 @@ function renderTents(tents) {
     tents.sort((a, b) => a.db_id - b.db_id);
     tableBody.innerHTML = "";
     if (tents.length === 0) {
-        tableBody.innerHTML =
-            "<tr><td colspan='9'>No databases found.</td></tr>";
+        tableBody.innerHTML = "<tr><td colspan='9'>No databases found.</td></tr>";
         return;
     }
     for (let i = 0; i < tents.length; i++) {
@@ -402,7 +428,7 @@ function renderTents(tents) {
         }
         else {
             const canToggle = tent.is_connected;
-            statusCell = `<button class="toggle-btn" data-id="${tent.db_id}" data-active="${tent.is_active}" ${canToggle ? "" : "disabled title=\"Cannot activate — database is unreachable\""}>
+            statusCell = `<button class="toggle-btn" data-id="${tent.db_id}" data-active="${tent.is_active}" ${canToggle ? "" : 'disabled title="Cannot activate — database is unreachable"'}>
            <span class="status-label ${tent.is_active ? "active" : "inactive"}">${tent.is_active ? "Active" : "Inactive"}</span>
          </button>`;
         }
@@ -442,7 +468,10 @@ function renderTents(tents) {
             const tentId = Number(btn.dataset.id);
             confirmDoubleAction("Remove this database?", async () => {
                 try {
-                    await fetchJSON(`/api/tents/${tentId}`, { method: "DELETE", toastErrors: false });
+                    await fetchJSON(`/api/tents/${tentId}`, {
+                        method: "DELETE",
+                        toastErrors: false,
+                    });
                     showToast("Database removed.", "success");
                     await loadCompany();
                     loadTents();
@@ -453,13 +482,18 @@ function renderTents(tents) {
             });
         });
     });
-    tableBody.querySelectorAll(".refresh-schema-btn").forEach((btn) => {
+    tableBody
+        .querySelectorAll(".refresh-schema-btn")
+        .forEach((btn) => {
         btn.addEventListener("click", async () => {
             const id = btn.dataset.id;
             btn.textContent = "⟳";
             btn.disabled = true;
             try {
-                await fetchJSON(`/api/tents/${id}/refresh-schema`, { method: "POST", toastErrors: false });
+                await fetchJSON(`/api/tents/${id}/refresh-schema`, {
+                    method: "POST",
+                    toastErrors: false,
+                });
                 showToast("Schema refreshed successfully.", "success");
             }
             catch (e) {
@@ -471,7 +505,9 @@ function renderTents(tents) {
             }
         });
     });
-    tableBody.querySelectorAll(".update-file-btn").forEach((btn) => {
+    tableBody
+        .querySelectorAll(".update-file-btn")
+        .forEach((btn) => {
         btn.addEventListener("click", () => {
             const tentId = Number(btn.dataset.id);
             const fileInput = document.createElement("input");
@@ -489,7 +525,11 @@ function renderTents(tents) {
                 try {
                     const form = new FormData();
                     form.append("file", file);
-                    await fetchJSON(`/api/tents/${tentId}/replace-file`, { method: "POST", body: form, toastErrors: false });
+                    await fetchJSON(`/api/tents/${tentId}/replace-file`, {
+                        method: "POST",
+                        body: form,
+                        toastErrors: false,
+                    });
                     showToast("Database file updated successfully.", "success");
                     await loadCompany();
                     loadTents();
@@ -505,21 +545,29 @@ function renderTents(tents) {
             fileInput.click();
         });
     });
-    tableBody.querySelectorAll(".edit-name-btn").forEach((btn) => {
+    tableBody
+        .querySelectorAll(".edit-name-btn")
+        .forEach((btn) => {
         btn.addEventListener("click", () => {
             const id = Number(btn.dataset.id);
             const name = btn.dataset.name || "";
             openEditModal(id, name, btn);
         });
     });
-    tableBody.querySelectorAll(".toggle-btn").forEach((btn) => {
+    tableBody
+        .querySelectorAll(".toggle-btn")
+        .forEach((btn) => {
         btn.addEventListener("click", async () => {
             if (btn.disabled)
                 return;
             const tentId = Number(btn.dataset.id);
             const isActive = btn.dataset.active === "true";
             try {
-                await fetchJSON(`/api/tents/${tentId}`, { method: "PATCH", body: { is_active: !isActive }, toastErrors: false });
+                await fetchJSON(`/api/tents/${tentId}`, {
+                    method: "PATCH",
+                    body: { is_active: !isActive },
+                    toastErrors: false,
+                });
                 showToast(isActive ? "Database deactivated." : "Database activated.", "success");
                 updateRowToggle(tentId, !isActive);
                 await loadCompany();
@@ -558,7 +606,9 @@ function updateConnStatus(dbId, connected) {
     const refresh = document.querySelector(`.refresh-schema-btn[data-id="${dbId}"]`);
     if (refresh) {
         refresh.disabled = !connected;
-        refresh.title = connected ? "Refresh schema" : "Cannot refresh — database is unreachable";
+        refresh.title = connected
+            ? "Refresh schema"
+            : "Cannot refresh — database is unreachable";
     }
 }
 function updateRowName(tentId, newName) {

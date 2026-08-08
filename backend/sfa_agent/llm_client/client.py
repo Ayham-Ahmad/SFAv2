@@ -439,8 +439,8 @@ class LLMClient:
                             # output back so the model can repair it, bounded by the
                             # same corrective budget as a provider 400.
                             logger.warning(
-                                "llm.validation_failed | model=%s | attempt=%d/%d | feeding back invalid JSON",
-                                model, attempt, MAX_CORRECTIVE_RETRIES,
+                                "llm.validation_failed | model=%s | attempt=%d/%d | feeding back invalid JSON | reason=%s",
+                                model, attempt, MAX_CORRECTIVE_RETRIES, ve,
                             )
                             messages.append({
                                 "role": "user",

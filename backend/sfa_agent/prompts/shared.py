@@ -45,6 +45,30 @@ LOOP_RULES = """## Rules
 - If a query's granularity is wrong (e.g. quarterly when you need monthly), run
   exactly ONE corrective aggregation query and use its index from then on.
 - Do not call make_chart before a run_sql result exists in this conversation.
+- `source_query_index` / `source_query_indices` are positions in the FULL list
+  of tool results this run: EVERY result counts (run_sql, fetch_market_data,
+  calculate, and failed results too), in the order they were returned — 0 is the
+  first result, 1 the second, etc. Count the positions from the tool outputs you
+  actually received; never assume the index is the call number or that a
+  comparison's sources are the first two results.
+- To compare two different databases on ONE chart, query each database in its
+  own run_sql call (one tent_id per call), then pass the DISTINCT indices of
+  those two results to make_chart's source_query_indices. Each index must point
+  at a different result containing the chart's columns — two indices that
+  resolve to the same result are a chart error, not a comparison.
+- When a query result reports it was capped/truncated, the rows you see are a
+  partial sample — never chart that as "the whole period" or claim a window from
+  it. Re-query with a WHERE window (the SAME window for every series you
+  compare) or aggregate, so the result covers exactly the window you will
+  describe.
+- When comparing two series on one chart, both must share the same date window;
+  if their values differ by orders of magnitude (e.g. AAPL ~$250 vs GOOGL
+  ~$3,000 pre-split, or split-adjusted vs unadjusted prices), index both to a
+  common base (100 at window start) with calculate or chart the percentage
+  change — never mix adjusted and unadjusted prices on one raw axis.
+- Never claim a table covers a limited period, that two series do not overlap,
+  or that data "does not exist" unless a retrieved result proves it. If a range
+  is unclear, run one MIN/MAX date query to establish it instead of assuming.
 - Every make_chart call MUST include a `description`: a 1-2 sentence caption a
   non-technical reader can understand (what the chart shows and the takeaway).
 - Do not call search_knowledge for simple numeric lookups.

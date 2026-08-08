@@ -1,7 +1,9 @@
 import json
 import asyncio
 import logging
+from datetime import date, datetime, time
 import pandas as pd
+import sentry_sdk
 from sqlalchemy.orm import Session
 
 from api.config import settings
@@ -78,7 +80,7 @@ class AgentDataMining:
             raise RuntimeError(msg)
         return _rows_to_dataframe(response.get("data", {}))
 
-    async def execute_mongo(self, tent_id: int, query: str) -> pd.DataFrame:
+    async def execute_mongo(self, tent_id: int, query: str) -> tuple[pd.DataFrame, bool]:
         tent = self._get_owned_tent(tent_id)
         if tent.db_type != DatabaseType.MONGODB:
             raise RuntimeError(
@@ -89,12 +91,16 @@ class AgentDataMining:
         if not response.get("success"):
             msg = response.get("error") or response.get("message") or "query failed"
             raise RuntimeError(msg)
-        return _rows_to_dataframe(response.get("data", {}))
+        data = response.get("data", {})
+        truncated = bool(data.get("truncated")) if isinstance(data, dict) else False
+        return _rows_to_dataframe(data), truncated
 
     async def get_schema(self, tent_id: int) -> dict:
-        tent = TentCRUD.get_by_id(self._db, tent_id)
-        if not tent:
-            return {}
+        # Ownership is enforced here too (not just execute_sql/execute_mongo):
+        # get_schema is part of the DataMiningClient seam, so a hallucinated
+        # cross-company tent_id must never be able to read another company's
+        # schema through any path.
+        tent = self._get_owned_tent(tent_id)
         raw = tent.cached_schema or {}
         data = raw.get("data") if isinstance(raw, dict) and "data" in raw else raw
         tables = data.get("tables", {}) if isinstance(data, dict) else {}
@@ -120,12 +126,59 @@ def _has_leading_zero(values) -> bool:
     return False
 
 
+def _contains_datetime(values) -> bool:
+    """True when a column holds date/time values.
+
+    pandas' pd.to_numeric coerces datetime/Timestamp cells into epoch
+    microseconds (1980-12-08 -> 345081600000000), which corrupted chart x-axis
+    labels. Date/time columns must never be numeric-coerced — they stay as
+    readable date labels.
+    """
+    for v in values:
+        if isinstance(v, (datetime, date, pd.Timestamp)):
+            return True
+    return False
+
+
+def _flatten_dict_cells(df: pd.DataFrame) -> pd.DataFrame:
+    """Expand object columns whose values are all dicts of scalars into one flat
+    column per key.
+
+    MongoDB aggregation groups by a compound ``_id`` (e.g. ``{"year", "month",
+    "symbol"}``), which pandas keeps as a dict column. Flattening turns it into
+    ``year`` / ``month`` / ``symbol`` scalar columns so the model can chart clean
+    labels and the numeric verifier can work on real values. SQL results never
+    contain dicts, so this is a no-op for them.
+    """
+    for col in list(df.columns):
+        non_null = [v for v in df[col] if v is not None]
+        if not non_null or not all(isinstance(v, dict) for v in non_null):
+            continue
+        keys = [
+            k
+            for v in non_null
+            for k, val in v.items()
+            if not isinstance(val, (dict, list))
+        ]
+        if not keys:
+            continue
+        for key in dict.fromkeys(keys):
+            if key in df.columns:
+                continue
+            df[key] = df[col].apply(
+                lambda cell, k=key: cell.get(k) if isinstance(cell, dict) else None
+            )
+        df = df.drop(columns=[col])
+    return df
+
+
 def _rows_to_dataframe(payload: dict) -> pd.DataFrame:
     rows = payload.get("rows", [])
     columns = payload.get("columns", [])
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows, columns=columns)
+    df = _flatten_dict_cells(df)
     for col in df.columns:
         non_null = df[col].dropna()
         if non_null.empty:
@@ -134,15 +187,22 @@ def _rows_to_dataframe(payload: dict) -> pd.DataFrame:
             continue
         if _has_leading_zero(non_null):
             continue
+        if _contains_datetime(non_null):
+            continue
         try:
             converted = pd.to_numeric(non_null, errors="coerce")
             numeric_ratio = converted.notna().mean()
             if numeric_ratio >= 0.9 and not converted.isna().all():
                 df[col] = pd.to_numeric(df[col], errors="coerce")
-        except Exception:
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
             pass
     numeric_cols = df.select_dtypes(include=["number"]).columns
     df[numeric_cols] = df[numeric_cols].round(6)
+    for col in df.select_dtypes(include=["datetime64"]).columns:
+        ts = df[col].dt
+        fmt = "%Y-%m-%d %H:%M:%S" if (ts.time != time(0, 0)).any() else "%Y-%m-%d"
+        df[col] = ts.strftime(fmt)
     return df
 
 

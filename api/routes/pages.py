@@ -25,7 +25,25 @@ async def root():
     return RedirectResponse(url="/login")
 
 
+@router.get("/forgot-password", response_class=HTMLResponse)
+async def forgot_password_page(request: Request):
+    return _page(request, "forgot_password.html")
+
+
+@router.get("/reset-password", response_class=HTMLResponse)
+async def reset_password_page(request: Request):
+    return _page(request, "reset_password.html")
+
+
 # ── Shared (all authenticated roles) ─────────────────────────────────────────
+
+@router.get("/company/dashboard", response_class=HTMLResponse)
+async def company_dashboard(
+    request: Request,
+    current_user: User = Depends(get_current_active_user)
+):
+    return _page(request, "dashboard.html")
+
 
 @router.get("/analytics", response_class=HTMLResponse)
 async def analytics_page(

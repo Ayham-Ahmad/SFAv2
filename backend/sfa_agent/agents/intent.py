@@ -1,5 +1,5 @@
 from ..llm_client import LLMClient
-from ..contracts import Intent, Complexity, IntentResult
+from ..contracts import Intent, Complexity, Specialist, IntentResult
 from .base import run_structured
 
 GUARD_PROMPT = (
@@ -26,7 +26,23 @@ GUARD_PROMPT = (
     "graphs, visualizations, or advisory context. If the user asks to 'show', "
     "'display', or 'create' a chart/graph/plot/visualization, or to enumerate "
     "data across several databases/tables, use ANALYSIS.\n\n"
-    "For GREETING or IRRELEVANT, set complexity to NONE and provide a "
+    "If FINANCIAL, also choose the specialist — the team member best suited to "
+    "the request:\n"
+    "- MARKET: market/stock questions — share prices, ticker symbols (e.g. "
+    "AAPL, MSFT, GOOGL), market cap, trading volume, exchange rates, currency "
+    "conversion, or comparing the company's data against market conditions. "
+    "Any request naming a stock ticker is MARKET.\n"
+    "- RISK: risk assessment — volatility, drawdown, downside, debt, leverage, "
+    "liquidity, concentration, or worst-case scenarios. Any request that "
+    "explicitly asks about risk, danger, or downside is RISK.\n"
+    "- NEWS: context beyond the numbers — macro outlook, compliance, strategy, "
+    "external events, or 'what's happening / why' explanations.\n"
+    "- REPORTING: the primary goal is producing a summary, dashboard, review, "
+    "or structured report of the data.\n"
+    "- FUNDAMENTAL: everything else — analyzing the company's own financials "
+    "(revenue, costs, margins, growth) from its connected databases.\n\n"
+    "For GREETING or IRRELEVANT, set complexity to NONE, set specialist to "
+    "null (it is only meaningful for FINANCIAL requests), and provide a "
     "polite canned_response."
 )
 
@@ -43,6 +59,7 @@ async def run_intent(client: LLMClient, query: str) -> IntentResult:
     return IntentResult(
         intent=Intent.IRRELEVANT,
         complexity=Complexity.NONE,
+        specialist=Specialist.FUNDAMENTAL,
         confidence=0.0,
         canned_response="I can't help with that. I'm here to answer questions about your own connected business data — try asking about your revenue, costs, or any of the numbers in your databases.",
     )

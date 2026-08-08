@@ -1,11 +1,17 @@
+.header-actions {
+  justify-content: space-between;
+}
+
+/* Team table. */
 #team_table {
   table-layout: fixed;
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
 }
 
 #team_table th:nth-child(1) { width: 48px; }
-#team_table th:nth-child(2) { width: 18%; }
-#team_table th:nth-child(3) { width: 20%; }
+#team_table th:nth-child(2) { width: 140px; }
+#team_table th:nth-child(3) { width: 180px; }
 #team_table th:nth-child(4) { width: 80px; }
 #team_table th:nth-child(5) { width: 140px; }
 #team_table th:nth-child(6) { width: 100px; }
@@ -22,8 +28,4 @@
 #team_table td:nth-child(6),
 #team_table td:nth-child(7) {
   overflow: visible;
-}
-
-.header-actions {
-  justify-content: space-between;
 }
