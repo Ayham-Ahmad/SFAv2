@@ -14,9 +14,9 @@ from backend.utils.responses import create_response
 from backend.utils.encryption import decrypt_config
 from ..constants import DatabaseType, PLAN_LIMITS, CompanyPlan
 from ..config import settings
-from ..deps import get_db, get_current_active_user, check_admin_access, check_super_admin_access
+from ..deps import get_db, check_admin_access
 from ..database.models import User
-from ..database.schemas import TentCreate, TentOut, TentUpdate, DatabaseQueryRequest, CompanySummaryOut
+from ..database.schemas import TentCreate, TentOut, TentUpdate
 from ..database.events import TentCRUD, CompanyCRUD, NotificationCRUD
 from ..tasks.tent_conversion import csv_to_sqlite, sanitize_identifier, convert_csv_in_background
 from ..utils.data_upload import save_data_file
@@ -207,11 +207,6 @@ async def replace_tent_file(
     return create_response(True, "Database file updated successfully.")
 
 
-@router.get("/types")
-async def get_database_types():
-    return {"types": MultiTenantDBManager.get_supported_types()}
-
-
 @router.post("/test")
 async def test_connection(
     request: TentCreate,
@@ -266,14 +261,6 @@ async def list_tents(
 ):
     tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
     return tents
-
-
-@router.get("/summary", response_model=List[CompanySummaryOut])
-async def get_global_tent_summary(
-    current_user: User = Depends(check_super_admin_access),
-    db: Session = Depends(get_db),
-):
-    return CompanyCRUD.get_companies_summary(db)
 
 
 @router.get("/{db_id}/schema")
@@ -405,28 +392,6 @@ async def update_tent(
     if request.connection_config is not None:
         await MultiTenantDBManager.disconnect_tent(db_id)
     return TentCRUD.update(db, db_id, request, actor_id=current_user.user_id)
-
-
-@router.post("/query")
-async def execute_query(
-    request: DatabaseQueryRequest,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
-):
-    tent = TentCRUD.get_by_id(db, request.db_id)
-    if not tent:
-        raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
-        raise HTTPException(status_code=403, detail="Access denied.")
-    if tent.db_type == DatabaseType.MONGODB and (
-        "$where" in request.query or "$expr" in request.query or "$function" in request.query
-    ):
-        raise HTTPException(status_code=400, detail="This query operator is not allowed.")
-    result = await MultiTenantDBManager.execute_query_for_tent(tent, request.query)
-    db.commit()
-    if not result["success"]:
-        raise HTTPException(status_code=400, detail=result.get("message", "Query failed."))
-    return result
 
 
 @router.delete("/{db_id}")

@@ -1,5 +1,3 @@
-import json
-
 from .shared import DATA_INTEGRITY_OATH, SQL_GUIDANCE, LOOP_RULES, PRESENTATION_NOTE
 from ..sql_safety.dialects import get_dialect_notes
 from ..specialists import get_profile

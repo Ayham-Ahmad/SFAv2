@@ -181,9 +181,6 @@ export function confirmDoubleAction(
   cancelBtn.addEventListener("click", handleCancel);
 }
 
-(window as any).showToast = showToast;
-(window as any).confirmDoubleAction = confirmDoubleAction;
-
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])';
 

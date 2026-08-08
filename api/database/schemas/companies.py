@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field, model_validator, EmailStr
+from pydantic import BaseModel, Field, model_validator, EmailStr
 from datetime import datetime
 from typing import Optional, List, Any, Dict
 import copy
@@ -164,24 +164,4 @@ class CompanyOut(CompanyBase):
                     llm_config.api_key = '•••'
 
         return data
-    
-class CompanySummaryOut(BaseModel):
-    company_id: int
-    company_name: str
-    plan: str
-    managers_count: int
-    databases_count: int
-    company_created_at: datetime
 
-    model_config = ConfigDict(from_attributes=True)
-
-class ForgotPasswordRequest(BaseModel):
-    email: EmailStr
-    
-class ResetPasswordRequest(BaseModel):
-    token:        str
-    new_password: str = Field(min_length=8)
-    
-class ChangePasswordRequest(BaseModel):
-    current_password: str
-    new_password:     str = Field(min_length=8)

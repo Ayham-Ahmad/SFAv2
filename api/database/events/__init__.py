@@ -8,8 +8,6 @@ from .notification_events import NotificationCRUD
 from .modify_events import (
     record_modification, 
     get_current_snapshot, 
-    get_modifications_by_entity, 
-    get_all_modifications
 )
 
 __all__ = [
@@ -22,6 +20,4 @@ __all__ = [
     "NotificationCRUD",
     "record_modification",
     "get_current_snapshot",
-    "get_modifications_by_entity",
-    "get_all_modifications",
 ]

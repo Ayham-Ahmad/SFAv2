@@ -12,7 +12,6 @@ from ..exceptions import (
     AgentError,
     LocalLLMError,
     AgentCorrectableError,
-    HardLLMError,
     HardAccountError,
     HardModelError,
     BudgetExhaustedError,
@@ -26,7 +25,7 @@ from .ratelimit import (
     mark_rate_limited,
     rate_limit_remaining,
 )
-from .retry import backoff, TransientError
+from .retry import backoff
 from .tracking import log_call
 from ..metrics import metrics
 from backend.providers import DEEPSEEK_PROVIDER, GROQ_PROVIDER, LOCAL_PROVIDER, ModelSpec, get_provider
@@ -39,9 +38,6 @@ REASONING_EFFORT_MAP = {
     "analysis": "high",
 }
 
-HARMONY_MODELS = {"openai/gpt-oss-20b", "openai/gpt-oss-120b"}
-
-REQUEST_TIMEOUT = 60.0
 LOCAL_MODEL_ID = "local-llm"
 
 

@@ -22,7 +22,6 @@ from .contracts import (
     Complexity,
     Intent,
     Specialist,
-    SSEEvent,
     SchemaSelection,
     TableSelection,
     TablesResult,

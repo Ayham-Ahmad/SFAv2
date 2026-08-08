@@ -1,19 +1,13 @@
-import json
-import asyncio
 import logging
 from datetime import date, datetime, time
 import pandas as pd
 import sentry_sdk
 from sqlalchemy.orm import Session
 
-from api.config import settings
 from api.constants import DatabaseType
 from api.database.models import TentDatabase
 from api.database.events.tent_events import TentCRUD
 from backend.services.tenant_manager import MultiTenantDBManager
-from backend.sfa_agent.llm_client import LLMClient
-from backend.sfa_agent.pipeline import run_pipeline
-from backend.sfa_agent.streaming import EventBus
 
 logger = logging.getLogger("sfa.adapter")
 
@@ -204,32 +198,3 @@ def _rows_to_dataframe(payload: dict) -> pd.DataFrame:
         fmt = "%Y-%m-%d %H:%M:%S" if (ts.time != time(0, 0)).any() else "%Y-%m-%d"
         df[col] = ts.strftime(fmt)
     return df
-
-
-async def build_event_stream(
-    event_bus: EventBus,
-) -> str:
-    q = event_bus.subscribe()
-    try:
-        while True:
-            msg = await asyncio.wait_for(q.get(), timeout=30.0)
-            event = msg["event"]
-            data = msg["data"]
-            if event == "done":
-                yield f"event: done\ndata: {json.dumps({})}\n\n"
-                return
-            if event == "step":
-                yield f"event: step\ndata: {json.dumps({'stage': data.get('stage', ''), 'label': data.get('label', '')})}\n\n"
-            elif event == "graph":
-                yield f"event: graph\ndata: {json.dumps(data.get('chart_config', {}))}\n\n"
-            elif event == "error":
-                yield f"event: error\ndata: {json.dumps({'code': data.get('code', ''), 'message': data.get('message', ''), 'success': False})}\n\n"
-                return
-            elif event == "answer":
-                yield f"event: answer\ndata: {json.dumps({'text': data.get('text', ''), 'verified': data.get('verified', False), 'degraded': data.get('degraded', False)})}\n\n"
-            else:
-                yield f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
-    except asyncio.TimeoutError:
-        yield f"event: error\ndata: {json.dumps({'code': 'timeout', 'message': 'No event received for 30s'})}\n\n"
-    finally:
-        event_bus.unsubscribe(q)

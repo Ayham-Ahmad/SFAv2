@@ -1,11 +1,10 @@
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from fastapi import APIRouter, Depends, Request, Query, HTTPException
+from fastapi import APIRouter, Depends, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
-from typing import List
 
 from ..deps import get_current_active_user, get_db
 from ..database.models import User, SystemNotification
@@ -37,22 +36,6 @@ async def get_user_role(current_user: User = Depends(get_current_active_user), d
 @router.get("/partials/{file_name}", response_class=HTMLResponse)
 async def serve_partial_html(request: Request, file_name: str):
     return templates.TemplateResponse(f"partials/{file_name}", {"request": request})
-
-
-@router.get("/api/models/plans")
-async def get_models_with_plans(
-    current_user: User = Depends(get_current_active_user),
-    db=Depends(get_db),
-):
-    rows = ModelConfigCRUD.get_active(db)
-    return [
-        {
-            "model_id": m.model_id,
-            "display_name": m.display_name,
-            "plans": m.plans if isinstance(m.plans, list) else [],
-        }
-        for m in rows
-    ]
 
 
 @router.get("/api/models/available")

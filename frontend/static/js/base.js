@@ -135,8 +135,6 @@ export function confirmDoubleAction(message, onConfirm, label = "Delete", double
     actionBtn.addEventListener("click", handleAction);
     cancelBtn.addEventListener("click", handleCancel);
 }
-window.showToast = showToast;
-window.confirmDoubleAction = confirmDoubleAction;
 const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), textarea, input:not([type="hidden"]), select, [tabindex]:not([tabindex="-1"])';
 /** Show a modal, move focus to its first focusable control (F-L13 focus-on-open). */
 export function showModal(modalEl) {

@@ -7,7 +7,7 @@ from typing import List, Optional
 
 from ..deps import get_db, check_super_admin_access
 from ..database.models import User
-from ..database.schemas import CompanyOut, UserOut, UserUpdate, CompanyCreate as CC, OnboardRequest
+from ..database.schemas import CompanyOut, UserOut, CompanyCreate as CC, OnboardRequest
 from ..database.schemas import ModelConfigCreate, ModelConfigUpdate, ModelConfigOut
 from ..database.schemas.interactions import DashboardOut
 from ..database.events import CompanyCRUD, UserCRUD, InteractionCRUD, ModelConfigCRUD, NotificationCRUD
@@ -120,29 +120,6 @@ async def offboard_company(
     await event_bus.publish("dashboard_update", {})
 
     return create_response(True, "Company and admin successfully offboarded.")
-
-
-# ── Admins ────────────────────────────────────────────────────────────────────
-
-@router.get("/company-admins", response_model=List[UserOut])
-async def list_company_admins(
-    current_user: User = Depends(check_super_admin_access),
-    db: Session = Depends(get_db),
-):
-    return UserCRUD.get_admins(db)
-
-
-@router.patch("/admins/{user_id}", response_model=UserOut)
-async def update_company_admin(
-    user_id: int,
-    user_data: UserUpdate,
-    current_user: User = Depends(check_super_admin_access),
-    db: Session = Depends(get_db),
-):
-    target = UserCRUD.get_by_id(db, user_id)
-    if not target or target.role != UserRole.ADMIN:
-        raise HTTPException(status_code=404, detail="Company Admin not found.")
-    return UserCRUD.update(db, user_id, user_data, current_user.user_id)
 
 
 # ── Usage stats ───────────────────────────────────────────────────────────────

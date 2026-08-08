@@ -1,8 +1,6 @@
 import os
 from decimal import Decimal
-from typing import Dict, Any
 
-from api.constants import AIModel
 from backend.providers.base import is_free_provider
 
 
@@ -42,25 +40,3 @@ def compute_cost(
         + Decimal(str(completion_tokens)) / Decimal("1000000") * Decimal(str(output_price))
     )
 
-
-def extract_tokens(response: any, model: str, usage_metrics: Dict[str, Any]) -> Dict[str, Any]:
-    p_tokens, c_tokens, t_tokens = 0, 0, 0
-
-    if hasattr(response, 'response_metadata'):
-        usage = response.response_metadata.get('token_usage', {})
-        p_tokens = usage.get('prompt_tokens', 0)
-        c_tokens = usage.get('completion_tokens', 0)
-        t_tokens = usage.get('total_tokens', 0)
-
-    elif hasattr(response, 'usage') and response.usage:
-        p_tokens = getattr(response.usage, 'prompt_tokens', 0)
-        c_tokens = getattr(response.usage, 'completion_tokens', 0)
-        t_tokens = getattr(response.usage, 'total_tokens', 0)
-
-    model_tokens = usage_metrics.setdefault("model_tokens", {})
-    entry = model_tokens.setdefault(model, {"p_tokens": 0, "c_tokens": 0, "total_tokens": 0})
-    entry["p_tokens"] += p_tokens
-    entry["c_tokens"] += c_tokens
-    entry["total_tokens"] += t_tokens
-
-    return usage_metrics

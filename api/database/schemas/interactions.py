@@ -1,22 +1,10 @@
-from datetime import datetime
 from typing import Optional
 from pydantic import Field
 
-from ...constants import AIModel, InteractionStatus
+from ...constants import InteractionStatus
 from .base import BaseSchema
 from api.config import settings
 from backend.sfa_agent.contracts import SchemaSelection
-
-
-class InteractionOut(BaseSchema):
-    interaction_id: int
-    model_used:     Optional[dict]               = None
-    status:         InteractionStatus
-    user_feedback:  Optional[bool]              = None
-    response_time:  Optional[float]             = None
-    api_call_count: Optional[int]               = None
-    memory_usage:   Optional[float]             = None
-    created_at:     datetime
 
 
 class InteractionCreate(BaseSchema):

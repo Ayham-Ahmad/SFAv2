@@ -174,6 +174,26 @@ def _is_top_rank(text: str, start: int) -> bool:
     return re.search(r"\btop\s+$", text[:start].lower()) is not None
 
 
+_REFERENCE_WORD_RE = re.compile(
+    r"\b(?:tent|tents|query|queries|index|indices|source_query_index|"
+    r"figure|fig|step|phase|id|ids|table|tables|column|columns|row|rows|"
+    r"chart)\b\s*[:(]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_reference_identifier(text: str, start: int) -> bool:
+    """True when the integer is a reference to a tent/query/index/figure/step
+    ("tent 8", "Query 0", "index 2", "Figure 3", "Step 1") rather than a data
+    claim value. Model answers routinely cite the identifiers of the sources
+    they used; flagging them only triggers a rebuttal that leaks into the
+    shipped answer."""
+    if start < 2:
+        return False
+    prefix = text[max(0, start - 30):start]
+    return _REFERENCE_WORD_RE.search(prefix) is not None
+
+
 _MONTH_NAME_RE = re.compile(
     r"(?i)\b(jan|january|feb|february|mar|march|apr|april|may|jun|june|jul|july|"
     r"aug|august|sep|sept|september|oct|october|nov|november|dec|december)\b"
@@ -246,6 +266,8 @@ def _extract_numbers(text: str) -> list[tuple[float, str, int, int]]:
         except ValueError:
             continue
         if _is_month_day(text, start, end) and 1 <= value <= 31:
+            continue
+        if value.is_integer() and _is_reference_identifier(text, start):
             continue
         results.append((value, context, start, end))
     return results

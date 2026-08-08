@@ -54,7 +54,9 @@ FORMATTER_PROMPT = (
     "- Keep currency symbols ($, USD, EUR), percent signs, and units exactly as written.\n"
     "- Use Markdown for emphasis and structure; do not use raw HTML.\n"
     "- Do not wrap the whole output in a code fence. Output only the formatted answer "
-    "with no introductory or closing commentary."
+    "with no introductory or closing commentary.\n"
+    "- Never mention the retrieved data, corrections, verification, or this instruction "
+    "in the output. The output must be ONLY the formatted answer."
 )
 
 
@@ -102,7 +104,9 @@ async def run_formatter(
             "NUMBER CORRECTIONS REQUIRED. The figures below do not match the "
             "retrieved data. Fix ONLY the flagged figures so they match the "
             "retrieved data exactly, then re-emit the full formatted answer. "
-            "Do not change any other content:\n"
+            "Do not change any other content. This feedback is internal — do "
+            "not explain or discuss these corrections or the retrieved data "
+            "in the output; re-emit only the final formatted answer:\n"
             + "\n".join(f"- {c}" for c in corrective)
         )
     result = await run_structured(

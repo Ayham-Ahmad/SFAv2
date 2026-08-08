@@ -1,5 +1,4 @@
 from sqlalchemy.orm import Session
-from pathlib import Path
 from datetime import datetime
 from typing import Optional
 
@@ -95,21 +94,3 @@ def record_modification(db: Session, target_table: str, entity_id: int, action_t
         
         db.add(new_modify)
 
-def get_modifications_by_entity(db: Session, target: str, entity_id): # ✅
-    """
-        this function is to get all the modifications for an etity
-    """
-    entity = _get_entity(db, entity_id, target)
-
-    if not entity:
-        return []
-    
-    return db.query(Modification).filter(
-        Modification.modify_key == entity.modify_key
-    ).order_by(Modification.modified_at.desc()).all()
-
-def get_all_modifications(db: Session): # ✅
-    """
-        this function is to list all the modifications
-    """
-    return db.query(Modification).order_by(Modification.modified_at.desc()).all()

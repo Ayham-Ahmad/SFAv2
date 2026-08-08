@@ -1,4 +1,3 @@
-import time
 import logging
 
 logger = logging.getLogger("sfa.llm")

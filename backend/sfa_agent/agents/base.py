@@ -1,4 +1,3 @@
-import time
 import logging
 from pydantic import BaseModel
 
@@ -6,10 +5,6 @@ from ..llm_client import LLMClient
 from ..exceptions import LocalLLMError, HardAccountError
 
 logger = logging.getLogger("sfa.agents")
-
-
-class AgentError(Exception):
-    ...
 
 
 async def run_structured[T: BaseModel](

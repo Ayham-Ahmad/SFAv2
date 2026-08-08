@@ -52,7 +52,6 @@ from ..metrics import metrics
 from ..prompts.reasoning_loop import build_dialect_notes, build_loop_system_prompt
 from ..specialists import get_profile, specialist_ceiling
 from ..tools import ToolsManager, allowed_tool_names
-from ..tools.graph import _coerce_bool
 from ..constants import STOPPED_ANSWER
 from ...providers import GROQ_PROVIDER, ModelSpec, get_provider
 
@@ -99,7 +98,10 @@ STATIC_VERIFY_FEEDBACK = (
     "issues against the retrieved data: {issues}. These flags are produced "
     "by automated code checks, so a flag can be a false positive. Check each "
     "one against the retrieved data and fix your answer only where the "
-    "issue is real; ignore invalid flags."
+    "issue is real; ignore invalid flags. This feedback is internal — never "
+    "mention, explain, or discuss the scan, the flags, or this message "
+    "anywhere in your answer text. Silently fix what is real and re-emit "
+    "the complete final answer exactly as the user should see it."
 )
 
 # An empty completion that consumed at least this many completion tokens is

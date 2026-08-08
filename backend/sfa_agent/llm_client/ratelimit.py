@@ -82,12 +82,6 @@ def rate_limit_remaining(model_id: str) -> float:
     return max(0.0, remaining)
 
 
-def clear_rate_limit(model_id: str) -> None:
-    """Forget any recorded cooldown (used by tests and admin resets)."""
-    with _COOLDOWN_LOCK:
-        _COOLDOWN_UNTIL.pop(model_id, None)
-
-
 def budget_exhausted(error_message: str) -> bool:
     """True when a provider error is a daily-token-budget exhaustion (Groq's
     "tokens per day" 429), as opposed to a transient rate limit."""

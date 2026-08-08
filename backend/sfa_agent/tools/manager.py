@@ -22,9 +22,6 @@ from ..metrics import metrics
 
 logger = logging.getLogger("sfa.tools")
 
-PHASE_1_INDEPENDENT = {"run_sql", "search_knowledge"}
-PHASE_2_DEPENDENT = {"calculate", "make_chart"}
-
 _MAX_CONCURRENT_QUERIES = 4
 
 _SELECTION_TOOLS = {"select_tents", "select_tables"}

@@ -1,5 +1,4 @@
 import re
-from collections import Counter
 
 from backend.utils.tokenizer import count_tokens
 
