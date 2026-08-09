@@ -260,7 +260,7 @@ class MultiTenantDBManager:
             return create_response(False, "Schema retrieval failed.")
 
     @staticmethod
-    async def execute_query_for_tent(tent: TentDatabase, query: str) -> Dict[str, Any]:
+    async def execute_query_for_tent(tent: TentDatabase, query: str, row_limit: int | None = None) -> Dict[str, Any]:
         if tent.db_type in (DatabaseType.SQLITE, DatabaseType.CSV):
             path_error = MultiTenantDBManager._check_tent_path(tent)
             if path_error:
@@ -279,7 +279,7 @@ class MultiTenantDBManager:
         try:
             async with MultiTenantDBManager._get_tent_lock(tent.db_id):
                 query_task = asyncio.ensure_future(
-                    asyncio.to_thread(manager.execute_query, query)
+                    asyncio.to_thread(manager.execute_query, query, row_limit)
                 )
                 try:
                     return await asyncio.wait_for(

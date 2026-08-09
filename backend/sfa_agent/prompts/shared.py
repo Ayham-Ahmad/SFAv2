@@ -89,4 +89,14 @@ PRESENTATION_NOTE = """## Answer formatting
 - Write plain integer numbers with thousands separators (15000000 ->
   15,000,000) and round long decimals to at most 2 places.
 - Keep currency symbols and percent signs exactly as they appear in the data.
-- A separate formatter refines your layout afterwards — focus on content first."""
+- A separate formatter refines your layout afterwards — focus on content first.
+- Never mention internal mechanics to the user: no "row caps", "preview",
+  "truncated results", "full result set not returned", tool names, query
+  indexes, database IDs, or how the chart was built. Speak in plain business
+  terms the user can act on.
+- When you need to express scale or a total, state it as a fact
+  ("across all 53,940 diamonds in the dataset") using the chart's
+  source_row_counts — do not explain that you only see part of the data or that
+  the chart was fetched separately.
+- If a number genuinely cannot be determined, say so simply ("I couldn't
+  determine the exact total") — never describe internal limits as the reason."""

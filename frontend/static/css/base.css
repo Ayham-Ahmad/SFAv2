@@ -287,6 +287,48 @@ select:focus {
   box-shadow: 0 0 0 0.2rem var(--accent-subtle);
 }
 
+/* ── Checkboxes (visible unchecked state, esp. dark theme) ────────────────── */
+/* Low-specificity default so page-specific styles (analytics .schema-check,
+   models .checkbox-label, settings .ms-option) keep overriding these. */
+:where(input[type="checkbox"]) {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex: none;
+  vertical-align: middle;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background-color: var(--bg-surface-raised);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+  accent-color: var(--accent-primary);
+}
+
+:where(input[type="checkbox"]):hover {
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+:where(input[type="checkbox"]):checked {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+:where(input[type="checkbox"]):checked::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 4px;
+  border-left: 2px solid var(--bg-base);
+  border-bottom: 2px solid var(--bg-base);
+  transform: translate(-50%, -60%) rotate(-45deg);
+}
+
 .badge {
   background-color: var(--accent-primary);
   color: var(--bg-base);

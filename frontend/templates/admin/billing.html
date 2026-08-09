@@ -24,7 +24,7 @@
         <button type="button" class="toggle-switch" id="billing_toggle">
             <span class="toggle-knob"></span>
         </button>
-        <span id="billing_yearly_label" class="billing-period">Yearly <span class="billing-save-badge">Save 20%</span></span>
+        <span id="billing_yearly_label" class="billing-period">Yearly <span class="billing-save-badge" id="billing_save_badge">Save 20%</span></span>
     </div>
 
     <!-- Plan Cards -->
@@ -38,7 +38,7 @@
                     <span class="billing-price-period">/mo</span>
                 </div>
             </div>
-            <ul class="billing-features">
+            <ul class="billing-features" id="billing_features_free">
                 <li>1 Database</li>
                 <li>2 Managers</li>
                 <li>20 Tables</li>
@@ -59,7 +59,7 @@
                     <span class="billing-price-period">/mo</span>
                 </div>
             </div>
-            <ul class="billing-features">
+            <ul class="billing-features" id="billing_features_pro">
                 <li>5 Databases</li>
                 <li>10 Managers</li>
                 <li>100 Tables</li>
@@ -80,7 +80,7 @@
                     <span class="billing-price-period">/mo</span>
                 </div>
             </div>
-            <ul class="billing-features">
+            <ul class="billing-features" id="billing_features_ultra">
                 <li>20 Databases</li>
                 <li>50 Managers</li>
                 <li>1000 Tables</li>

@@ -95,8 +95,14 @@ async def execute_retrieval(
             }
 
         try:
+            # Ask for ONE extra row beyond the preview cap: the manager truncates
+            # results to row_limit before returning, so with the default cap
+            # `len(df)` could never exceed ROW_LIMIT and `truncated` below would
+            # always be False — silently killing the make_chart full-data
+            # re-fetch. With row_limit=ROW_LIMIT+1 a dataset holding more than
+            # the preview cap returns 101 rows, so truncation is detectable.
             df: pd.DataFrame = await asyncio.wait_for(
-                data_mining.execute_sql(tent_id, executed),
+                data_mining.execute_sql(tent_id, executed, row_limit=ROW_LIMIT + 1),
                 timeout=query_timeout,
             )
         except asyncio.TimeoutError:
@@ -116,7 +122,7 @@ async def execute_retrieval(
         result = {
             "query_index": i,
             "tent_id": tent_id,
-            "row_count": len(df),
+            "row_count": len(capped),
             "truncated": len(df) > ROW_LIMIT,
             "columns": list(capped.columns),
             "data": capped.to_dict(orient="records") if not capped.empty else [],

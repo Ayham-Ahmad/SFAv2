@@ -1,4 +1,5 @@
 import { confirmDoubleAction, fetchJSON, getCsrfToken } from "./base.js";
+import { AXES_TYPES, BINNED_TYPES, FLOATING_TYPES, GROUPED_TYPES, PIE_LIKE, } from "./chart_enums.js";
 const panels = new Map();
 function panelFor(container) {
     let p = panels.get(container);
@@ -10,6 +11,21 @@ function panelFor(container) {
 }
 function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+// Diverging blue -> amber -> red ramp for heatmap cells. A low value renders
+// cool/blue, mid values amber, and high values hot/red, so relative intensity
+// is legible per row.
+const HEAT_STOPS = [
+    [13, 110, 253],
+    [255, 193, 7],
+    [220, 53, 69],
+];
+function heatRamp(t) {
+    const x = Math.min(Math.max(t, 0), 1) * (HEAT_STOPS.length - 1);
+    const i = Math.min(Math.floor(x), HEAT_STOPS.length - 2);
+    const f = x - i;
+    const c = (k) => Math.round(HEAT_STOPS[i][k] + (HEAT_STOPS[i + 1][k] - HEAT_STOPS[i][k]) * f);
+    return `rgb(${c(0)}, ${c(1)}, ${c(2)})`;
 }
 // ── Value formatting (currency / percent / date / compact / number) ──────────
 function parseDateValue(value) {
@@ -31,39 +47,81 @@ function parseDateValue(value) {
         return parseDateValue(n);
     return null;
 }
+function formatDuration(days) {
+    if (!Number.isFinite(days))
+        return String(days);
+    const sign = days < 0 ? "-" : "";
+    const abs = Math.abs(days);
+    const years = Math.floor(abs / 365);
+    const months = Math.floor((abs % 365) / 30);
+    const remDays = Math.round(abs % 30);
+    const parts = [];
+    if (years)
+        parts.push(`${years}Y`);
+    if (months)
+        parts.push(`${months}M`);
+    if (remDays || parts.length === 0)
+        parts.push(`${remDays}d`);
+    return sign + parts.join(" ");
+}
 export function formatChartValue(value, format) {
-    if (!format || format === "text")
+    let fmt;
+    let opts = {};
+    if (format && typeof format === "object") {
+        fmt = format.type;
+        opts = format;
+    }
+    else {
+        fmt = format;
+    }
+    if (!fmt || fmt === "text")
         return String(value ?? "");
     if (typeof value === "object")
         return String(value ?? "");
     const num = Number(value);
     const isNum = Number.isFinite(num);
-    switch (format) {
+    let out;
+    switch (fmt) {
         case "number":
-            return isNum ? num.toLocaleString("en-US", { maximumFractionDigits: 1 }) : String(value);
+            out = isNum ? num.toLocaleString("en-US", { maximumFractionDigits: 1 }) : String(value);
+            break;
         case "compact":
-            return isNum
+            out = isNum
                 ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(num)
                 : String(value);
+            break;
         case "currency":
-            return isNum
+            out = isNum
                 ? new Intl.NumberFormat("en-US", {
-                    style: "currency", currency: "USD",
+                    style: "currency", currency: opts.currency || "USD",
                     notation: "compact", maximumFractionDigits: 1,
                 }).format(num)
                 : String(value);
+            break;
         case "percent":
             // Percent data is a fraction (0.64) → "64%".
-            return isNum
+            out = isNum
                 ? new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(num)
                 : String(value);
+            break;
         case "date": {
             const d = parseDateValue(value);
-            return d ? d.toLocaleDateString("en-US", { year: "numeric", month: "short" }) : String(value);
+            out = d ? d.toLocaleDateString("en-US", { year: "numeric", month: "short" }) : String(value);
+            break;
         }
+        case "duration":
+            // Duration data is a number of days → "1Y 2M 3d".
+            out = isNum ? formatDuration(num) : String(value);
+            break;
         default:
-            return String(value);
+            out = String(value);
+            break;
     }
+    if (isNum && opts.signed && num > 0)
+        out = "+" + out;
+    if (opts.unit)
+        out = out + " " + opts.unit;
+    return out;
 }
 function tickFormatCallback(format) {
     if (!format)
@@ -99,10 +157,39 @@ export function buildChartJsConfig(g) {
     let chartType = g.chart_type;
     if (chartType === "area")
         chartType = "line";
-    if (chartType === "polararea")
-        chartType = "polarArea";
+    if (BINNED_TYPES.has(chartType) || FLOATING_TYPES.has(chartType))
+        chartType = "bar";
+    if (GROUPED_TYPES.has(chartType))
+        chartType = "boxplot";
     const colors = ["#ffc107", "#198754", "#0d6efd", "#dc3545", "#6f42c1", "#fd7e14", "#20c997", "#d63384"];
     const isSingle = datasets.length <= 1;
+    // Heatmap cells are colored by their relative v value per matrix row (each
+    // value_column/metric gets its own min..max range). Global normalization
+    // would crush mixed-scale rows (billions of revenue vs 0.3 margins) into a
+    // single flat color, so every cell stays within its row's range instead.
+    const rowBounds = new Map();
+    if (chartType === "heatmap") {
+        for (const ds of datasets) {
+            for (const p of (ds.values || [])) {
+                if (typeof p === "object" && p !== null && "v" in p && "col" in p) {
+                    const v = p.v;
+                    const col = p.col;
+                    if (typeof v !== "number" || !col)
+                        continue;
+                    const b = rowBounds.get(col) || { min: Infinity, max: -Infinity };
+                    if (v < b.min)
+                        b.min = v;
+                    if (v > b.max)
+                        b.max = v;
+                    rowBounds.set(col, b);
+                }
+            }
+        }
+        for (const b of rowBounds.values()) {
+            if (b.min === b.max)
+                b.max = b.min + 1;
+        }
+    }
     const chartDatasets = datasets.map((ds, i) => {
         const ci = colors[i % colors.length];
         const d = { label: ds.label || "Value", data: ds.values || [] };
@@ -123,15 +210,9 @@ export function buildChartJsConfig(g) {
             d.borderColor = isSingle ? accentColor : ci;
             d.borderWidth = 1;
         }
-        else if (chartType === "pie" || chartType === "doughnut" || chartType === "polarArea") {
+        else if (chartType === "pie" || chartType === "doughnut") {
             d.backgroundColor = labels.map((_, j) => colors[j % colors.length]);
             d.borderColor = baseColor;
-            d.borderWidth = 2;
-        }
-        else if (chartType === "radar" || chartType === "polarArea") {
-            d.backgroundColor = `rgba(${accentRgb}, 0.15)`;
-            d.borderColor = ci;
-            d.pointBackgroundColor = ci;
             d.borderWidth = 2;
         }
         else if (chartType === "scatter") {
@@ -139,18 +220,66 @@ export function buildChartJsConfig(g) {
             d.pointRadius = 4;
             d.borderColor = accentColor;
         }
+        else if (chartType === "bubble") {
+            d.backgroundColor = isSingle ? accentColor : ci;
+            d.borderColor = isSingle ? accentColor : ci;
+            d.pointRadius = 4;
+        }
+        else if (chartType === "candlestick") {
+            d.type = ds.type || "candlestick";
+            d.parsing = false;
+            d.borderColor = isSingle ? accentColor : ci;
+            if (d.type === "candlestick") {
+                d.backgroundColor = (ctx) => {
+                    const r = ctx?.raw;
+                    if (!r || typeof r !== "object" || r.c === undefined || r.o === undefined)
+                        return "transparent";
+                    return r.c >= r.o ? "rgba(25, 135, 84, 0.6)" : "rgba(220, 53, 69, 0.6)";
+                };
+            }
+            else {
+                // Volume bars ride on the y2 axis.
+                d.backgroundColor = `rgba(${accentRgb}, 0.35)`;
+                d.borderWidth = 1;
+            }
+        }
+        else if (chartType === "boxplot") {
+            d.type = "boxplot";
+            d.backgroundColor = isSingle ? accentColor : ci;
+            d.borderColor = isSingle ? accentColor : ci;
+            d.borderWidth = 1;
+        }
+        else if (chartType === "heatmap") {
+            d.type = "matrix";
+            d.borderWidth = 1;
+            d.borderColor = baseColor;
+            const nCols = labels.length || 1;
+            const nRows = (axis.y_labels || []).length || 1;
+            d.width = (ctx) => ((ctx.chart.chartArea?.width || 300) / nCols) - 1;
+            d.height = (ctx) => ((ctx.chart.chartArea?.height || 200) / nRows) - 1;
+            d.backgroundColor = (ctx) => {
+                const v = ctx?.raw?.v;
+                if (typeof v !== "number")
+                    return "rgba(0, 0, 0, 0)";
+                const b = ctx?.raw?.col ? rowBounds.get(ctx.raw.col) : null;
+                if (!b)
+                    return "rgba(0, 0, 0, 0)";
+                const t = Math.min(Math.max((v - b.min) / (b.max - b.min || 1), 0), 1);
+                return heatRamp(t);
+            };
+        }
         return d;
     });
     const config = {
         type: chartType,
-        data: { labels: chartType === "scatter" ? [] : labels, datasets: chartDatasets },
+        data: { labels: chartType === "scatter" || chartType === "bubble" ? [] : labels, datasets: chartDatasets },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             plugins: {
                 legend: {
-                    display: chartType === "pie" || chartType === "doughnut" ||
-                        chartType === "polarArea" || chartType === "radar" || datasets.length > 1,
+                    display: PIE_LIKE.has(g.chart_type) ||
+                        datasets.length > 1,
                     labels: { color: textColor, font: { family: "monospace", size: 11 } },
                 },
             },
@@ -159,11 +288,14 @@ export function buildChartJsConfig(g) {
     // Per-axis value formats (currency/percent/date/...) driving tick labels.
     const formats = (opts.formats || {});
     const everyN = Number(opts.x_every_n) || 0;
-    const isAxesChart = chartType !== "pie" && chartType !== "doughnut" &&
-        chartType !== "polarArea" && chartType !== "radar" && chartType !== "scatter";
+    const isAxesChart = AXES_TYPES.has(g.chart_type) &&
+        g.chart_type !== "scatter" && g.chart_type !== "bubble" && g.chart_type !== "heatmap";
     if (isAxesChart) {
         config.options.scales = {
             x: {
+                // The financial plugin defaults to a timeseries x scale; our
+                // candlestick points are index-based so force a category axis.
+                type: chartType === "candlestick" ? "category" : undefined,
                 title: { display: !!axis.x, text: axis.x || "" },
                 ticks: {
                     color: textColor, font: { family: "monospace", size: 10 }, maxRotation: 45,
@@ -204,7 +336,7 @@ export function buildChartJsConfig(g) {
             };
         }
     }
-    else if (chartType === "scatter") {
+    else if (chartType === "scatter" || chartType === "bubble") {
         config.options.scales = {
             x: {
                 type: "linear", position: "bottom",
@@ -236,12 +368,33 @@ export function buildChartJsConfig(g) {
             };
         }
     }
-    else if (chartType === "radar") {
+    else if (chartType === "heatmap") {
+        // chartjs-chart-matrix requires LINEAR x/y scales; tick callbacks map
+        // the numeric cell coordinates back to the x labels / row names.
+        const yRowLabels = axis.y_labels || [];
+        const heatTick = (arr) => (v) => {
+            const idx = Number(v);
+            const label = arr[idx];
+            return label === "" || label === null || label === undefined ? "" : String(label);
+        };
         config.options.scales = {
-            r: {
-                ticks: { color: textColor, font: { family: "monospace", size: 10 }, backdropColor: "transparent" },
+            x: {
+                type: "linear", position: "bottom", offset: true,
+                title: { display: !!axis.x, text: axis.x || "" },
+                ticks: {
+                    color: textColor, font: { family: "monospace", size: 10 },
+                    callback: heatTick(labels),
+                },
                 grid: { color: gridColor },
-                pointLabels: { color: textColor, font: { family: "monospace", size: 11 } },
+            },
+            y: {
+                type: "linear", offset: true,
+                title: { display: !!axis.y, text: axis.y || "" },
+                ticks: {
+                    color: textColor, font: { family: "monospace", size: 10 },
+                    callback: heatTick(yRowLabels),
+                },
+                grid: { color: gridColor },
             },
         };
     }
@@ -273,16 +426,51 @@ export function buildChartJsConfig(g) {
     // Tooltips format values per axis format.
     const tooltipFormat = (ctx) => {
         const ds = ctx?.dataset || {};
+        const gt = g.chart_type;
         let fmt;
         if (ds.yAxisID === "y2")
             fmt = formats.y2;
         else if (ds.yAxisID === "y" || !ds.yAxisID)
             fmt = formats.y;
-        let raw = ctx?.raw;
-        if (raw && typeof raw === "object")
-            raw = raw.y ?? raw;
         const label = ds.label ? String(ds.label) + ": " : "";
-        return label + formatChartValue(raw, fmt);
+        const raw = ctx?.raw;
+        if (gt === "candlestick" && ds.type === "candlestick") {
+            if (!raw || typeof raw !== "object")
+                return label + String(raw ?? "");
+            const f = (v) => formatChartValue(v, fmt);
+            return label + `O ${f(raw.o)}  H ${f(raw.h)}  L ${f(raw.l)}  C ${f(raw.c)}`;
+        }
+        if (gt === "box") {
+            if (!raw || typeof raw !== "object")
+                return label + String(raw ?? "");
+            const f = (v) => formatChartValue(v, fmt);
+            const parts = [
+                `min ${f(raw.min)}`, `q1 ${f(raw.q1)}`, `median ${f(raw.median)}`,
+                `q3 ${f(raw.q3)}`, `max ${f(raw.max)}`,
+            ];
+            if (Array.isArray(raw.outliers) && raw.outliers.length) {
+                parts.push(`outliers ${raw.outliers.map(f).join(", ")}`);
+            }
+            return label + parts.join(" · ");
+        }
+        if (gt === "heatmap") {
+            if (!raw || typeof raw !== "object")
+                return label + String(raw ?? "");
+            return label + `${raw.col ?? ""} ${formatChartValue(raw.v, fmt)}`;
+        }
+        if (gt === "bubble") {
+            if (!raw || typeof raw !== "object")
+                return label + String(raw ?? "");
+            return label + formatChartValue(raw.y, fmt) + `  (r ${raw.r})`;
+        }
+        if (gt === "waterfall" && Array.isArray(raw) && raw.length === 2) {
+            // Floating bars: [from, to]; surface the running total (top value).
+            return label + formatChartValue(raw[1], fmt);
+        }
+        let val = raw;
+        if (val && typeof val === "object")
+            val = val.y ?? val;
+        return label + formatChartValue(val, fmt);
     };
     config.options.plugins.tooltip = {
         callbacks: {
@@ -347,8 +535,17 @@ export function createGraphCard(g, container, opts) {
     if (caption)
         card.appendChild(caption);
     container.appendChild(card);
-    const chart = new Chart(canvas, buildChartJsConfig(g));
-    panelFor(container).charts.push(chart);
+    let chart = { destroy() { } };
+    try {
+        chart = new Chart(canvas, buildChartJsConfig(g));
+        panelFor(container).charts.push(chart);
+    }
+    catch {
+        const err = document.createElement("div");
+        err.className = "graph-card-error";
+        err.textContent = "Could not render this graph.";
+        card.appendChild(err);
+    }
     if (opts?.deletable !== false) {
         const delBtn = document.createElement("button");
         delBtn.className = "graph-card-delete";

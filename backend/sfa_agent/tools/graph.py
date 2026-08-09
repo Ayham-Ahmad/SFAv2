@@ -21,6 +21,11 @@ from datetime import datetime
 import re
 
 from .math import _resolve_prior
+from api.constants import GraphType, MetricFormat
+from ..constants import (
+    AXES_TYPES, PIE_LIKE, COMPARISON, OHLC_TYPES, SIZE_TYPES,
+    BINNED_TYPES, GROUPED_TYPES, MATRIX_TYPES, FLOATING_TYPES,
+)
 
 # Comparison intent detected in a chart's title/description. A chart whose text
 # says "X vs Y" must show both X and Y — never a single series.
@@ -183,17 +188,43 @@ def _infer_value_format(column: str) -> str | None:
     """Pick a default axis number format from a column name when the caller did
     not specify one. Percent markers win over currency markers so a column like
     `income_tax_rate` formats as percent, not as currency (`tax_expense`
-    still hits currency via 'expense'). Case-insensitive substring match."""
+    still hits currency via 'expense'). Money wins over date markers so
+    `monthly_revenue` stays currency. Date/time names format as dates;
+    count/quantity names as plain numbers. Case-insensitive substring match."""
     if not column:
         return None
     lowered = column.lower()
     for marker in _PERCENT_COLUMN_MARKERS:
         if marker in lowered:
-            return "percent"
+            return MetricFormat.PERCENT
     for marker in _CURRENCY_COLUMN_MARKERS:
         if marker in lowered:
-            return "currency"
+            return MetricFormat.CURRENCY
+    for marker in ("date", "time"):
+        if marker in lowered:
+            return MetricFormat.DATE
+    for marker in ("count", "total", "qty", "quantity"):
+        if marker in lowered:
+            return MetricFormat.NUMBER
     return None
+
+
+def _format_number(n: float) -> str:
+    """Plain thousand-separated number for bin/axis labels."""
+    return f"{n:,.2f}" if n != int(n) else f"{int(n):,}"
+
+
+def _percentile(sorted_vals: list[float], q: float) -> float:
+    """Linear-interpolation percentile (numpy.quantile semantics) on sorted data."""
+    if not sorted_vals:
+        return 0.0
+    if len(sorted_vals) == 1:
+        return sorted_vals[0]
+    pos = q * (len(sorted_vals) - 1)
+    lo = int(pos)
+    frac = pos - lo
+    hi = min(lo + 1, len(sorted_vals) - 1)
+    return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
 
 
 def _coerce_bool(value, default: bool = False) -> bool:
@@ -235,9 +266,24 @@ def _chart_required_columns(
     value_column: str,
     value_columns: list[str] | None = None,
     x_columns: list[str] | None = None,
+    ohlc_columns: list[str] | None = None,
+    size_column: str = "",
 ) -> list[str]:
     """Columns the chart needs from its source result, per chart type."""
-    if chart_type in ("bar", "line", "area", "scatter"):
+    if chart_type in OHLC_TYPES:
+        return [c for c in (ohlc_columns or []) if c]
+    if chart_type in SIZE_TYPES:
+        return [c for c in [x_column, y_column, size_column] if c]
+    if chart_type in BINNED_TYPES:
+        return [value_column] if value_column else []
+    if chart_type in GROUPED_TYPES:
+        return [c for c in [label_column, value_column] if c]
+    if chart_type in MATRIX_TYPES:
+        cols = [c for c in (value_columns or []) if c]
+        return [c for c in [x_column] + cols if c]
+    if chart_type in FLOATING_TYPES:
+        return [c for c in [x_column, value_column or y_column] if c]
+    if chart_type in AXES_TYPES:
         cols = [c for c in (value_columns or []) if c]
         if not cols:
             cols = [y_column] if y_column else []
@@ -245,11 +291,312 @@ def _chart_required_columns(
         # category axes — scatter keeps its single numeric x_column.
         x_req = (x_columns or []) if chart_type != "scatter" else []
         return [c for c in [x_column] + x_req + cols if c]
-    if chart_type in ("pie", "doughnut", "polararea"):
+    if chart_type in PIE_LIKE:
         return [c for c in [label_column, value_column] if c]
-    if chart_type == "radar":
-        return [c for c in [label_column] + (value_columns or []) if c]
     return []
+
+
+# ── Per-type transforms (candlestick / bubble / histogram / box / heatmap /
+#    waterfall). Each returns ((labels, datasets, axis_labels) or None, error)
+#    so the caller can short-circuit with an actionable message. ──────────────
+
+
+def _build_candlestick(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    x_column: str,
+    ohlc_columns: list[str] | None,
+    value_columns: list[str] | None,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """OHLC bars from open/high/low/close columns, optional volume on a second
+    axis. Points use {x: index, o, h, l, c} so the client's candlestick
+    renderer can place them on the (linear) x scale next to the category
+    labels."""
+    ohlc = [c for c in (ohlc_columns or []) if c]
+    if len(ohlc) < 4:
+        return None, (
+            "Cannot chart: candlestick requires ohlc_columns=[open, high, low, "
+            f"close] (got {ohlc})."
+        )
+    missing = _missing_columns(prior, ohlc)
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    if not x_column:
+        return None, "Cannot chart: x_column is required for candlestick."
+    labels = [str(row.get(x_column, "")) for row in raw]
+    points = [
+        {
+            "x": i,
+            "o": row.get(ohlc[0], 0),
+            "h": row.get(ohlc[1], 0),
+            "l": row.get(ohlc[2], 0),
+            "c": row.get(ohlc[3], 0),
+        }
+        for i, row in enumerate(raw)
+    ]
+    datasets = [{
+        "label": _series_label(identity, " / ".join(ohlc)),
+        "type": "candlestick",
+        "values": points,
+    }]
+    axis_labels = {"x": x_label or x_column, "y": y_label or "Price"}
+    volume = [c for c in (value_columns or []) if c]
+    if volume:
+        vol = volume[0]
+        if not _missing_columns(prior, [vol]):
+            datasets.append({
+                "label": _series_label(identity, vol),
+                "type": "bar",
+                "axis": "y2",
+                "values": [{"x": i, "y": row.get(vol, 0)} for i, row in enumerate(raw)],
+            })
+            axis_labels["y2"] = vol
+    return (labels, datasets, axis_labels), None
+
+
+def _build_bubble(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    x_column: str,
+    y_column: str,
+    size_column: str,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """Bubble points at (x_column, y_column) with the bubble radius driven by
+    size_column (scaled to a 4–32 px range)."""
+    if not (x_column and y_column):
+        return None, "Cannot chart: bubble requires x_column and y_column."
+    if not size_column:
+        return None, "Cannot chart: bubble requires size_column (the metric that controls the bubble radius)."
+    missing = _missing_columns(prior, [x_column, y_column, size_column])
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    sizes: list[float] = []
+    for row in raw:
+        try:
+            sizes.append(abs(float(row.get(size_column, 0))))
+        except (TypeError, ValueError):
+            sizes.append(0.0)
+    lo, hi = (min(sizes), max(sizes)) if sizes else (0.0, 0.0)
+    span = hi - lo
+
+    def radius(sz: float) -> float:
+        if span == 0:
+            return 8
+        return 4 + (sz - lo) / span * 28
+
+    points = [
+        {"x": row.get(x_column, 0), "y": row.get(y_column, 0), "r": radius(sz)}
+        for row, sz in zip(raw, sizes)
+    ]
+    datasets = [{"label": _series_label(identity, y_column), "values": points}]
+    axis_labels = {"x": x_label or x_column, "y": y_label or y_column}
+    return ([], datasets, axis_labels), None
+
+
+def _build_histogram(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    value_column: str,
+    bins: int,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """Equal-width histogram of value_column into `bins` buckets. The result is
+    a bar-shaped payload: labels are the bin ranges, values are the counts."""
+    if not value_column:
+        return None, "Cannot chart: histogram requires value_column."
+    missing = _missing_columns(prior, [value_column])
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    values: list[float] = []
+    for row in raw:
+        v = row.get(value_column)
+        if v is None or v == "":
+            continue
+        try:
+            values.append(float(v))
+        except (TypeError, ValueError):
+            continue
+    if not values:
+        return None, f"Cannot chart: no numeric values in column '{value_column}' for a histogram."
+    n_bins = max(1, int(bins or 10))
+    lo, hi = min(values), max(values)
+    if hi == lo:
+        labels = [str(lo)]
+        counts = [len(values)]
+    else:
+        width = (hi - lo) / n_bins
+        edges = [lo + i * width for i in range(n_bins + 1)]
+        labels = []
+        counts = []
+        for i in range(n_bins):
+            start, end = edges[i], edges[i + 1]
+            if i == n_bins - 1:
+                count = sum(1 for v in values if start <= v <= end)
+            else:
+                count = sum(1 for v in values if start <= v < end)
+            counts.append(count)
+            labels.append(f"{_format_number(start)}–{_format_number(end)}")
+    datasets = [{"label": _series_label(identity, value_column), "values": counts}]
+    axis_labels = {"x": x_label or value_column, "y": y_label or "Count"}
+    return (labels, datasets, axis_labels), None
+
+
+def _build_box(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    label_column: str,
+    value_column: str,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """Five-number summary (box-and-whisker) of value_column per label_column
+    group. Items carry min/q1/median/q3/max/mean/outliers for the client's
+    boxplot renderer."""
+    if not (label_column and value_column):
+        return None, "Cannot chart: box requires label_column and value_column."
+    missing = _missing_columns(prior, [label_column, value_column])
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    groups: dict[str, list[float]] = {}
+    for row in raw:
+        v = row.get(value_column)
+        if v is None or v == "":
+            continue
+        try:
+            groups.setdefault(str(row.get(label_column, "")), []).append(float(v))
+        except (TypeError, ValueError):
+            continue
+    if not groups:
+        return None, f"Cannot chart: no numeric values in column '{value_column}' to group."
+    labels = []
+    stats = []
+    for key in groups:
+        g = sorted(groups[key])
+        q1 = _percentile(g, 0.25)
+        med = _percentile(g, 0.5)
+        q3 = _percentile(g, 0.75)
+        iqr = q3 - q1
+        lo_f = q1 - 1.5 * iqr
+        hi_f = q3 + 1.5 * iqr
+        outliers = [x for x in g if x < lo_f or x > hi_f]
+        whisker_lo = min(x for x in g if x >= lo_f)
+        whisker_hi = max(x for x in g if x <= hi_f)
+        labels.append(key)
+        stats.append({
+            "min": whisker_lo,
+            "q1": q1,
+            "median": med,
+            "q3": q3,
+            "max": whisker_hi,
+            "mean": sum(g) / len(g),
+            "outliers": outliers,
+        })
+    datasets = [{"label": _series_label(identity, value_column), "values": stats}]
+    axis_labels = {"x": x_label or label_column, "y": y_label or value_column}
+    return (labels, datasets, axis_labels), None
+
+
+def _build_heatmap(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    x_column: str,
+    value_columns: list[str] | None,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """Matrix heatmap: x_column names the columns, each value_column becomes one
+    matrix row. Cells are {x: column index, y: row index, v: value}."""
+    cols = [c for c in (value_columns or []) if c]
+    if not x_column:
+        return None, "Cannot chart: heatmap requires x_column."
+    if not cols:
+        return None, "Cannot chart: heatmap requires value_columns (one series per matrix row)."
+    missing = _missing_columns(prior, [x_column] + cols)
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    labels = [str(row.get(x_column, "")) for row in raw]
+    points = []
+    for j, col in enumerate(cols):
+        for i, row in enumerate(raw):
+            points.append({"x": i, "y": j, "v": row.get(col, 0), "col": col})
+    datasets = [{"label": _series_label(identity, x_column), "values": points}]
+    axis_labels = {
+        "x": x_label or x_column,
+        "y": y_label or " | ".join(cols),
+        "y_labels": cols,
+    }
+    return (labels, datasets, axis_labels), None
+
+
+def _build_waterfall(
+    prior: dict,
+    raw: list[dict],
+    identity: str | None,
+    x_column: str,
+    value_column: str,
+    x_label: str,
+    y_label: str,
+) -> tuple[tuple[list[str], list[dict], dict] | None, str | None]:
+    """Running-total waterfall. Every category is a floating bar [before, after]
+    so the client can draw each step as a bridge from the previous total; a
+    final 'Total' bar spans 0 → net."""
+    if not (x_column and value_column):
+        return None, "Cannot chart: waterfall requires x_column and a value_column (or y_column)."
+    missing = _missing_columns(prior, [x_column, value_column])
+    if missing:
+        return None, (
+            f"Cannot chart: column(s) not found in the source result — "
+            f"missing {', '.join(missing)}. "
+            f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
+        )
+    labels = []
+    points: list[list[float]] = []
+    running = 0.0
+    for row in raw:
+        v = row.get(value_column, 0)
+        try:
+            v = float(v) if v is not None and v != "" else 0.0
+        except (TypeError, ValueError):
+            v = 0.0
+        start = running
+        running += v
+        labels.append(str(row.get(x_column, "")))
+        points.append([start, running])
+    labels.append("Total")
+    points.append([0, running])
+    datasets = [{"label": _series_label(identity, value_column), "values": points}]
+    axis_labels = {"x": x_label or x_column, "y": y_label or value_column}
+    return (labels, datasets, axis_labels), None
 
 
 def execute_graph(
@@ -281,13 +628,48 @@ def execute_graph(
     stacked: bool = False,
     horizontal: bool = False,
     show_donut: bool = False,
+    ohlc_columns: list[str] | None = None,
+    size_column: str = "",
+    bins: int = 0,
+    signed: bool = False,
+    currency_code: str = "",
+    unit: str = "",
 ) -> dict:
+    """Build a Chart.js-ready payload from a prior run_sql result.
+
+    Supported chart_type values: bar, line, area, scatter, pie, doughnut,
+    candlestick, bubble, histogram, box, heatmap, waterfall.
+
+    Per-type required inputs:
+      bar/line/area/scatter   x_column + y_column (or value_columns[])
+      pie/doughnut            label_column + value_column
+      candlestick             x_column + ohlc_columns=[open, high, low, close]
+                              (value_columns[] optionally adds volume on y2)
+      bubble                  x_column + y_column + size_column
+      histogram               value_column (bins for the bucket count)
+      box                     label_column + value_column
+      heatmap                 x_column + value_columns[] (one row per column)
+      waterfall               x_column + value_column (or y_column)
+
+    All types accept title, description, x_label, y_label. y_format/y2_format
+    may be 'currency', 'percent', 'number', 'compact', 'date', or 'text'.
+    signed/currency_code/unit refine the value-axis formats (e.g. signed=true
+    shows +/-, currency_code='EUR' switches the symbol, unit appends a suffix).
+
+    Returns a dict with: labels, datasets, axis_labels, options (includes
+    'formats'), provenance, and either 'graph_id' or (for errors) 'error'.
+    """
     show_points = _coerce_bool(show_points, False)
     smooth = _coerce_bool(smooth, False)
     fill_area = _coerce_bool(fill_area, False)
     stacked = _coerce_bool(stacked, False)
     horizontal = _coerce_bool(horizontal, False)
     show_donut = _coerce_bool(show_donut, False)
+    signed = _coerce_bool(signed, False)
+    try:
+        bins = max(0, int(bins or 0))
+    except (TypeError, ValueError):
+        bins = 0
 
     if not prior_results:
         return {"error": "No prior results to chart from."}
@@ -297,7 +679,8 @@ def execute_graph(
     # of execute_math's _resolve_prior). Without this, a model that passes the
     # wrong index gets a hard error and re-burns tokens on the same mistake.
     required_columns = _chart_required_columns(
-        chart_type, x_column, y_column, label_column, value_column, value_columns, x_columns
+        chart_type, x_column, y_column, label_column, value_column,
+        value_columns, x_columns, ohlc_columns, size_column,
     )
     prior, prior_index = _resolve_prior(prior_results, source_query_index, required_columns)
 
@@ -321,10 +704,13 @@ def execute_graph(
     if not raw:
         return {"error": "Prior query returned no data — nothing to chart."}
 
-    if chart_type not in (
-        "bar", "line", "pie", "area", "scatter", "radar", "doughnut", "polararea"
-    ):
-        return {"error": f"Unsupported chart type: {chart_type}"}
+    if chart_type not in GraphType.values_list():
+        return {
+            "error": (
+                f"Unsupported chart type: {chart_type}. Supported types: "
+                f"{', '.join(GraphType.values_list())}."
+            )
+        }
 
     multi = source_query_indices or []
     if not isinstance(multi, list):
@@ -358,7 +744,62 @@ def execute_graph(
     merge_out = None
     source_identity = _source_identity(prior)
 
-    if chart_type in ("bar", "line", "area", "scatter"):
+    if chart_type in OHLC_TYPES:
+        built = _build_candlestick(
+            prior, raw, source_identity, x_column, ohlc_columns,
+            value_columns, x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in SIZE_TYPES:
+        built = _build_bubble(
+            prior, raw, source_identity, x_column, y_column,
+            size_column, x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in BINNED_TYPES:
+        built = _build_histogram(
+            prior, raw, source_identity, value_column or y_column, bins, x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in GROUPED_TYPES:
+        built = _build_box(
+            prior, raw, source_identity,
+            label_column or x_column,
+            value_column or y_column or (value_columns[0] if value_columns else ""),
+            x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in MATRIX_TYPES:
+        built = _build_heatmap(
+            prior, raw, source_identity, x_column, value_columns,
+            x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in FLOATING_TYPES:
+        built = _build_waterfall(
+            prior, raw, source_identity, x_column,
+            value_column or y_column, x_label, y_label,
+        )
+        if built[0] is None:
+            return {"error": built[1]}
+        labels, datasets, axis_labels = built[0]
+
+    elif chart_type in AXES_TYPES:
         if not (x_column or (x_columns or [])):
             return {"error": "Cannot chart: x_column is required."}
         cols = [c for c in (value_columns or []) if c]
@@ -373,7 +814,7 @@ def execute_graph(
             }
         merge_out = None
         merge_err = None
-        if len(multi) > 1 and chart_type in ("bar", "line", "area"):
+        if len(multi) > 1 and chart_type in COMPARISON:
             merge_out, merge_err = _merge_sources(
                 prior_results,
                 multi,
@@ -464,7 +905,7 @@ def execute_graph(
                 # renders newest→oldest, which reads backwards. When every label
                 # parses as a date, sort ascending and keep all series (and the
                 # x2 tooltip list) aligned.
-                if chart_type in ("bar", "line", "area"):
+                if chart_type in COMPARISON:
                     order = _chronological_order(labels)
                     if order is not None:
                         labels = [labels[i] for i in order]
@@ -492,7 +933,7 @@ def execute_graph(
                     for i, col in enumerate(cols)
                 ]
 
-    elif chart_type in ("pie", "doughnut", "polararea"):
+    elif chart_type in PIE_LIKE:
         missing = _missing_columns(prior, [label_column, value_column])
         if missing:
             return {
@@ -506,26 +947,18 @@ def execute_graph(
         datasets = [{"label": _series_label(source_identity, y_label or value_column), "values": [row.get(value_column, 0) for row in raw]}]
         axis_labels = {}
 
-    elif chart_type == "radar":
-        cols = value_columns or []
-        missing = _missing_columns(prior, [label_column] + cols)
-        if missing:
-            return {
-                "error": (
-                    "Cannot chart: column(s) not found in the source result — "
-                    f"missing {', '.join(missing)}. "
-                    f"Available columns: {', '.join(_available_columns(prior)) or 'none'}."
-                )
-            }
-        labels = [str(row.get(label_column, "")) for row in raw]
-        datasets = [{"label": _series_label(source_identity, col), "values": [row.get(col, 0) for row in raw]} for col in cols]
-        axis_labels = {}
+    else:
+        return {"error": f"Unsupported chart type: {chart_type}"}
 
     # Comparison guardrail: a title/description that asks for a comparison must
     # never ship with fewer than two series (the model gets a corrective error
     # instead of a broken single-source "X vs Y" chart). Scatter is exempt — an
-    # "x vs y" scatter IS a comparison within one series.
-    if comparison_intent and chart_type != "scatter" and len(datasets) < 2:
+    # "x vs y" scatter IS a comparison within one series. The non-comparison
+    # single-series types (candlestick/bubble/histogram/box/heatmap/waterfall)
+    # are exempt too — a "vs" in their caption is descriptive, not a merge
+    # request, and they cannot overlay multiple sources anyway.
+    guardrail_exempt = frozenset(AXES_TYPES) - COMPARISON
+    if comparison_intent and chart_type not in guardrail_exempt and len(datasets) < 2:
         return {
             "error": (
                 "Your chart requests a comparison ('vs' in the title/description) "
@@ -559,22 +992,76 @@ def execute_graph(
     # render tick labels (e.g. "$1M", "64%", "Jan 2025"). An explicit format
     # wins; otherwise a default is inferred from the column name (revenue →
     # currency, margin/pct → percent) so the user never has to ask for it.
+    # New chart types have family-specific value columns (OHLC close, the
+    # histogram count axis, the heatmap legend), so inference is per family.
     formats = {}
-    for key, column, explicit in (
-        ("x", x_column, x_format),
-        ("y", y_column or (value_columns[0] if value_columns else ""), y_format),
-        ("y2", y2_columns[0] if y2_columns else "", y2_format),
-        ("x2", x2_column, x2_format),
-    ):
-        fmt = explicit or _infer_value_format(column)
-        if fmt:
-            formats[key] = fmt
+    if chart_type in OHLC_TYPES:
+        close_col = (ohlc_columns[3] if ohlc_columns and len(ohlc_columns) > 3 else "")
+        for key, column, explicit in (
+            ("x", x_column, x_format),
+            ("y", close_col, y_format),
+            ("y2", (value_columns[0] if value_columns else ""), y2_format),
+        ):
+            fmt = explicit or _infer_value_format(column)
+            if fmt:
+                formats[key] = fmt
+    elif chart_type in BINNED_TYPES:
+        formats["y"] = y_format or "number"
+    elif chart_type in MATRIX_TYPES:
+        formats["y"] = y_format or "number"
+    elif chart_type in SIZE_TYPES or chart_type in FLOATING_TYPES:
+        for key, column, explicit in (
+            ("x", x_column, x_format),
+            ("y", y_column, y_format),
+        ):
+            fmt = explicit or _infer_value_format(column)
+            if fmt:
+                formats[key] = fmt
+    elif chart_type in GROUPED_TYPES:
+        for key, column, explicit in (
+            ("x", label_column or x_column, x_format),
+            ("y", value_column or y_column or (value_columns[0] if value_columns else ""), y_format),
+        ):
+            fmt = explicit or _infer_value_format(column)
+            if fmt:
+                formats[key] = fmt
+    else:
+        for key, column, explicit in (
+            ("x", x_column, x_format),
+            ("y", y_column or (value_columns[0] if value_columns else ""), y_format),
+            ("y2", y2_columns[0] if y2_columns else "", y2_format),
+            ("x2", x2_column, x2_format),
+        ):
+            fmt = explicit or _infer_value_format(column)
+            if fmt:
+                formats[key] = fmt
+
+    # A currency_code implies a currency value axis even when the column name
+    # does not advertise one (e.g. a bare 'value' column).
+    if currency_code and "y" not in formats:
+        formats["y"] = "currency"
+
     if formats:
+        # Value-axis format modifiers: signed (+/-), currency_code (symbol) and
+        # unit (suffix) upgrade a plain format string into a structured spec so
+        # the client can render e.g. "+$1.5M per share". Plain formats (no
+        # modifiers) stay bare strings for backward compatibility.
+        if signed or currency_code or unit:
+            for key in ("y", "y2"):
+                if key in formats and isinstance(formats[key], str):
+                    spec: dict = {"type": formats[key]}
+                    if signed:
+                        spec["signed"] = True
+                    if currency_code:
+                        spec["currency"] = currency_code
+                    if unit:
+                        spec["unit"] = unit
+                    formats[key] = spec
         options["formats"] = formats
 
     # Main x-axis label skip: the client shows the label only every Nth point
     # (mirror of x2_every_n). Only meaningful for category (non-scatter) axes.
-    if chart_type in ("bar", "line", "area"):
+    if chart_type in COMPARISON:
         try:
             x_every_n = max(1, int(x_every_n or 0))
         except (TypeError, ValueError):

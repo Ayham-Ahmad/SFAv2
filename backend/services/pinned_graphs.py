@@ -152,32 +152,85 @@ async def materialize_pinned_graph(
     tent: TentDatabase, config: Dict, graph_id: str, title: str
 ) -> Dict:
     """Run the query for one graph config and shape it into a chart payload."""
+    graph_type = config.get("graph_type") or "bar"
+
+    # Resolve real column names (schema UIs expose "name: TYPE").
     x_column = _real_column_name(config.get("x_column"))
     y_column = _real_column_name(config.get("y_column"))
-    if not x_column or not y_column:
-        return _base_payload(
-            graph_id, "not configured", title,
-            "Not configured — set it up in Admin Settings.",
-        )
-
-    graph_type = config.get("graph_type") or "bar"
+    label_column = _real_column_name(config.get("label_column"))
+    size_column = _real_column_name(config.get("size_column"))
     y2_columns = [_real_column_name(c) for c in _normalize_list(config.get("y2_columns"))]
+    value_columns = [_real_column_name(c) for c in _normalize_list(config.get("value_columns"))]
+    ohlc_columns = [_real_column_name(c) for c in _normalize_list(config.get("ohlc_columns"))]
     x2_column = _real_column_name(config.get("x2_column"))
 
-    # Chart-type families drive which columns/axes a config may use.
-    pie_like = graph_type in ("pie", "doughnut", "polararea")
+    # Chart-type families drive which columns a config may use and how the
+    # chart is built (see backend/sfa_agent/tools/graph.py execute_graph).
+    pie_like = graph_type in ("pie", "doughnut")
     supports_x2 = graph_type in ("bar", "line", "area")
 
+    box_label = label_column or x_column
+    volume_col = (value_columns[0] if value_columns else y2_columns[0] if y2_columns else "")
+
+    # Which columns must be selected + a column to order the rows by.
     if pie_like:
-        # Pie-like charts map x -> label, y -> value (same shape execute_graph
-        # expects); no secondary axes.
         needed = _dedupe([x_column, y_column])
+        sort_col = x_column
+        x2_column = ""
+    elif graph_type == "candlestick":
+        needed = _dedupe([x_column] + ohlc_columns + ([volume_col] if volume_col else []))
+        sort_col = x_column
+        x2_column = ""
+    elif graph_type == "bubble":
+        needed = _dedupe([x_column, y_column, size_column])
+        sort_col = x_column
+        x2_column = ""
+    elif graph_type == "histogram":
+        needed = _dedupe([y_column])
+        sort_col = y_column
+        x2_column = ""
+    elif graph_type == "box":
+        needed = _dedupe([box_label, y_column])
+        sort_col = box_label
+        x2_column = ""
+    elif graph_type == "heatmap":
+        needed = _dedupe([x_column] + value_columns)
+        sort_col = x_column
+        x2_column = ""
+    elif graph_type == "waterfall":
+        needed = _dedupe([x_column, y_column])
+        sort_col = x_column
         x2_column = ""
     else:
         cols = [x_column, y_column] + y2_columns
         if supports_x2 and x2_column:
             cols.append(x2_column)
         needed = _dedupe(cols)
+        sort_col = x_column
+
+    # Per-type completeness check → "not configured" until the admin fills it in.
+    if pie_like:
+        complete = bool(x_column and y_column)
+    elif graph_type == "candlestick":
+        complete = bool(x_column and len(ohlc_columns) >= 4)
+    elif graph_type == "bubble":
+        complete = bool(x_column and y_column and size_column)
+    elif graph_type == "histogram":
+        complete = bool(y_column)
+    elif graph_type == "box":
+        complete = bool(box_label and y_column)
+    elif graph_type == "heatmap":
+        complete = bool(x_column and value_columns)
+    elif graph_type == "waterfall":
+        complete = bool(x_column and y_column)
+    else:
+        complete = bool(x_column and y_column)
+
+    if not complete or not sort_col or not (config.get("table") or "").strip():
+        return _base_payload(
+            graph_id, "not configured", title,
+            "Not configured — set it up in Admin Settings.",
+        )
 
     limit = None
     if (config.get("data_range_mode") or "all") == "limit":
@@ -187,14 +240,9 @@ async def materialize_pinned_graph(
             limit = None
 
     table = (config.get("table") or "").strip()
-    if not table:
-        return _base_payload(
-            graph_id, "not configured", title,
-            "Not configured — set it up in Admin Settings.",
-        )
 
     query = build_pinned_query(
-        tent.db_type, table, needed, x_column, limit,
+        tent.db_type, table, needed, sort_col, limit,
         x2_column=(x2_column if supports_x2 else ""),
     )
     result = await MultiTenantDBManager.execute_query_for_tent(tent, query)
@@ -231,11 +279,32 @@ async def materialize_pinned_graph(
         chart = execute_graph(
             **shared, label_column=x_column, value_column=y_column
         )
-    elif graph_type == "radar":
+    elif graph_type == "candlestick":
         chart = execute_graph(
             **shared,
-            label_column=x_column,
-            value_columns=[y_column] + y2_columns,
+            x_column=x_column,
+            ohlc_columns=ohlc_columns,
+            value_columns=[volume_col] if volume_col else [],
+        )
+    elif graph_type == "bubble":
+        chart = execute_graph(
+            **shared, x_column=x_column, y_column=y_column, size_column=size_column
+        )
+    elif graph_type == "histogram":
+        chart = execute_graph(
+            **shared, value_column=y_column, bins=config.get("bins") or None
+        )
+    elif graph_type == "box":
+        chart = execute_graph(
+            **shared, label_column=box_label, value_column=y_column
+        )
+    elif graph_type == "heatmap":
+        chart = execute_graph(
+            **shared, x_column=x_column, value_columns=value_columns
+        )
+    elif graph_type == "waterfall":
+        chart = execute_graph(
+            **shared, x_column=x_column, value_column=y_column
         )
     else:
         chart = execute_graph(

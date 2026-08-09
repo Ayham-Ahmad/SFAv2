@@ -8,10 +8,11 @@ import httpx
 
 from ..deps import get_db, check_admin_access
 from ..constants import UserRole, CompanyPlan
+from ..plans import PLAN_LIMITS, PLAN_PRICING
 from ..database.models import User, TentDatabase, Company
 from ..database.schemas import (
     UserCreate, UserOut, UserUpdate,
-    CompanyUpdate, CompanyOut
+    CompanyUpdate, CompanyOut, PlanLimits
 )
 from ..database.events import UserCRUD, CompanyCRUD, NotificationCRUD
 from ..utils.file_upload import save_upload, delete_file, ALLOWED_LOGO_TYPES
@@ -57,6 +58,34 @@ async def get_my_company(
     company.total_storage_mb = round(total_storage, 2)
 
     return company
+
+class PlanCatalogItem(BaseModel):
+    name: str
+    limits: PlanLimits
+    price_monthly: int
+    price_yearly: int
+
+class PlansOut(BaseModel):
+    plans: List[PlanCatalogItem]
+
+@router.get("/plans", response_model=PlansOut)
+async def get_plan_catalog(
+    current_user: User = Depends(check_admin_access),
+    db: Session = Depends(get_db)
+):
+    """The full plan catalog (limits + pricing), so the billing page never
+    duplicates plan values in the frontend."""
+    plans = []
+    for plan in (CompanyPlan.FREE, CompanyPlan.PRO, CompanyPlan.ULTRA):
+        limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[CompanyPlan.FREE])
+        price = PLAN_PRICING.get(plan, {"monthly": 0, "yearly": 0})
+        plans.append(PlanCatalogItem(
+            name=plan.value,
+            limits=PlanLimits(**limits),
+            price_monthly=price["monthly"],
+            price_yearly=price["yearly"],
+        ))
+    return PlansOut(plans=plans)
 
 @router.patch("/company", response_model=CompanyOut)
 async def update_my_company(

@@ -1,5 +1,4 @@
-import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell } from "./base.js";
-import { MANAGER_LIMITS } from "./types.js";
+import { showToast, confirmDoubleAction, getInitials, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, getPlanLimits, formatDateCell } from "./base.js";
 let currentUserId = 0;
 let managersLimit = 2;
 let managersCount = 0;
@@ -31,7 +30,7 @@ async function loadCompany() {
     const company = await fetchCompany();
     if (!company)
         return;
-    managersLimit = MANAGER_LIMITS[company.plan] ?? 2;
+    managersLimit = getPlanLimits(company).managers;
     managersCount = company.managers_count;
     updateAddButton();
 }

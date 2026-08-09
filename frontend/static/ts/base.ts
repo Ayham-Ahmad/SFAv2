@@ -1,3 +1,5 @@
+import { DEFAULT_PLAN_LIMITS, type PlanLimits } from "./types.js";
+
 export type Theme = "dark" | "light";
 export type StoredTheme = Theme | "auto";
 
@@ -397,6 +399,7 @@ export interface CompanyProfile {
   company_id: number;
   company_name: string;
   plan: string;
+  plan_limits?: PlanLimits;
   databases_count: number;
   managers_count: number;
   total_tables_count: number;
@@ -411,6 +414,30 @@ export async function fetchCompany<T = CompanyProfile>(): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Read the plan's quotas straight from the company payload (the backend is the
+ * single source of truth for PLAN_LIMITS). Falls back to the Free-plan
+ * defaults when the payload is missing/malformed so the UI never crashes or
+ * shows NaN on a partial/bad response.
+ */
+export function getPlanLimits(
+  company: { plan_limits?: Partial<PlanLimits> | null } | null | undefined,
+): PlanLimits {
+  const raw = company?.plan_limits;
+  if (!raw || typeof raw !== "object") {
+    console.warn("getPlanLimits: plan_limits missing from company payload, using defaults");
+    return { ...DEFAULT_PLAN_LIMITS };
+  }
+  const num = (v: unknown, fb: number): number =>
+    typeof v === "number" && Number.isFinite(v) ? v : fb;
+  return {
+    dbs: num(raw.dbs, DEFAULT_PLAN_LIMITS.dbs),
+    managers: num(raw.managers, DEFAULT_PLAN_LIMITS.managers),
+    tables: num(raw.tables, DEFAULT_PLAN_LIMITS.tables),
+    storage_mb: num(raw.storage_mb, DEFAULT_PLAN_LIMITS.storage_mb),
+  };
 }
 
 /** Shared date formatting (F-L16): one locale/format, one fallback everywhere. */

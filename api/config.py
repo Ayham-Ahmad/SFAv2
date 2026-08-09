@@ -14,15 +14,12 @@ class StaticSettings(BaseSettings):
     ALGORITHM:                  str   = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int  = 1440
     DATABASE_URL:               str   = "sqlite:///./api/database/data/sfa_database.db"
-    TIMEOUT_SECONDS:            int   = 180
     ROW_LIMIT:                  int   = 100
+    CHART_ROW_LIMIT:            int   = 100000
     AGGREGATE_ROW_LIMIT:        int   = 500
     MAX_GRAPHS:                 int   = 1000
     CONNECTION_TTL_MINUTES:     int   = 30
     MAX_CACHED_CONNECTIONS:     int   = 100
-    MAX_ITERATIONS:             int   = 10
-    MAX_SCRATCHPAD_CHARS:       int   = 12000
-    VERIFIER_SCRATCHPAD_CHARS:  int   = 6000
     CHAT_MESSAGE_MAX_LENGTH:    int   = 2000
     MAX_CONCURRENT_TOOLS:       int   = 4
     ADMIN_PAGE_MAX_LIMIT:       int   = 100
@@ -69,8 +66,3 @@ if settings.DATABASE_URL.startswith("sqlite"):
     if not db_folder.exists():
         db_folder.mkdir(parents=True, exist_ok=True)
         logger.info("Created directory: %s", db_folder)
-
-tent_root = Path(settings.TENT_FILE_ROOT)
-if not tent_root.exists():
-    tent_root.mkdir(parents=True, exist_ok=True)
-    logger.info("Created directory: %s", settings.TENT_FILE_ROOT)

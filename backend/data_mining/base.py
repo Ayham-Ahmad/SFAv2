@@ -24,7 +24,7 @@ class BaseDataManager(ABC):
         pass
 
     @abstractmethod
-    def execute_query(self, query: str) -> Any:
+    def execute_query(self, query: str, row_limit: int | None = None) -> Any:
         pass
 
     @abstractmethod

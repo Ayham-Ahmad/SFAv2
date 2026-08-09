@@ -5,7 +5,8 @@ from pydantic import BaseModel
 
 from ..models import User
 from .modify_events import record_modification, get_current_snapshot
-from ...constants import TableName, ActionType, PLAN_LIMITS, CompanyPlan, UserRole
+from ...constants import TableName, ActionType, CompanyPlan, UserRole
+from ...plans import PLAN_LIMITS
 from ...utils import to_dict
 from ...security import get_password_hash
 

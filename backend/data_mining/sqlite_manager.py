@@ -122,7 +122,7 @@ class SQLiteManager(BaseDataManager):
                 success=False, message="SQLite Schema Error", error=str(e)
             )
 
-    def execute_query(self, query: str) -> Any:
+    def execute_query(self, query: str, row_limit: int | None = None) -> Any:
         if not self.connect():
             return create_response(success=False, message="Database disconnected")
 
@@ -136,9 +136,14 @@ class SQLiteManager(BaseDataManager):
             cursor = self.conn.cursor()
             cursor.execute(query)
 
-            rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
-            truncated = len(rows) > settings.ROW_LIMIT
-            rows = rows[:settings.ROW_LIMIT]
+            limit = settings.ROW_LIMIT if row_limit is None else row_limit
+            if limit is not None and limit > 0:
+                rows = cursor.fetchmany(limit + 1)
+                truncated = len(rows) > limit
+                rows = rows[:limit]
+            else:
+                rows = cursor.fetchall()
+                truncated = False
             cursor.close()
 
             data = [dict(row) for row in rows]

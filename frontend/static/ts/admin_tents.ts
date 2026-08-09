@@ -7,10 +7,10 @@ import {
   hideModal,
   bindModalKeydown,
   fetchCompany,
+  getPlanLimits,
   formatDateCell,
 } from "./base.js";
 import type { TentOut, CompanyOut } from "./types.js";
-import { PLAN_LIMITS } from "./types.js";
 
 let databasesLimit = 1;
 let databasesCount = 0;
@@ -468,7 +468,7 @@ editForm?.addEventListener("submit", async (e) => {
 async function loadCompany(): Promise<void> {
   const company = await fetchCompany<CompanyOut>();
   if (!company) return;
-  databasesLimit = PLAN_LIMITS[company.plan]?.dbs ?? 1;
+  databasesLimit = getPlanLimits(company).dbs;
   databasesCount = company.databases_count;
   updateAddButton();
 }

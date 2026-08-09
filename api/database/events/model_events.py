@@ -3,77 +3,11 @@ from sqlalchemy.orm import Session
 from typing import Optional, List
 
 from ..models import ModelConfig
-from ...utils import to_dict
-from ...constants import AIModel, MODEL_ROLE_TESTING
+from ...constants import ModelRole
 from ..schemas.model_configs import ModelConfigCreate, ModelConfigUpdate
 
 
-DEFAULT_MODELS = [
-    {
-        "model_id": AIModel.OPENAI_GPT_OSS_120B.value,
-        "display_name": "GPT-OSS 120B",
-        "provider": "groq",
-        "input_price": 0.15,
-        "output_price": 0.60,
-        "context_window": 131072,
-        "plans": ["free", "pro", "ultra"],
-        "active": True,
-        "is_intent_model": False,
-    },
-    {
-        "model_id": AIModel.QWEN_3_27B.value,
-        "display_name": "Qwen 3.6 27B",
-        "provider": "groq",
-        "input_price": 0.10,
-        "output_price": 0.40,
-        "context_window": 65536,
-        "plans": ["free", "pro", "ultra"],
-        "active": True,
-        "is_intent_model": False,
-    },
-    {
-        "model_id": AIModel.GPT_OSS_20B.value,
-        "display_name": "GPT-OSS 20B",
-        "provider": "groq",
-        "input_price": 0.05,
-        "output_price": 0.15,
-        "context_window": 32768,
-        "plans": ["free", "pro", "ultra"],
-        "active": True,
-        "is_intent_model": True,
-    },
-    {
-        "model_id": AIModel.LOCAL_LLM.value,
-        "display_name": "Local LLM",
-        "provider": "local",
-        "input_price": 0.00,
-        "output_price": 0.00,
-        "context_window": 8192,
-        "plans": ["ultra"],
-        "active": True,
-        "is_intent_model": False,
-    },
-]
-
-
 class ModelConfigCRUD:
-
-    @staticmethod
-    def seed_defaults(db: Session):
-        # Business rule (v0.8): every cloud model is available to every plan;
-        # the only per-plan difference is that the Local LLM is Ultra-only.
-        # Plans are synced each startup so an existing install is migrated to
-        # the same rule. `active` and other fields are left untouched so a
-        # super-admin can still disable a model or add custom ones.
-        existing_ids = {m.model_id for m in db.query(ModelConfig.model_id).all()}
-        for entry in DEFAULT_MODELS:
-            if entry["model_id"] not in existing_ids:
-                db.add(ModelConfig(**entry))
-            else:
-                record = db.query(ModelConfig).filter(ModelConfig.model_id == entry["model_id"]).first()
-                if record and (record.plans or []) != entry["plans"]:
-                    record.plans = entry["plans"]
-        db.commit()
 
     @staticmethod
     def get_all(db: Session) -> List[ModelConfig]:
@@ -100,7 +34,7 @@ class ModelConfigCRUD:
         all_rows = ModelConfigCRUD.get_all(db)
         return [
             m for m in all_rows
-            if m.active or m.role == MODEL_ROLE_TESTING
+            if m.active or m.role == ModelRole.TESTING
         ]
 
     @staticmethod

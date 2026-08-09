@@ -128,7 +128,7 @@ class MySQLManager(BaseDataManager):
                 success=False, message="MySQL Schema Extraction Failed", error=str(e)
             )
 
-    def execute_query(self, query: str) -> Any:
+    def execute_query(self, query: str, row_limit: int | None = None) -> Any:
         if not self.connect():
             return create_response(success=False, message="Database disconnected")
 
@@ -142,9 +142,14 @@ class MySQLManager(BaseDataManager):
             cursor = self.conn.cursor(dictionary=True, buffered=True)
             cursor.execute(query)
 
-            rows = cursor.fetchmany(settings.ROW_LIMIT + 1)
-            truncated = len(rows) > settings.ROW_LIMIT
-            rows = rows[:settings.ROW_LIMIT]
+            limit = settings.ROW_LIMIT if row_limit is None else row_limit
+            if limit is not None and limit > 0:
+                rows = cursor.fetchmany(limit + 1)
+                truncated = len(rows) > limit
+                rows = rows[:limit]
+            else:
+                rows = cursor.fetchall()
+                truncated = False
 
             if truncated:
                 while cursor.fetchmany(500):

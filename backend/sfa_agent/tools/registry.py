@@ -229,8 +229,19 @@ GRAPH_TOOL = {
             "(pass value_columns[] instead of y_column for multiple series). "
             "x_column must match the requested granularity (for 'by quarter' use "
             "x_column='quarter', not the year).\n"
-            "  pie → requires label_column + value_column\n"
-            "  radar → requires label_column + value_columns[]\n"
+            "  pie, doughnut → requires label_column + value_column\n"
+            "  candlestick → requires x_column + ohlc_columns=[open, high, low, close]; "
+            "optional value_columns[0] plots as volume on a right y-axis\n"
+            "  bubble → requires x_column + y_column + size_column (size_column drives "
+            "the bubble radius)\n"
+            "  histogram → requires a numeric value_column (rows grouped into bins; "
+            "optional bins overrides the count, default ~10)\n"
+            "  box → requires label_column + value_column (one box plot per label group, "
+            "outliers shown)\n"
+            "  heatmap → requires x_column + value_columns (cell color intensity = value, "
+            "one row per value column)\n"
+            "  waterfall → requires x_column + value_column (a single cumulative "
+            "increase/decrease/total series)\n"
             "All types accept optional: title, x_label, y_label.\n"
             "Line extras: show_points, smooth, fill_area.\n"
             "Area extras: stacked.\n"
@@ -242,6 +253,9 @@ GRAPH_TOOL = {
             "automatically — do not pass y_format for them; only pass y_format to "
             "deliberately override: currency (dollar amounts), percent (fractions "
             "like 0.64 → 64%), compact (1.2K), number, date, text.\n"
+            "Format modifiers: signed (true → prefix \"+\" on positive values, e.g. "
+            "change %), currency_code (ISO code like \"EUR\"), unit (suffix like "
+            "\"per share\").\n"
             "COMPARISONS: to overlay two or more sources on ONE chart (e.g. AAPL vs "
             "GOOGL close), pass source_query_indices (a list of the source_query_index "
             "values to compare) INSTEAD of source_query_index. Each source needs the "
@@ -264,7 +278,11 @@ GRAPH_TOOL = {
                 },
                 "chart_type": {
                     "type": "string",
-                    "enum": ["bar", "line", "pie", "area", "scatter", "radar"],
+                    "enum": [
+                        "bar", "line", "pie", "doughnut", "area", "scatter",
+                        "candlestick", "bubble", "histogram", "box", "heatmap",
+                        "waterfall",
+                    ],
                 },
                 "title": {"type": "string"},
                 "description": {"type": "string"},
@@ -276,6 +294,28 @@ GRAPH_TOOL = {
                 "label_column": {"type": "string"},
                 "value_column": {"type": "string"},
                 "value_columns": {"type": "array", "items": {"type": "string"}},
+                "ohlc_columns": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "candlestick only: [open, high, low, close] column names.",
+                },
+                "size_column": {
+                    "type": "string",
+                    "description": "bubble only: column that drives the bubble radius.",
+                },
+                "bins": {
+                    "type": "integer",
+                    "description": "histogram only: number of bins (default ~10).",
+                },
+                "signed": {"type": ["boolean", "string"]},
+                "currency_code": {
+                    "type": "string",
+                    "description": "ISO currency code (e.g. 'EUR') for y-axis money formatting.",
+                },
+                "unit": {
+                    "type": "string",
+                    "description": "Unit suffix appended to y-axis values (e.g. 'per share').",
+                },
                 # Qwen emits booleans as "true"/"false" strings; accept both and
                 # coerce at the execute_graph boundary (Error #3).
                 "show_points": {"type": ["boolean", "string"]},

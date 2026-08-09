@@ -20,6 +20,7 @@ async def execute_mongo(
     data_mining,
     queries: list[dict],
     query_timeout: float = QUERY_TIMEOUT,
+    row_limit: int | None = None,
 ) -> list[dict]:
     """Run one or more MongoDB queries against the company's tents.
 
@@ -34,6 +35,10 @@ async def execute_mongo(
       only read-only stages are allowed (``$match``/``$group``/``$sort``/
       ``$project``/``$limit``/``$unwind``), so monthly-averages / time-series
       grouping work while joins and writes stay blocked.
+
+    ``row_limit`` raises the cap for charting so a chart can be built from the
+    FULL result set even though the LLM preview stays capped (mirror of the SQL
+    chart re-fetch).
 
     Results use the same shape as execute_retrieval so the caller (ToolsManager,
     prior_tool_results, the numeric verifier) can treat them identically. When
@@ -78,7 +83,8 @@ async def execute_mongo(
             "filter": db_filter,
         }
         if operation == "find":
-            payload["limit"] = max(1, min(int(q.get("limit") or ROW_LIMIT), ROW_LIMIT))
+            cap = row_limit if row_limit else ROW_LIMIT
+            payload["limit"] = max(1, min(int(q.get("limit") or cap), cap))
         elif operation == "distinct":
             key = q.get("key")
             if not isinstance(key, str) or not key or key.startswith("$"):
@@ -103,13 +109,13 @@ async def execute_mongo(
                     "error": f"Pipeline rejected: {pipeline_error}",
                     "fixes_applied": [],
                 }
-            payload["limit"] = AGGREGATE_ROW_LIMIT
+            payload["limit"] = row_limit if row_limit else AGGREGATE_ROW_LIMIT
             payload["pipeline"] = pipeline
         query_json = json.dumps(payload, default=str)
 
         try:
             df, truncated = await asyncio.wait_for(
-                data_mining.execute_mongo(tent_id, query_json),
+                data_mining.execute_mongo(tent_id, query_json, row_limit=row_limit),
                 timeout=query_timeout,
             )
         except asyncio.TimeoutError:
@@ -125,7 +131,11 @@ async def execute_mongo(
                 "fixes_applied": [],
             }
 
-        op_limit = AGGREGATE_ROW_LIMIT if operation == "aggregate" else ROW_LIMIT
+        op_limit = (
+            row_limit
+            if row_limit
+            else (AGGREGATE_ROW_LIMIT if operation == "aggregate" else ROW_LIMIT)
+        )
         capped = df.head(op_limit)
         result = {
             "query_index": i,

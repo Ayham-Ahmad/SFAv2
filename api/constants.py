@@ -5,7 +5,8 @@ class UserRole(str, Enum):
     ADMIN = "admin"
     MANAGER = "manager"
 
-MODEL_ROLE_TESTING = "testing"
+class ModelRole(str, Enum):
+    TESTING = "testing"
 
 class TableName(str, Enum):
     USERS = "users"
@@ -17,43 +18,10 @@ class ActionType(str, Enum):
     UPDATE = "update"
     DELETE = "delete"
 
-class AIModel(str, Enum):
-    OPENAI_GPT_OSS_120B = r"openai/gpt-oss-120b"
-    QWEN_3_27B = r"qwen/qwen3.6-27b"
-    GPT_OSS_20B = r"openai/gpt-oss-20b"
-    LOCAL_LLM = "local-llm"
-    # Deprecated — kept for backwards compat with existing DB rows
-    LLAMA_33_70B = r"llama-3.3-70b-versatile"
-    LLAMA_31_8B = r"llama-3.1-8b-instant"
-
 class CompanyPlan(str, Enum):
     FREE = "free"
     PRO = "pro"
     ULTRA = "ultra"
-
-PLAN_LIMITS = {
-    CompanyPlan.FREE: {
-        "dbs": 1,
-        "managers": 2,
-        "tables": 20,
-        "storage_mb": 50,
-        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B],
-    },
-    CompanyPlan.PRO: {
-        "dbs": 5,
-        "managers": 10,
-        "tables": 100,
-        "storage_mb": 500,
-        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B],
-    },
-    CompanyPlan.ULTRA: {
-        "dbs": 20,
-        "managers": 50,
-        "tables": 1000,
-        "storage_mb": 5000,
-        "allowed_models": [AIModel.GPT_OSS_20B, AIModel.QWEN_3_27B, AIModel.OPENAI_GPT_OSS_120B, AIModel.LOCAL_LLM],
-    },
-}
 
 class DatabaseType(str, Enum):
     SQLITE = "sqlite"
@@ -90,9 +58,27 @@ class GraphType(str, Enum):
     PIE = "pie"
     AREA = "area"
     DOUGHNUT = "doughnut"
-    RADAR = "radar"
     SCATTER = "scatter"
-    POLARAREA = "polararea"
+    CANDLESTICK = "candlestick"
+    BUBBLE = "bubble"
+    HISTOGRAM = "histogram"
+    BOX = "box"
+    HEATMAP = "heatmap"
+    WATERFALL = "waterfall"
+
+    @classmethod
+    def values_list(cls) -> list[str]:
+        return [member.value for member in cls]
+
+    @classmethod
+    def normalize(cls, value: str) -> str:
+        if value in cls.values_list():
+            return value
+        return (
+            f"Unsupported chart type: {value}. Supported types: "
+            + ", ".join(cls.values_list()) + "."
+        )
+
 
 class MetricFormat(str, Enum):
     TEXT = "text"
@@ -101,8 +87,8 @@ class MetricFormat(str, Enum):
     NUMBER = "number"
     COMPACT = "compact"
     DATE = "date"
+    DURATION = "duration"
 
-FORBIDDEN_KEYWORDS = [
-    "DROP", "DELETE", "INSERT", "UPDATE", "ALTER", "TRUNCATE", 
-    "GRANT", "REVOKE", "CREATE", "REPLACE", "EXEC", "MERGE"
-]
+    @classmethod
+    def values_list(cls) -> list[str]:
+        return [member.value for member in cls]

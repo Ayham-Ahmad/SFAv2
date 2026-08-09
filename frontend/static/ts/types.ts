@@ -27,6 +27,11 @@ export interface GraphConfig {
   x2_every_n: number | null;
   horizontal: boolean | null;
   stacked: boolean | null;
+  label_column: string | null;
+  size_column: string | null;
+  bins: number | null;
+  ohlc_columns: string[] | null;
+  value_columns: string[] | null;
   data_range_mode: string | null;
   data_range_limit: number | null;
 }
@@ -45,10 +50,18 @@ export interface CompanySettings {
   local_llm_config: LocalLLMConfig;
 }
 
+export interface PlanLimits {
+  dbs: number;
+  managers: number;
+  tables: number;
+  storage_mb: number;
+}
+
 export interface CompanyOut {
   company_id: number;
   company_name: string;
   plan: string;
+  plan_limits?: PlanLimits;
   settings: CompanySettings;
   databases_count: number;
   managers_count: number;
@@ -102,10 +115,58 @@ export interface TrackingTag {
   label: string;
 }
 
+export interface CandlestickPoint {
+  x: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
+
+export interface BubblePoint {
+  x: number;
+  y: number;
+  r: number;
+}
+
+export interface BoxPoint {
+  min: number;
+  q1: number;
+  median: number;
+  q3: number;
+  max: number;
+  mean: number;
+  outliers?: number[];
+}
+
+export interface MatrixPoint {
+  x: number;
+  y: number;
+  v: number;
+  col: string;
+}
+
+export type ChartDatasetValue =
+  | number
+  | { x: number; y: number }
+  | CandlestickPoint
+  | BubblePoint
+  | BoxPoint
+  | MatrixPoint
+  | [number, number];
+
+export interface FormatSpec {
+  type: string;
+  signed?: boolean;
+  currency?: string;
+  unit?: string;
+}
+
 export interface ChartDataset {
   label?: string;
-  values: (number | { x: number; y: number })[];
+  values: ChartDatasetValue[];
   axis?: string;
+  type?: string;
 }
 
 export interface ChartAxisLabels {
@@ -115,6 +176,7 @@ export interface ChartAxisLabels {
   x2?: string;
   x2_labels?: string[];
   x2_values?: string[];
+  y_labels?: string[];
 }
 
 export interface ChartOptions {
@@ -125,7 +187,7 @@ export interface ChartOptions {
   show_donut?: boolean;
   stacked?: boolean;
   x_every_n?: number;
-  formats?: { x?: string; y?: string; y2?: string; x2?: string };
+  formats?: { x?: FormatSpec | string; y?: FormatSpec | string; y2?: FormatSpec | string; x2?: FormatSpec | string };
 }
 
 export interface ChartProvenance {
@@ -243,50 +305,9 @@ export interface SchemaTent {
   tables: SchemaTable[];
 }
 
-export const MANAGER_LIMITS: Record<string, number> = {
-  free: 2,
-  pro: 10,
-  ultra: 50,
-};
-
-export const PLAN_LIMITS: Record<
-  string,
-  {
-    dbs: number;
-    managers: number;
-    tables: number;
-    storage_mb: number;
-    allowed_models: string[];
-  }
-> = {
-  free: {
-    dbs: 1,
-    managers: 2,
-    tables: 20,
-    storage_mb: 50,
-    allowed_models: ["llama-3.1-8b-instant"],
-  },
-  pro: {
-    dbs: 5,
-    managers: 10,
-    tables: 100,
-    storage_mb: 500,
-    allowed_models: [
-      "llama-3.1-8b-instant",
-      "llama-3.3-70b-versatile",
-      "openai/gpt-oss-120b",
-    ],
-  },
-  ultra: {
-    dbs: 20,
-    managers: 50,
-    tables: 1000,
-    storage_mb: 5000,
-    allowed_models: [
-      "llama-3.1-8b-instant",
-      "llama-3.3-70b-versatile",
-      "openai/gpt-oss-120b",
-      "local-llm",
-    ],
-  },
+export const DEFAULT_PLAN_LIMITS: PlanLimits = {
+  dbs: 1,
+  managers: 2,
+  tables: 20,
+  storage_mb: 50,
 };

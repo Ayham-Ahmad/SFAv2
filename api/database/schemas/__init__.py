@@ -4,8 +4,8 @@ from .auth import TokenData
 from .users import UserBase, UserCreate, UserOut, UserPreferences, UserUpdate
 
 from .companies import (
-    CompanyBase, CompanyCreate, CompanyUpdate, CompanyOut, 
-    CompanySettings, CompanyTentSettings, PLAN_LIMITS,
+    CompanyBase, CompanyCreate, CompanyUpdate, CompanyOut,
+    CompanySettings, CompanyTentSettings, PlanLimits,
     RegisterRequest, OnboardRequest,
     RegisterResponse
 )
@@ -20,8 +20,8 @@ __all__ = [
     "BaseSchema",
     "TokenData",
     "UserBase", "UserCreate", "UserOut", "UserPreferences", "UserUpdate",
-    "CompanyBase", "CompanyCreate", "CompanyUpdate", "CompanyOut", 
-    "CompanySettings", "CompanyTentSettings", "PLAN_LIMITS", "OnboardRequest",
+    "CompanyBase", "CompanyCreate", "CompanyUpdate", "CompanyOut",
+    "CompanySettings", "CompanyTentSettings", "PlanLimits", "OnboardRequest",
     "RegisterRequest", "RegisterResponse",
     "TentOut", "TentCreate", "TentUpdate",
     "ChatRequest", "InteractionCreate", "Performance", "get_usage_metrics_dict",

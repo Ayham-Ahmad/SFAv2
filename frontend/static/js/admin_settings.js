@@ -1,10 +1,26 @@
-import { showToast, fetchJSON, fetchCompany, formatDateCell, escapeHtml } from "./base.js";
-import { PLAN_LIMITS } from "./types.js";
+import { showToast, fetchJSON, fetchCompany, getPlanLimits, formatDateCell, escapeHtml } from "./base.js";
+import { GRAPH_TYPES, METRIC_FORMATS } from "./chart_enums.js";
+import { initMultiSelect, refreshMultiSelect, syncMultiSelect } from "./multiselect.js";
 let companyData = null;
 let activeGraphIndex = 1;
 let schemaTree = [];
 let graphDrafts = { 1: {}, 2: {} };
+populateEnumSelects();
+initMultiSelect("graph_ohlc_columns");
+initMultiSelect("graph_value_columns");
 loadCompany();
+function populateEnumSelects() {
+    const typeSel = document.getElementById("graph_type");
+    if (typeSel) {
+        typeSel.innerHTML = GRAPH_TYPES.map((t) => `<option value="${t}">${t.charAt(0).toUpperCase() + t.slice(1)}</option>`).join("");
+    }
+    for (const id of ["graph_x_format", "graph_y_format", "graph_y2_format", "graph_x2_format"]) {
+        const sel = document.getElementById(id);
+        if (sel) {
+            sel.innerHTML = METRIC_FORMATS.map((f) => `<option value="${f}">${f.charAt(0).toUpperCase() + f.slice(1)}</option>`).join("");
+        }
+    }
+}
 // ── Load & Populate ───────────────────────────────────────────────────────────
 async function loadCompany() {
     const data = await fetchCompany();
@@ -53,7 +69,7 @@ function populateAll(data) {
     renderLimits(data);
 }
 function renderLimits(data) {
-    const limits = PLAN_LIMITS[data.plan] ?? PLAN_LIMITS["free"];
+    const limits = getPlanLimits(data);
     const usage = {
         limit_dbs: [data.databases_count, limits.dbs],
         limit_managers: [data.managers_count, limits.managers],
@@ -75,16 +91,6 @@ function renderLimits(data) {
         el.classList.toggle("limit-over", over);
         el.title = over ? "Over the limit for your current plan." : "";
     }
-    const pillsContainer = document.getElementById("model_pills");
-    if (pillsContainer) {
-        pillsContainer.innerHTML = "";
-        for (const model of limits.allowed_models) {
-            const pill = document.createElement("span");
-            pill.className = "model-pill";
-            pill.textContent = model;
-            pillsContainer.appendChild(pill);
-        }
-    }
 }
 // ── Graph 1/2 Navigation ──────────────────────────────────────────────────────
 const graphPrev = document.getElementById("graph_prev");
@@ -102,7 +108,7 @@ graphNext?.addEventListener("click", () => {
 function loadGraphForm(idx) {
     const label = document.getElementById("graph_label");
     if (label)
-        label.textContent = String(idx);
+        label.textContent = `Pinned Graph ${idx}`;
     if (graphPrev)
         graphPrev.style.opacity = idx === 1 ? "0.3" : "1";
     if (graphNext)
@@ -122,6 +128,7 @@ function loadGraphForm(idx) {
     setInputValue("graph_range_limit", source.data_range_limit ?? 12);
     setInputValue("graph_x2_every_n", source.x2_every_n ?? "");
     setInputValue("graph_x_every_n", source.x_every_n ?? "");
+    setInputValue("graph_bins", source.bins ?? "");
     setCheckValue("graph_horizontal", !!source.horizontal);
     setCheckValue("graph_stacked", !!source.stacked);
     populateGraphPickers(source);
@@ -160,7 +167,15 @@ function populateColumnOptions(tentId, tableName, source) {
     fillColumnSelect("graph_y_column", cols);
     fillColumnSelect("graph_x2_column", cols, true);
     fillColumnSelect("graph_y2_columns", cols, true);
+    fillColumnSelect("graph_label_column", cols, true);
+    fillColumnSelect("graph_size_column", cols, true);
+    fillMultiColumnSelect("graph_ohlc_columns", cols);
+    fillMultiColumnSelect("graph_value_columns", cols);
     setSelectValue("graph_y2_columns", (source?.y2_columns || [])[0] ?? "");
+    setSelectValue("graph_label_column", source?.label_column ?? "");
+    setSelectValue("graph_size_column", source?.size_column ?? "");
+    setMultiSelectValue("graph_ohlc_columns", source?.ohlc_columns || []);
+    setMultiSelectValue("graph_value_columns", source?.value_columns || []);
 }
 function fillColumnSelect(id, cols, allowNone = false) {
     const sel = document.getElementById(id);
@@ -168,6 +183,14 @@ function fillColumnSelect(id, cols, allowNone = false) {
         return;
     const options = allowNone ? '<option value="">None</option>' : '<option value="">Select column...</option>';
     sel.innerHTML = options + cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+}
+function fillMultiColumnSelect(id, cols) {
+    const sel = document.getElementById(id);
+    if (!sel)
+        return;
+    sel.multiple = true;
+    sel.innerHTML = cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    refreshMultiSelect(id);
 }
 const graphTentSel = document.getElementById("graph_tent");
 const graphTableSel = document.getElementById("graph_table");
@@ -203,6 +226,11 @@ function saveGraphDraft() {
         x2_every_n: getNum("graph_x2_every_n") || null,
         horizontal: getCheckVal("graph_horizontal"),
         stacked: getCheckVal("graph_stacked"),
+        label_column: getSelectVal("graph_label_column") || null,
+        size_column: getSelectVal("graph_size_column") || null,
+        bins: getNum("graph_bins") || null,
+        ohlc_columns: getMultiSelectVals("graph_ohlc_columns"),
+        value_columns: getMultiSelectVals("graph_value_columns"),
         data_range_mode: getSelectVal("graph_range_mode"),
         data_range_limit: getNum("graph_range_limit"),
     };
@@ -279,10 +307,58 @@ async function saveGraph() {
         showToast("Database and Table are required.", "error");
         return;
     }
+    const type = getSelectVal("graph_type");
     const x = getSelectVal("graph_x_column");
     const y = getSelectVal("graph_y_column");
-    if (!x || !y) {
-        showToast("X Column and Y Column are required.", "error");
+    const label = getSelectVal("graph_label_column");
+    const size = getSelectVal("graph_size_column");
+    const ohlc = getMultiSelectVals("graph_ohlc_columns");
+    const values = getMultiSelectVals("graph_value_columns");
+    let missing = null;
+    if (type === "candlestick") {
+        if (!x)
+            missing = "X Column";
+        else if (ohlc.length < 4)
+            missing = "OHLC Columns (open, high, low, close)";
+    }
+    else if (type === "bubble") {
+        if (!x)
+            missing = "X Column";
+        else if (!y)
+            missing = "Y Column";
+        else if (!size)
+            missing = "Size Column";
+    }
+    else if (type === "histogram") {
+        if (!y)
+            missing = "Y Column (value)";
+    }
+    else if (type === "box") {
+        if (!label)
+            missing = "Label Column";
+        else if (!y)
+            missing = "Y Column (value)";
+    }
+    else if (type === "heatmap") {
+        if (!x)
+            missing = "X Column";
+        else if (values.length === 0)
+            missing = "Value Columns";
+    }
+    else if (type === "waterfall") {
+        if (!x)
+            missing = "X Column";
+        else if (!y)
+            missing = "Y Column (value)";
+    }
+    else {
+        if (!x)
+            missing = "X Column";
+        else if (!y)
+            missing = "Y Column";
+    }
+    if (missing) {
+        showToast(`${missing} is required for ${type}.`, "error");
         return;
     }
     saveGraphDraft();
@@ -362,6 +438,21 @@ function getNum(id) {
 }
 function getSelectVal(id) {
     return document.getElementById(id)?.value ?? "";
+}
+function getMultiSelectVals(id) {
+    const sel = document.getElementById(id);
+    if (!sel)
+        return [];
+    return Array.from(sel.selectedOptions).map((o) => o.value).filter(Boolean);
+}
+function setMultiSelectValue(id, values) {
+    const sel = document.getElementById(id);
+    if (!sel)
+        return;
+    const wanted = new Set(values);
+    for (const opt of Array.from(sel.options))
+        opt.selected = wanted.has(opt.value);
+    syncMultiSelect(id);
 }
 function getCheckVal(id) {
     return document.getElementById(id)?.checked ?? false;

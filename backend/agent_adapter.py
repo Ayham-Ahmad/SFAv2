@@ -61,27 +61,27 @@ class AgentDataMining:
             raise PermissionError(f"Tent {tent_id} not found or not owned by company.")
         return tent
 
-    async def execute_sql(self, tent_id: int, sql: str) -> pd.DataFrame:
+    async def execute_sql(self, tent_id: int, sql: str, row_limit: int | None = None) -> pd.DataFrame:
         tent = self._get_owned_tent(tent_id)
         if tent.db_type == DatabaseType.MONGODB:
             raise RuntimeError(
                 f"Tent {tent_id} is a MongoDB source; MongoDB does not speak SQL. "
                 "Query it through the Mongo path instead."
             )
-        response = await MultiTenantDBManager.execute_query_for_tent(tent, sql.strip())
+        response = await MultiTenantDBManager.execute_query_for_tent(tent, sql.strip(), row_limit=row_limit)
         if not response.get("success"):
             msg = response.get("error") or response.get("message") or "query failed"
             raise RuntimeError(msg)
         return _rows_to_dataframe(response.get("data", {}))
 
-    async def execute_mongo(self, tent_id: int, query: str) -> tuple[pd.DataFrame, bool]:
+    async def execute_mongo(self, tent_id: int, query: str, row_limit: int | None = None) -> tuple[pd.DataFrame, bool]:
         tent = self._get_owned_tent(tent_id)
         if tent.db_type != DatabaseType.MONGODB:
             raise RuntimeError(
                 f"Tent {tent_id} is not a MongoDB source (db_type={tent.db_type}); "
                 "the Mongo path only works on MongoDB tents."
             )
-        response = await MultiTenantDBManager.execute_query_for_tent(tent, query)
+        response = await MultiTenantDBManager.execute_query_for_tent(tent, query, row_limit=row_limit)
         if not response.get("success"):
             msg = response.get("error") or response.get("message") or "query failed"
             raise RuntimeError(msg)

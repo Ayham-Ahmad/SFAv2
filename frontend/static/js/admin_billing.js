@@ -2,13 +2,14 @@ import { showToast, fetchJSON, fetchCompany } from "./base.js";
 // ── State ─────────────────────────────────────────────────────────────────────
 let currentPlan = "free";
 let isYearly = false;
-const PRICES = {
-    pro: { monthly: 29, yearly: 278 },
-    ultra: { monthly: 99, yearly: 950 },
-};
 const PLAN_ORDER = ["free", "pro", "ultra"];
+// Plan catalog (limits + pricing) fetched from /api/admin/plans — the backend
+// is the single source of truth. Empty until loaded; the static lists/prices
+// in billing.html stay visible as a fallback if the fetch fails.
+let planCatalog = [];
 renderBilling();
 loadCompany();
+loadPlans();
 async function loadCompany() {
     const data = await fetchCompany();
     if (!data) {
@@ -17,6 +18,47 @@ async function loadCompany() {
     }
     currentPlan = data.plan;
     renderBilling();
+}
+async function loadPlans() {
+    try {
+        const data = await fetchJSON("/api/admin/plans", { toastErrors: false });
+        if (data?.plans?.length) {
+            planCatalog = data.plans;
+            renderFeatures();
+            updatePrices();
+        }
+    }
+    catch {
+        // Keep the template's static feature lists/prices as a fallback.
+        showToast("Failed to load plan details.", "error");
+    }
+}
+function catalogFor(plan) {
+    return planCatalog.find((p) => p.name === plan);
+}
+function formatStorage(mb) {
+    if (mb >= 1000) {
+        const gb = mb / 1000;
+        const rounded = Math.round(gb * 10) / 10;
+        return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} GB`;
+    }
+    return `${mb} MB`;
+}
+function renderFeatures() {
+    for (const item of planCatalog) {
+        const ul = document.getElementById(`billing_features_${item.name}`);
+        if (!ul)
+            continue;
+        const l = item.limits;
+        const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+        const items = [
+            plural(l.dbs, "Database"),
+            plural(l.managers, "Manager"),
+            plural(l.tables, "Table"),
+            formatStorage(l.storage_mb),
+        ];
+        ul.innerHTML = items.map((t) => `<li>${t}</li>`).join("");
+    }
 }
 // ── Render ────────────────────────────────────────────────────────────────────
 function renderBilling() {
@@ -53,13 +95,28 @@ function renderBilling() {
     updatePrices();
 }
 function updatePrices() {
+    const pro = catalogFor("pro");
+    const ultra = catalogFor("ultra");
     const proPrice = document.getElementById("pro_price");
     const ultraPrice = document.getElementById("ultra_price");
+    if (pro && proPrice)
+        proPrice.textContent = priceLabel(pro, isYearly);
+    if (ultra && ultraPrice)
+        ultraPrice.textContent = priceLabel(ultra, isYearly);
     // F-L11: show the exact monthly equivalent (2dp) so 12× displayed ≠ shortchange the total.
-    if (proPrice)
-        proPrice.textContent = `$${isYearly ? (PRICES.pro.yearly / 12).toFixed(2) : PRICES.pro.monthly}`;
-    if (ultraPrice)
-        ultraPrice.textContent = `$${isYearly ? (PRICES.ultra.yearly / 12).toFixed(2) : PRICES.ultra.monthly}`;
+    updateSaveBadge(pro, ultra);
+}
+function priceLabel(item, yearly) {
+    const amount = yearly ? item.price_yearly : item.price_monthly;
+    return `$${yearly ? (amount / 12).toFixed(2) : amount}`;
+}
+function updateSaveBadge(pro, ultra) {
+    const badge = document.getElementById("billing_save_badge");
+    const candidate = pro || ultra;
+    if (!badge || !candidate || candidate.price_monthly <= 0 || candidate.price_yearly <= 0)
+        return;
+    const percent = Math.round(100 - (candidate.price_yearly / (candidate.price_monthly * 12)) * 100);
+    badge.textContent = `Save ${percent}%`;
 }
 // ── Toggle ────────────────────────────────────────────────────────────────────
 const toggle = document.getElementById("billing_toggle");

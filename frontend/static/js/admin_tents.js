@@ -1,5 +1,4 @@
-import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, formatDateCell, } from "./base.js";
-import { PLAN_LIMITS } from "./types.js";
+import { showToast, confirmDoubleAction, escapeHtml, fetchJSON, showModal, hideModal, bindModalKeydown, fetchCompany, getPlanLimits, formatDateCell, } from "./base.js";
 let databasesLimit = 1;
 let databasesCount = 0;
 const tableBody = document.querySelector("#tents_table_body");
@@ -335,7 +334,7 @@ async function loadCompany() {
     const company = await fetchCompany();
     if (!company)
         return;
-    databasesLimit = PLAN_LIMITS[company.plan]?.dbs ?? 1;
+    databasesLimit = getPlanLimits(company).dbs;
     databasesCount = company.databases_count;
     updateAddButton();
 }

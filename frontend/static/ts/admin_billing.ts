@@ -6,15 +6,23 @@ import type { CompanyOut } from "./types.js";
 let currentPlan = "free";
 let isYearly = false;
 
-const PRICES: Record<string, { monthly: number; yearly: number }> = {
-  pro: { monthly: 29, yearly: 278 },
-  ultra: { monthly: 99, yearly: 950 },
-};
+interface PlanCatalogItem {
+  name: string;
+  limits: { dbs: number; managers: number; tables: number; storage_mb: number };
+  price_monthly: number;
+  price_yearly: number;
+}
 
 const PLAN_ORDER = ["free", "pro", "ultra"];
 
+// Plan catalog (limits + pricing) fetched from /api/admin/plans — the backend
+// is the single source of truth. Empty until loaded; the static lists/prices
+// in billing.html stay visible as a fallback if the fetch fails.
+let planCatalog: PlanCatalogItem[] = [];
+
 renderBilling();
 loadCompany();
+loadPlans();
 
 async function loadCompany(): Promise<void> {
   const data = await fetchCompany<CompanyOut>();
@@ -24,6 +32,49 @@ async function loadCompany(): Promise<void> {
   }
   currentPlan = data.plan;
   renderBilling();
+}
+
+async function loadPlans(): Promise<void> {
+  try {
+    const data = await fetchJSON<{ plans: PlanCatalogItem[] }>("/api/admin/plans", { toastErrors: false });
+    if (data?.plans?.length) {
+      planCatalog = data.plans;
+      renderFeatures();
+      updatePrices();
+    }
+  } catch {
+    // Keep the template's static feature lists/prices as a fallback.
+    showToast("Failed to load plan details.", "error");
+  }
+}
+
+function catalogFor(plan: string): PlanCatalogItem | undefined {
+  return planCatalog.find((p) => p.name === plan);
+}
+
+function formatStorage(mb: number): string {
+  if (mb >= 1000) {
+    const gb = mb / 1000;
+    const rounded = Math.round(gb * 10) / 10;
+    return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)} GB`;
+  }
+  return `${mb} MB`;
+}
+
+function renderFeatures(): void {
+  for (const item of planCatalog) {
+    const ul = document.getElementById(`billing_features_${item.name}`);
+    if (!ul) continue;
+    const l = item.limits;
+    const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const items = [
+      plural(l.dbs, "Database"),
+      plural(l.managers, "Manager"),
+      plural(l.tables, "Table"),
+      formatStorage(l.storage_mb),
+    ];
+    ul.innerHTML = items.map((t) => `<li>${t}</li>`).join("");
+  }
 }
 
 // ── Render ────────────────────────────────────────────────────────────────────
@@ -68,12 +119,29 @@ function renderBilling(): void {
 }
 
 function updatePrices(): void {
+  const pro = catalogFor("pro");
+  const ultra = catalogFor("ultra");
   const proPrice = document.getElementById("pro_price");
   const ultraPrice = document.getElementById("ultra_price");
 
+  if (pro && proPrice) proPrice.textContent = priceLabel(pro, isYearly);
+  if (ultra && ultraPrice) ultraPrice.textContent = priceLabel(ultra, isYearly);
+
   // F-L11: show the exact monthly equivalent (2dp) so 12× displayed ≠ shortchange the total.
-  if (proPrice) proPrice.textContent = `$${isYearly ? (PRICES.pro.yearly / 12).toFixed(2) : PRICES.pro.monthly}`;
-  if (ultraPrice) ultraPrice.textContent = `$${isYearly ? (PRICES.ultra.yearly / 12).toFixed(2) : PRICES.ultra.monthly}`;
+  updateSaveBadge(pro, ultra);
+}
+
+function priceLabel(item: PlanCatalogItem, yearly: boolean): string {
+  const amount = yearly ? item.price_yearly : item.price_monthly;
+  return `$${yearly ? (amount / 12).toFixed(2) : amount}`;
+}
+
+function updateSaveBadge(pro?: PlanCatalogItem, ultra?: PlanCatalogItem): void {
+  const badge = document.getElementById("billing_save_badge");
+  const candidate = pro || ultra;
+  if (!badge || !candidate || candidate.price_monthly <= 0 || candidate.price_yearly <= 0) return;
+  const percent = Math.round(100 - (candidate.price_yearly / (candidate.price_monthly * 12)) * 100);
+  badge.textContent = `Save ${percent}%`;
 }
 
 // ── Toggle ────────────────────────────────────────────────────────────────────

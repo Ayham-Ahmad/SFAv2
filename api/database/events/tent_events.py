@@ -8,7 +8,8 @@ import sentry_sdk
 
 from ..models import TentDatabase, Company
 from .modify_events import record_modification, get_current_snapshot
-from ...constants import TableName, ActionType, PLAN_LIMITS, DatabaseType, UserRole
+from ...constants import TableName, ActionType, DatabaseType, UserRole
+from ...plans import PLAN_LIMITS
 from ...utils import to_dict
 from ...config import settings
 from ...tasks.tent_conversion import _delete_upload_if_rooted, sanitize_identifier

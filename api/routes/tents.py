@@ -12,12 +12,15 @@ import sentry_sdk
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.utils.responses import create_response
 from backend.utils.encryption import decrypt_config
-from ..constants import DatabaseType, PLAN_LIMITS, CompanyPlan
+from ..constants import DatabaseType, TableName, ActionType, CompanyPlan
+from ..plans import PLAN_LIMITS
 from ..config import settings
 from ..deps import get_db, check_admin_access
 from ..database.models import User
 from ..database.schemas import TentCreate, TentOut, TentUpdate
-from ..database.events import TentCRUD, CompanyCRUD, NotificationCRUD
+from ..database.events import (
+    TentCRUD, CompanyCRUD, NotificationCRUD, record_modification, get_current_snapshot,
+)
 from ..tasks.tent_conversion import csv_to_sqlite, sanitize_identifier, convert_csv_in_background
 from ..utils.data_upload import save_data_file
 
@@ -80,6 +83,9 @@ async def replace_tent_file(
     company = CompanyCRUD.get_by_id(db, current_user.company_id)
     if not company:
         raise HTTPException(status_code=404, detail="Company not found.")
+
+    company_old_snapshot = get_current_snapshot(company)
+    tent_old_snapshot = get_current_snapshot(tent)
 
     old_config = {}
     old_path = ""
@@ -170,8 +176,10 @@ async def replace_tent_file(
     else:
         new_schema = None
 
-    tent = TentCRUD.update(db, db_id, {"connection_config": {**old_config, "PATH": new_path}}, actor_id=current_user.user_id)
-    db.refresh(company)
+    tent.connection_config = TentCRUD._get_encrypt_config(
+        {"connection_config": {**old_config, "PATH": new_path}},
+        company_id=company.company_id,
+    )["connection_config"]
 
     if new_schema is None:
         schema_response = await MultiTenantDBManager.get_schema_for_tent(tent)
@@ -192,6 +200,15 @@ async def replace_tent_file(
             tent.is_active = True
         tent.last_synced = datetime.now(timezone.utc)
     company.total_tables_count = max(0, int(company.total_tables_count or 0) - old_tables + new_tables)
+
+    record_modification(
+        db, TableName.TENTS, db_id, ActionType.UPDATE,
+        current_user.user_id, tent_old_snapshot,
+    )
+    record_modification(
+        db, TableName.COMPANIES, company.company_id, ActionType.UPDATE,
+        current_user.user_id, company_old_snapshot,
+    )
 
     db.commit()
 

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 
 from .registry import allowed_tool_names
@@ -7,22 +8,24 @@ from .math import execute_math
 from .graph import execute_graph
 from .advisory import execute_advisory
 from .ratios import execute_ratios
+from .mongo import execute_mongo
 from .market_data import (
     execute_fetch_market_data,
     execute_fetch_company_financials,
     execute_fetch_exchange_rates,
 )
 from ..sql_safety.tables import extract_tables
+from ..sql_safety.validator import validate_and_fix
+from ..exceptions import SQLRejectedError as SQLRejected
 from ..contracts.intent import Complexity, Specialist
 from ..contracts.tools import ToolCall, ToolResult
 from ..agents.tents import run_tents
 from ..agents.tables import run_tables
 from ..schema_context import build_schema_context, tent_tables
 from ..metrics import metrics
+from api.config import settings
 
 logger = logging.getLogger("sfa.tools")
-
-_MAX_CONCURRENT_QUERIES = 4
 
 _SELECTION_TOOLS = {"select_tents", "select_tables"}
 
@@ -44,9 +47,9 @@ class ToolsManager:
         self.client = client
         self.connected_tents = connected_tents or []
         # Per-run concurrency limit so a single pipeline never issues more than
-        # _MAX_CONCURRENT_QUERIES SQL queries at once. Kept on the instance (not
-        # module scope) so one slow tenant cannot throttle every other session.
-        self._query_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_QUERIES)
+        # settings.MAX_CONCURRENT_TOOLS SQL queries at once. Kept on the instance
+        # (not module scope) so one slow tenant cannot throttle every other session.
+        self._query_semaphore = asyncio.Semaphore(settings.MAX_CONCURRENT_TOOLS)
         # Per-session cache of LLM selection results so a repeated select_tents /
         # select_tables call does not burn another LLM round-trip. Keys:
         #   ("tents", query)          -> TentsResult
@@ -61,6 +64,9 @@ class ToolsManager:
             "recoveries_after_sql_error": 0,
         }
         self._sql_error_seen = False
+        # Per-run cache of full datasets re-fetched for charting, keyed by
+        # (tent_id, sql) so repeated make_chart calls do not re-query the DB.
+        self._chart_data_cache: dict[tuple, tuple[list[dict], list[str]]] = {}
 
     async def execute(
         self,
@@ -85,7 +91,7 @@ class ToolsManager:
         elif call.name == "calculate":
             return self._calculate(call, prior_results)
         elif call.name == "make_chart":
-            return self._make_chart(call, prior_results)
+            return await self._make_chart(call, prior_results)
         elif call.name == "financial_ratios":
             return self._financial_ratios(call, prior_results)
         elif call.name == "fetch_market_data":
@@ -198,16 +204,182 @@ class ToolsManager:
             provenance=provenance,
         )
 
-    def _make_chart(self, call: ToolCall, prior_results: list[dict]) -> ToolResult:
+    async def _make_chart(self, call: ToolCall, prior_results: list[dict]) -> ToolResult:
         args = dict(call.arguments)
         args.pop("source_query_index", None)
-        result = execute_graph(prior_results=prior_results, source_query_index=call.arguments.get("source_query_index", 0), **args)
+        # Decouple the chart payload from the LLM's capped preview: when the
+        # source run_sql result was truncated, re-run the query in full so the
+        # chart is built from EVERY row (e.g. a 54K-row dataset) while the model
+        # still only ever saw the capped preview.
+        enriched = await self._enrich_chart_priors(prior_results)
+        result = execute_graph(prior_results=enriched, source_query_index=call.arguments.get("source_query_index", 0), **args)
+        if result.get("error") is None:
+            # Tell the model how many rows each charted source holds (after any
+            # full-data re-fetch), so it can state exact totals instead of
+            # exposing preview-cap internals or guessing.
+            row_counts = {}
+            for idx in result.get("resolved_source_indices") or [result.get("resolved_source_index", 0)]:
+                if 0 <= idx < len(enriched):
+                    data = enriched[idx].get("data") or []
+                    row_counts[idx] = len(data)
+            result["source_row_counts"] = row_counts
         return ToolResult(
             tool_call_id=call.tool_call_id or "",
             name="make_chart",
             content=_dict_to_json(result),
             error=result.get("error"),
         )
+
+    def _is_refetchable_prior(self, prior: dict) -> bool:
+        """True when a prior result is a raw query result (SQL or MongoDB) that
+        can be re-fetched in full for charting — provenance carries the original
+        tent_id + sql. Calculations, ratios, and live market series are not."""
+        if not prior:
+            return False
+        prov = prior.get("provenance") or {}
+        return bool(prov.get("tent_id") and prov.get("sql"))
+
+    async def _enrich_chart_priors(self, prior_results: list[dict]) -> list[dict]:
+        """Return a copy of prior_results in which truncated query results carry
+        the FULL result set (bypassing the DB row limit and the validator's auto
+        LIMIT) so charts reflect every row. Direct SQL/Mongo results are
+        re-fetched; ``calculate``/``financial_ratios`` results whose source was
+        truncated are recomputed over the full source. Non-truncated results are
+        passed through untouched; failed/empty full-fetches fall back to the
+        capped rows."""
+        truncated_keys = {
+            (p.get("provenance", {}).get("tent_id"), p.get("provenance", {}).get("sql"))
+            for p in prior_results
+            if p.get("truncated") and self._is_refetchable_prior(p)
+        }
+        if not truncated_keys:
+            return prior_results
+
+        enriched: list[dict] = []
+        for p in prior_results:
+            if p.get("truncated") and self._is_refetchable_prior(p):
+                enriched.append(await self._enrich_direct(p))
+            elif self._chained_source(p) in truncated_keys:
+                enriched.append(await self._enrich_chained(p))
+            else:
+                enriched.append(p)
+        return enriched
+
+    def _chained_source(self, prior: dict) -> tuple:
+        """(tent_id, sql) of the underlying query a calculate/ratios result was
+        derived from, or an empty tuple when it has none."""
+        sp = (prior.get("provenance") or {}).get("source_provenance") or {}
+        if sp.get("tent_id") and sp.get("sql"):
+            return (sp["tent_id"], sp["sql"])
+        return ()
+
+    async def _enrich_direct(self, p: dict) -> dict:
+        prov = p["provenance"]
+        tent_id = prov.get("tent_id")
+        sql = prov.get("sql", "")
+        rows, columns = await self._cached_full_data(tent_id, sql)
+        return {
+            **p,
+            "data": rows or p.get("data", []),
+            "columns": columns or p.get("columns", []),
+            "truncated": False,
+        }
+
+    async def _enrich_chained(self, p: dict) -> dict:
+        sp = (p.get("provenance") or {}).get("source_provenance") or {}
+        rows, columns = await self._cached_full_data(sp.get("tent_id"), sp.get("sql", ""))
+        if not rows:
+            return p
+        synthetic = {
+            "data": rows,
+            "columns": columns,
+            "provenance": sp,
+            "truncated": False,
+        }
+        prov = p.get("provenance") or {}
+        if prov.get("expression") is not None:
+            recomputed = execute_math(
+                source_query_index=0,
+                columns=prov.get("columns", []),
+                expression=prov.get("expression", ""),
+                prior_results=[synthetic],
+            )
+        elif prov.get("ratios") is not None:
+            recomputed = execute_ratios(
+                source_query_index=0,
+                ratios=prov.get("ratios", []),
+                prior_results=[synthetic],
+            )
+        else:
+            return p
+        if recomputed.get("error") or not recomputed.get("data"):
+            return p
+        return {
+            **p,
+            "data": recomputed["data"],
+            "columns": recomputed.get("columns") or p.get("columns", []),
+            "truncated": False,
+        }
+
+    async def _cached_full_data(self, tent_id, sql: str) -> tuple[list[dict], list[str]]:
+        key = (tent_id, sql)
+        if key not in self._chart_data_cache:
+            rows, columns = [], []
+            if self.data_mining is not None:
+                try:
+                    async with self._query_semaphore:
+                        rows, columns = await self._fetch_full_query(tent_id, sql)
+                except Exception:
+                    logger.exception("tools.make_chart.full_fetch | tent=%s", tent_id)
+            self._chart_data_cache[key] = (rows, columns)
+        return self._chart_data_cache[key]
+
+    async def _fetch_full_query(self, tent_id: int, sql: str) -> tuple[list[dict], list[str]]:
+        """Run a query against a tent without the preview row cap, returning
+        (rows, columns). No auto-LIMIT is added so the FULL dataset comes back;
+        an explicit LIMIT the model wrote is still respected. Empty on failure."""
+        tent_schema = self.schema_cache.get(tent_id, {})
+        if isinstance(tent_schema, dict) and tent_schema.get("db_type") == "mongodb":
+            return await self._fetch_full_mongo(tent_id, sql)
+        dialect = tent_schema.get("dialect", "sqlite") if isinstance(tent_schema, dict) else "sqlite"
+        try:
+            validated = validate_and_fix(
+                sql,
+                dialect=dialect,
+                schema=tent_schema,
+                allowed_tables=self.allowed_tables.get(tent_id),
+                default_limit=None,
+            )
+        except SQLRejected:
+            return [], []
+        df = await self.data_mining.execute_sql(
+            tent_id, validated.executed_sql, row_limit=settings.CHART_ROW_LIMIT
+        )
+        if df is None or df.empty:
+            return [], []
+        return df.to_dict(orient="records"), [str(c) for c in df.columns]
+
+    async def _fetch_full_mongo(self, tent_id: int, raw_sql: str) -> tuple[list[dict], list[str]]:
+        """Re-run a MongoDB query JSON with the preview cap raised so charts get
+        the FULL result set. Safety checks (filter/pipeline) are re-applied by
+        execute_mongo."""
+        try:
+            query = json.loads(raw_sql)
+        except (ValueError, TypeError):
+            return [], []
+        if not isinstance(query, dict):
+            return [], []
+        query = dict(query)
+        query["tent_id"] = tent_id
+        results = await execute_mongo(
+            self.data_mining,
+            [query],
+            row_limit=settings.CHART_ROW_LIMIT,
+        )
+        r = results[0] if results else {}
+        if "error" in r or not r.get("data"):
+            return [], []
+        return r["data"], r.get("columns", [])
 
     def _financial_ratios(self, call: ToolCall, prior_results: list[dict]) -> ToolResult:
         args = call.arguments
@@ -495,7 +667,8 @@ def _format_results(results: list[dict]) -> str:
                 lines.append(
                     "  WARNING: the result was capped at the row limit — the data above is "
                     "partial. Re-query with a narrower filter, a $limit stage, or split by "
-                    "group key to see the rest."
+                    "group key to read the rest (charts built from this result still use "
+                    "every row)."
                 )
             data = r.get("data") or []
             if data:

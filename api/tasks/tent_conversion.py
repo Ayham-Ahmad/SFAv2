@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
 from api.config import settings
-from api.constants import CompanyPlan, DatabaseType, PLAN_LIMITS
+from api.constants import CompanyPlan, DatabaseType
+from api.plans import PLAN_LIMITS
 from backend.utils.logger import logging
 from backend.utils.responses import create_response
 

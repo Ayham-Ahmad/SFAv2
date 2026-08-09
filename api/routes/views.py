@@ -10,7 +10,7 @@ from ..deps import get_current_active_user, get_db
 from ..database.models import User, SystemNotification
 from ..database.events import CompanyCRUD, ModelConfigCRUD
 from ..database.events.notification_events import NotificationCRUD
-from ..constants import UserRole, MODEL_ROLE_TESTING
+from ..constants import UserRole, ModelRole
 from backend.utils.responses import create_response
 from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 
@@ -63,7 +63,7 @@ async def get_available_models(
         models = [m for m in ModelConfigCRUD.get_superadmin_usable(db) if m.model_id != LOCAL_MODEL_ID]
         if local_llm_enabled:
             local_row = ModelConfigCRUD.get_by_model_id(db, LOCAL_MODEL_ID)
-            if local_row and (local_row.active or local_row.role == MODEL_ROLE_TESTING):
+            if local_row and (local_row.active or local_row.role == ModelRole.TESTING):
                 models.append(local_row)
     else:
         models = [m for m in ModelConfigCRUD.get_active_for_plan(db, plan) if m.model_id != LOCAL_MODEL_ID]

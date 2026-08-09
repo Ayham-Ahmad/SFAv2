@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
 from api.deps import get_db, get_current_active_user
-from api.constants import UserRole, MODEL_ROLE_TESTING
+from api.constants import UserRole, ModelRole
 from api.database.models import User
 from api.database.database import SessionLocal
 from api.database.schemas import ChatRequest, InteractionCreate, Performance
@@ -391,7 +391,7 @@ async def chat_endpoint(
     sorted_models = sorted(cloud_models, key=lambda m: m.context_window, reverse=True)
     # B-L6: testing-role models (e.g. whisper) may serve intent/classification
     # tiers but must never become the reasoning primary.
-    reasoning_models = [m for m in sorted_models if m.role != MODEL_ROLE_TESTING]
+    reasoning_models = [m for m in sorted_models if m.role != ModelRole.TESTING]
     fallback_model_ids = [m.model_id for m in reasoning_models]
 
     allowed_ids = list(fallback_model_ids)
@@ -408,7 +408,7 @@ async def chat_endpoint(
     if local_llm_enabled:
         local_row = ModelConfigCRUD.get_by_model_id(db, LOCAL_MODEL_ID)
         if is_super_admin:
-            local_available = bool(local_row and (local_row.active or local_row.role == MODEL_ROLE_TESTING))
+            local_available = bool(local_row and (local_row.active or local_row.role == ModelRole.TESTING))
         else:
             local_available = bool(
                 local_row and local_row.active and isinstance(local_row.plans, list) and plan in local_row.plans

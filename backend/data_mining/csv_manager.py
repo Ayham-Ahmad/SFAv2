@@ -182,7 +182,7 @@ class CSVManager(BaseDataManager):
             error=response.get("message"),
         )
 
-    def execute_query(self, query: str) -> Any:
+    def execute_query(self, query: str, row_limit: int | None = None) -> Any:
         if not self.connect() or not self.sqlite_engine:
             return create_response(success=False, message="No active CSV connection")
 
@@ -192,7 +192,7 @@ class CSVManager(BaseDataManager):
                 success=False, message="Security: Only SELECT queries allowed."
             )
 
-        return self.sqlite_engine.execute_query(query)
+        return self.sqlite_engine.execute_query(query, row_limit=row_limit)
 
     def disconnect(self):
         self.is_connected = False

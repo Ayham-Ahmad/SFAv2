@@ -1,9 +1,10 @@
-from pydantic import BaseModel, Field, model_validator, EmailStr
+from pydantic import BaseModel, Field, model_validator, EmailStr, computed_field
 from datetime import datetime
 from typing import Optional, List, Any, Dict
 import copy
 
-from ...constants import CompanyPlan, GraphType, MetricFormat, PLAN_LIMITS
+from ...constants import CompanyPlan, GraphType, MetricFormat
+from ...plans import PLAN_LIMITS
 from .base import BaseSchema
 from .tents import TentStatusSchema
 
@@ -28,6 +29,20 @@ class GraphConfig(BaseModel):
     # Secondary series on a right-hand axis; comma-separated in the form.
     y2_columns: Optional[List[str]] = None
     y2_format: MetricFormat = MetricFormat.PERCENT
+
+    # Chart-type-specific inputs for the newer chart types.
+    # candlestick: x_column + ohlc_columns (open/high/low/close, in order);
+    #   value_columns[0] is plotted as volume on the right axis.
+    # bubble: x_column + y_column + size_column.
+    # histogram: value_column is read from y_column; bins overrides the count.
+    # box: label_column + value_column (y_column).
+    # heatmap: x_column + value_columns (one row per value column).
+    # waterfall: x_column + value_column (y_column), cumulative running total.
+    ohlc_columns: Optional[List[str]] = None
+    size_column: Optional[str] = None
+    bins: Optional[int] = None
+    label_column: Optional[str] = None
+    value_columns: Optional[List[str]] = None
 
     # Secondary x column on a top twin axis. x2_every_n blanks out the top-axis
     # labels except every Nth point (e.g. quarters on x, a year every 4 points).
@@ -93,6 +108,12 @@ class CompanyUpdate(BaseSchema):
     company_name: Optional[str] = None
     settings: Optional[CompanySettings] = None
 
+class PlanLimits(BaseModel):
+    dbs: int
+    managers: int
+    tables: int
+    storage_mb: int
+
 class CompanyOut(CompanyBase):
     company_id: int
     databases_count: int
@@ -101,6 +122,14 @@ class CompanyOut(CompanyBase):
     total_storage_mb: float = 0.0
     company_created_at: datetime
     logo: Optional[str] = None
+
+    @computed_field
+    @property
+    def plan_limits(self) -> PlanLimits:
+        """Single source of truth for the plan's quotas (also set on the ORM
+        via the before-validator above, so clients read it directly from the
+        payload instead of duplicating PLAN_LIMITS in the frontend)."""
+        return PlanLimits(**PLAN_LIMITS.get(self.plan, PLAN_LIMITS[CompanyPlan.FREE]))
 
     @model_validator(mode='before')
     @classmethod

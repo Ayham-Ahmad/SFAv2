@@ -1,4 +1,6 @@
-import { showToast, fetchJSON, fetchCompany, formatDateCell, escapeHtml } from "./base.js";
+import { showToast, fetchJSON, fetchCompany, getPlanLimits, formatDateCell, escapeHtml } from "./base.js";
+import { GRAPH_TYPES, METRIC_FORMATS } from "./chart_enums.js";
+import { initMultiSelect, refreshMultiSelect, syncMultiSelect } from "./multiselect.js";
 import type {
   GraphConfig,
   LocalLLMConfig,
@@ -6,14 +8,33 @@ import type {
   CompanyOut,
   SchemaTent,
 } from "./types.js";
-import { PLAN_LIMITS } from "./types.js";
 
 let companyData: CompanyOut | null = null;
 let activeGraphIndex: 1 | 2 = 1;
 let schemaTree: SchemaTent[] = [];
 let graphDrafts: { 1: Record<string, unknown>; 2: Record<string, unknown> } = { 1: {}, 2: {} };
 
+populateEnumSelects();
+initMultiSelect("graph_ohlc_columns");
+initMultiSelect("graph_value_columns");
 loadCompany();
+
+function populateEnumSelects(): void {
+  const typeSel = document.getElementById("graph_type") as HTMLSelectElement | null;
+  if (typeSel) {
+    typeSel.innerHTML = GRAPH_TYPES.map(
+      (t) => `<option value="${t}">${t.charAt(0).toUpperCase() + t.slice(1)}</option>`,
+    ).join("");
+  }
+  for (const id of ["graph_x_format", "graph_y_format", "graph_y2_format", "graph_x2_format"]) {
+    const sel = document.getElementById(id) as HTMLSelectElement | null;
+    if (sel) {
+      sel.innerHTML = METRIC_FORMATS.map(
+        (f) => `<option value="${f}">${f.charAt(0).toUpperCase() + f.slice(1)}</option>`,
+      ).join("");
+    }
+  }
+}
 
 // ── Load & Populate ───────────────────────────────────────────────────────────
 
@@ -69,7 +90,7 @@ function populateAll(data: CompanyOut): void {
 }
 
 function renderLimits(data: CompanyOut): void {
-  const limits = PLAN_LIMITS[data.plan] ?? PLAN_LIMITS["free"];
+  const limits = getPlanLimits(data);
 
   const usage = {
     limit_dbs: [data.databases_count, limits.dbs],
@@ -93,17 +114,6 @@ function renderLimits(data: CompanyOut): void {
     el.classList.toggle("limit-over", over);
     el.title = over ? "Over the limit for your current plan." : "";
   }
-
-  const pillsContainer = document.getElementById("model_pills");
-  if (pillsContainer) {
-    pillsContainer.innerHTML = "";
-    for (const model of limits.allowed_models) {
-      const pill = document.createElement("span");
-      pill.className = "model-pill";
-      pill.textContent = model;
-      pillsContainer.appendChild(pill);
-    }
-  }
 }
 
 // ── Graph 1/2 Navigation ──────────────────────────────────────────────────────
@@ -125,7 +135,7 @@ graphNext?.addEventListener("click", () => {
 
 function loadGraphForm(idx: 1 | 2): void {
   const label = document.getElementById("graph_label");
-  if (label) label.textContent = String(idx);
+  if (label) label.textContent = `Pinned Graph ${idx}`;
 
   if (graphPrev) graphPrev.style.opacity = idx === 1 ? "0.3" : "1";
   if (graphNext) graphNext.style.opacity = idx === 2 ? "0.3" : "1";
@@ -147,6 +157,7 @@ function loadGraphForm(idx: 1 | 2): void {
   setInputValue("graph_range_limit", (source.data_range_limit as number) ?? 12);
   setInputValue("graph_x2_every_n", (source.x2_every_n as number) ?? "");
   setInputValue("graph_x_every_n", (source.x_every_n as number) ?? "");
+  setInputValue("graph_bins", (source.bins as number) ?? "");
   setCheckValue("graph_horizontal", !!source.horizontal);
   setCheckValue("graph_stacked", !!source.stacked);
 
@@ -192,8 +203,16 @@ function populateColumnOptions(tentId: number, tableName: string, source?: Recor
   fillColumnSelect("graph_y_column", cols);
   fillColumnSelect("graph_x2_column", cols, true);
   fillColumnSelect("graph_y2_columns", cols, true);
+  fillColumnSelect("graph_label_column", cols, true);
+  fillColumnSelect("graph_size_column", cols, true);
+  fillMultiColumnSelect("graph_ohlc_columns", cols);
+  fillMultiColumnSelect("graph_value_columns", cols);
 
   setSelectValue("graph_y2_columns", ((source?.y2_columns as string[]) || [])[0] ?? "");
+  setSelectValue("graph_label_column", (source?.label_column as string) ?? "");
+  setSelectValue("graph_size_column", (source?.size_column as string) ?? "");
+  setMultiSelectValue("graph_ohlc_columns", (source?.ohlc_columns as string[]) || []);
+  setMultiSelectValue("graph_value_columns", (source?.value_columns as string[]) || []);
 }
 
 function fillColumnSelect(id: string, cols: string[], allowNone = false): void {
@@ -201,6 +220,14 @@ function fillColumnSelect(id: string, cols: string[], allowNone = false): void {
   if (!sel) return;
   const options = allowNone ? '<option value="">None</option>' : '<option value="">Select column...</option>';
   sel.innerHTML = options + cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+}
+
+function fillMultiColumnSelect(id: string, cols: string[]): void {
+  const sel = document.getElementById(id) as HTMLSelectElement;
+  if (!sel) return;
+  sel.multiple = true;
+  sel.innerHTML = cols.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  refreshMultiSelect(id);
 }
 
 const graphTentSel = document.getElementById("graph_tent") as HTMLSelectElement | null;
@@ -240,6 +267,11 @@ function saveGraphDraft(): void {
     x2_every_n: getNum("graph_x2_every_n") || null,
     horizontal: getCheckVal("graph_horizontal"),
     stacked: getCheckVal("graph_stacked"),
+    label_column: getSelectVal("graph_label_column") || null,
+    size_column: getSelectVal("graph_size_column") || null,
+    bins: getNum("graph_bins") || null,
+    ohlc_columns: getMultiSelectVals("graph_ohlc_columns"),
+    value_columns: getMultiSelectVals("graph_value_columns"),
     data_range_mode: getSelectVal("graph_range_mode"),
     data_range_limit: getNum("graph_range_limit"),
   };
@@ -321,12 +353,43 @@ async function saveGraph(): Promise<void> {
     showToast("Database and Table are required.", "error");
     return;
   }
+
+  const type = getSelectVal("graph_type");
   const x = getSelectVal("graph_x_column");
   const y = getSelectVal("graph_y_column");
-  if (!x || !y) {
-    showToast("X Column and Y Column are required.", "error");
+  const label = getSelectVal("graph_label_column");
+  const size = getSelectVal("graph_size_column");
+  const ohlc = getMultiSelectVals("graph_ohlc_columns");
+  const values = getMultiSelectVals("graph_value_columns");
+
+  let missing: string | null = null;
+  if (type === "candlestick") {
+    if (!x) missing = "X Column";
+    else if (ohlc.length < 4) missing = "OHLC Columns (open, high, low, close)";
+  } else if (type === "bubble") {
+    if (!x) missing = "X Column";
+    else if (!y) missing = "Y Column";
+    else if (!size) missing = "Size Column";
+  } else if (type === "histogram") {
+    if (!y) missing = "Y Column (value)";
+  } else if (type === "box") {
+    if (!label) missing = "Label Column";
+    else if (!y) missing = "Y Column (value)";
+  } else if (type === "heatmap") {
+    if (!x) missing = "X Column";
+    else if (values.length === 0) missing = "Value Columns";
+  } else if (type === "waterfall") {
+    if (!x) missing = "X Column";
+    else if (!y) missing = "Y Column (value)";
+  } else {
+    if (!x) missing = "X Column";
+    else if (!y) missing = "Y Column";
+  }
+  if (missing) {
+    showToast(`${missing} is required for ${type}.`, "error");
     return;
   }
+
   saveGraphDraft();
   const key = `graph_config_${activeGraphIndex}`;
   const body = {
@@ -416,6 +479,20 @@ function getNum(id: string): number {
 
 function getSelectVal(id: string): string {
   return (document.getElementById(id) as HTMLSelectElement)?.value ?? "";
+}
+
+function getMultiSelectVals(id: string): string[] {
+  const sel = document.getElementById(id) as HTMLSelectElement;
+  if (!sel) return [];
+  return Array.from(sel.selectedOptions).map((o) => o.value).filter(Boolean);
+}
+
+function setMultiSelectValue(id: string, values: string[]): void {
+  const sel = document.getElementById(id) as HTMLSelectElement;
+  if (!sel) return;
+  const wanted = new Set(values);
+  for (const opt of Array.from(sel.options)) opt.selected = wanted.has(opt.value);
+  syncMultiSelect(id);
 }
 
 function getCheckVal(id: string): boolean {

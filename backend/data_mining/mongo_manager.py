@@ -130,7 +130,7 @@ class MongoManager(BaseDataManager):
                 success=False, message="MongoDB Schema Extraction Failed", error=str(e)
             )
 
-    def execute_query(self, query: str) -> Any:
+    def execute_query(self, query: str, row_limit: int | None = None) -> Any:
         if not self.connect():
             return create_response(success=False, message="Database disconnected")
 
@@ -204,8 +204,9 @@ class MongoManager(BaseDataManager):
                     return create_response(
                         success=False, message=f"Security: {pipeline_error}"
                     )
-                limit = int(query_dict.get("limit", settings.AGGREGATE_ROW_LIMIT))
-                limit = max(1, min(limit, settings.AGGREGATE_ROW_LIMIT))
+                cap = row_limit if (row_limit is not None and row_limit > 0) else settings.AGGREGATE_ROW_LIMIT
+                limit = int(query_dict.get("limit", cap))
+                limit = max(1, min(limit, cap))
                 cursor = self.db[target_collection].aggregate(pipeline)
                 rows = json.loads(json_util.dumps(list(cursor)))
                 truncated = len(rows) > limit
@@ -221,8 +222,9 @@ class MongoManager(BaseDataManager):
                     },
                 )
 
-            limit = int(query_dict.get("limit", 100))
-            limit = max(1, min(limit, settings.ROW_LIMIT))
+            cap = row_limit if (row_limit is not None and row_limit > 0) else settings.ROW_LIMIT
+            limit = int(query_dict.get("limit", cap))
+            limit = max(1, min(limit, cap))
             cursor = self.db[target_collection].find(db_filter, {"_id": 0}).limit(limit)
 
             rows = json.loads(json_util.dumps(list(cursor)))

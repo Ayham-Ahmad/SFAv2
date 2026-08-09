@@ -179,6 +179,7 @@ def validate_and_fix(
     dialect: str = "sqlite",
     schema: dict | None = None,
     allowed_tables: list[str] | None = None,
+    default_limit: int | None = DEFAULT_LIMIT,
 ) -> SQLValidationResult:
     if schema is None:
         schema = {}
@@ -239,9 +240,9 @@ def validate_and_fix(
 
     outer = _outermost_select(tree)
     is_bounded = _has_limit(outer) or _is_count_only(outer) or isinstance(tree, exp.Show)
-    if not is_bounded:
-        outer.set("limit", exp.Limit(expression=exp.Literal.number(DEFAULT_LIMIT)))
-        fixes.append(f"Added LIMIT {DEFAULT_LIMIT} (none was present).")
+    if not is_bounded and default_limit is not None:
+        outer.set("limit", exp.Limit(expression=exp.Literal.number(default_limit)))
+        fixes.append(f"Added LIMIT {default_limit} (none was present).")
 
     return SQLValidationResult(
         original_sql=sql,

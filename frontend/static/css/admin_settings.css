@@ -4,6 +4,7 @@
   border-radius: 10px;
   padding: 20px;
   margin-bottom: 20px;
+  box-shadow: 0 4px 12px var(--shadow-default);
 }
 
 .settings-card-header {
@@ -118,8 +119,9 @@
 .graph-nav-label {
   color: var(--accent-primary);
   font-weight: bold;
-  font-size: 0.9rem;
-  min-width: 14px;
+  font-size: 0.85rem;
+  min-width: 0;
+  white-space: nowrap;
   text-align: center;
 }
 
@@ -180,27 +182,6 @@
   font-weight: 600;
 }
 
-.allowed-models {
-  margin-top: 15px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.model-pills {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.model-pill {
-  padding: 4px 12px;
-  border: 1px solid var(--text-primary);
-  border-radius: 15px;
-  font-size: 0.8rem;
-  color: var(--text-primary);
-}
-
 .toggle-label {
   display: flex;
   align-items: center;
@@ -212,12 +193,12 @@
 .graph-sections {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .graph-section {
   border-top: 1px dashed var(--border-default);
-  padding-top: 12px;
+  padding-top: 10px;
 }
 
 .graph-section:first-child {
@@ -225,13 +206,46 @@
   padding-top: 0;
 }
 
+/* Graph card: 4 fields per row so it stays compact instead of reading like a PDF. */
+.graph-sections .form-grid {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+/* Make labels read as captions and inputs pop from the card background. */
+.graph-sections .form-group label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.graph-sections .form-group input:not([type="checkbox"]),
+.graph-sections .form-group select,
+.graph-sections .ms-trigger {
+  background-color: var(--bg-surface-raised);
+  border-color: var(--border-subtle);
+}
+
 .graph-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   margin: 0 0 10px 0;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--accent-primary);
+}
+
+.graph-section-title::before {
+  content: "";
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--accent-primary);
+  flex: none;
 }
 
 .graph-style-options {
@@ -281,8 +295,139 @@
   color: var(--bg-base);
 }
 
+/* ── Multi-select dropdown (OHLC / value columns) ──────────────────────────── */
+.ms-wrap {
+  position: relative;
+}
+
+.ms-native {
+  display: none;
+}
+
+.ms-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  background-color: var(--bg-input);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  padding: 8px 12px;
+  font-size: 14px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.2s;
+}
+
+.ms-trigger:hover,
+.ms-wrap.open .ms-trigger,
+.ms-trigger.has-selection {
+  border-color: var(--accent-primary);
+}
+
+.ms-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.ms-caret {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.ms-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  background: var(--bg-content);
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.15s, transform 0.15s, visibility 0.15s;
+}
+
+.ms-wrap.open .ms-menu {
+  visibility: visible;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ms-options {
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.ms-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ms-option:hover {
+  background: var(--accent-subtle);
+}
+
+.ms-option input[type="checkbox"] {
+  flex: none;
+  accent-color: var(--accent-primary);
+  cursor: pointer;
+}
+
+.ms-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-default);
+}
+
+.ms-clear {
+  background: none;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  padding: 3px 10px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 12px;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+
+.ms-clear:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--accent-subtle);
+}
+
+.ms-count {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 /* ── Responsive (M26) ──────────────────────────────────────────────────────── */
 @media (max-width: 900px) {
+  .graph-sections .form-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+
   .limits-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -290,6 +435,7 @@
 
 @media (max-width: 600px) {
   .form-grid,
+  .graph-sections .form-grid,
   .limits-grid {
     grid-template-columns: 1fr;
   }

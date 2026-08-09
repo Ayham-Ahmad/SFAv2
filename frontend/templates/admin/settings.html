@@ -50,10 +50,6 @@
                     <span class="limit-value" id="limit_storage">-</span>
                 </div>
             </div>
-            <div class="allowed-models">
-                <span class="limit-label">Allowed Models</span>
-                <div id="model_pills" class="model-pills"></div>
-            </div>
         </div>
 
         <div class="settings-card-footer">
@@ -65,10 +61,10 @@
     <!-- Card 2: Graph Config (with 1/2 navigation) -->
     <div class="settings-card">
         <div class="settings-card-header">
-            <h3 class="settings-card-title">Graph</h3>
+            <h3 class="settings-card-title">Pinned Graphs</h3>
             <div class="graph-nav">
                 <button type="button" class="graph-nav-btn" id="graph_prev" aria-label="Previous graph">&lt;</button>
-                <span class="graph-nav-label" id="graph_label">1</span>
+                <span class="graph-nav-label" id="graph_label">Pinned Graph 1</span>
                 <button type="button" class="graph-nav-btn" id="graph_next" aria-label="Next graph">&gt;</button>
             </div>
         </div>
@@ -94,14 +90,7 @@
                     <div class="form-group" data-graph-for="all">
                         <label for="graph_type">Graph Type</label>
                         <select id="graph_type" name="graph_type">
-                            <option value="bar">Bar</option>
-                            <option value="line">Line</option>
-                            <option value="area">Area</option>
-                            <option value="pie">Pie</option>
-                            <option value="doughnut">Doughnut</option>
-                            <option value="radar">Radar</option>
-                            <option value="scatter">Scatter</option>
-                            <option value="polararea">Polar Area</option>
+                            <option value="">Select type...</option>
                         </select>
                     </div>
                     <div class="form-group" data-graph-for="all">
@@ -120,15 +109,10 @@
                             <option value="">Select column...</option>
                         </select>
                     </div>
-                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                    <div class="form-group" data-graph-for="!pie !doughnut">
                         <label for="graph_x_format">X Format</label>
                         <select id="graph_x_format" name="graph_x_format">
                             <option value="text">Text</option>
-                            <option value="number">Number</option>
-                            <option value="compact">Compact</option>
-                            <option value="currency">Currency</option>
-                            <option value="percent">Percent</option>
-                            <option value="date">Date</option>
                         </select>
                     </div>
                     <div class="form-group" data-graph-for="bar line area" id="graph_x_every_n_group">
@@ -147,11 +131,6 @@
                         <label for="graph_x2_format">Secondary X Format</label>
                         <select id="graph_x2_format" name="graph_x2_format">
                             <option value="text">Text</option>
-                            <option value="number">Number</option>
-                            <option value="compact">Compact</option>
-                            <option value="currency">Currency</option>
-                            <option value="percent">Percent</option>
-                            <option value="date">Date</option>
                         </select>
                     </div>
                     <div class="form-group" data-graph-for="bar line area" id="graph_x2_every_n_group">
@@ -165,40 +144,67 @@
             <div class="graph-section">
                 <h4 class="graph-section-title">Y Axis</h4>
                 <div class="form-grid">
-                    <div class="form-group" data-graph-for="all">
+                    <div class="form-group" data-graph-for="all !candlestick">
                         <label for="graph_y_column">Y Column</label>
                         <select id="graph_y_column" name="graph_y_column" required>
                             <option value="">Select column...</option>
                         </select>
                     </div>
-                    <div class="form-group" data-graph-for="all">
+                    <div class="form-group" data-graph-for="all !candlestick">
                         <label for="graph_y_format">Y Format</label>
                         <select id="graph_y_format" name="graph_y_format">
                             <option value="text">Text</option>
-                            <option value="number">Number</option>
-                            <option value="compact">Compact</option>
-                            <option value="currency" selected>Currency</option>
-                            <option value="percent">Percent</option>
-                            <option value="date">Date</option>
                         </select>
                     </div>
-                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                    <div class="form-group" data-graph-for="!pie !doughnut !candlestick">
                         <label for="graph_y2_columns">Secondary Y Column</label>
                         <select id="graph_y2_columns" name="graph_y2_columns">
                             <option value="">None</option>
                         </select>
                         <span class="field-hint">Plotted on a right-hand axis.</span>
                     </div>
-                    <div class="form-group" data-graph-for="!pie !doughnut !polararea" id="graph_y2_format_group">
+                    <div class="form-group" data-graph-for="!pie !doughnut !candlestick" id="graph_y2_format_group">
                         <label for="graph_y2_format">Secondary Y Format</label>
                         <select id="graph_y2_format" name="graph_y2_format">
                             <option value="text">Text</option>
-                            <option value="number">Number</option>
-                            <option value="compact">Compact</option>
-                            <option value="currency">Currency</option>
-                            <option value="percent" selected>Percent</option>
-                            <option value="date">Date</option>
                         </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="graph-section" data-graph-for="candlestick bubble histogram box heatmap waterfall">
+                <h4 class="graph-section-title">Chart Inputs</h4>
+                <div class="form-grid">
+                    <div class="form-group" data-graph-for="box">
+                        <label for="graph_label_column">Label Column</label>
+                        <select id="graph_label_column" name="graph_label_column">
+                            <option value="">Select column...</option>
+                        </select>
+                        <span class="field-hint">One box per distinct value.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="bubble">
+                        <label for="graph_size_column">Size Column</label>
+                        <select id="graph_size_column" name="graph_size_column">
+                            <option value="">Select column...</option>
+                        </select>
+                        <span class="field-hint">Controls the bubble radius.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="candlestick">
+                        <label for="graph_ohlc_columns">OHLC Columns</label>
+                        <select id="graph_ohlc_columns" name="graph_ohlc_columns" multiple hidden>
+                        </select>
+                        <span class="field-hint">Select open, high, low, close (in that order).</span>
+                    </div>
+                    <div class="form-group" data-graph-for="heatmap candlestick">
+                        <label for="graph_value_columns">Value Columns</label>
+                        <select id="graph_value_columns" name="graph_value_columns" multiple hidden>
+                        </select>
+                        <span class="field-hint">Heatmap: one row per column. Candlestick: volume series.</span>
+                    </div>
+                    <div class="form-group" data-graph-for="histogram">
+                        <label for="graph_bins">Bins</label>
+                        <input type="number" id="graph_bins" name="graph_bins" min="1" placeholder="10">
+                        <span class="field-hint">Bucket count (default ~10).</span>
                     </div>
                 </div>
             </div>
@@ -217,17 +223,17 @@
                 </div>
             </div>
 
-            <div class="graph-section" data-graph-for="!pie !doughnut !polararea">
+            <div class="graph-section" data-graph-for="!pie !doughnut">
                 <h4 class="graph-section-title">Data Range</h4>
                 <div class="form-grid">
-                    <div class="form-group" data-graph-for="!pie !doughnut !polararea">
+                    <div class="form-group" data-graph-for="!pie !doughnut">
                         <label for="graph_range_mode">Data Range</label>
                         <select id="graph_range_mode" name="graph_range_mode">
                             <option value="all">All</option>
                             <option value="limit">Limit</option>
                         </select>
                     </div>
-                    <div class="form-group" data-graph-for="!pie !doughnut !polararea" id="range_limit_group">
+                    <div class="form-group" data-graph-for="!pie !doughnut" id="range_limit_group">
                         <label for="graph_range_limit">Range Limit</label>
                         <input type="number" id="graph_range_limit" name="graph_range_limit" min="1" value="12">
                     </div>
