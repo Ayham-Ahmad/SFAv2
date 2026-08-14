@@ -95,13 +95,9 @@ export interface ModelUsage {
 export interface DashboardStatus {
   active_users: number;
   companies: number;
-  llm_cost: number;
+  total_cost: number;
   active_databases: number;
   total_interactions: number;
-  total_tokens: number;
-  tokens_by_provider: Record<string, number>;
-  cost_by_provider: Record<string, number>;
-  calls_by_provider: Record<string, number>;
 }
 
 // ── Chat stream / analytics payloads ─────────────────────────────────────────
@@ -208,6 +204,8 @@ export interface ChartConfig {
   axis_labels?: ChartAxisLabels;
   options?: ChartOptions;
   provenance?: ChartProvenance;
+  /** Chat-block message shown on the graph once the grace period expires, or null when within limits / during grace. */
+  plan_notice?: string | null;
 }
 
 export interface PinnedGraph extends ChartConfig {

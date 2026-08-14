@@ -1,16 +1,17 @@
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from ..deps import get_current_active_user, get_db
-from ..database.models import User, SystemNotification
+from ..deps import CurrentUser, DbSession
+from ..database.models import SystemNotification
 from ..database.events import CompanyCRUD, ModelConfigCRUD
-from ..database.events.notification_events import NotificationCRUD
-from ..constants import UserRole, ModelRole
+from ..database.events.system_notification_events import SystemNotificationCRUD
+from ..constants import UserRole, ModelRole, NotificationScope, NotificationLevel, NotificationSource
+from ..utils.image_store import version_query
 from backend.utils.responses import create_response
 from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 
@@ -23,14 +24,14 @@ TEMPLATES_DIR = PROJECT_ROOT / "frontend" / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
 @router.get("/role")
-async def get_user_role(current_user: User = Depends(get_current_active_user), db = Depends(get_db)):
+async def get_user_role(current_user: CurrentUser, db: DbSession):
     company_name = None
     logo = None
     if current_user.company_id:
         company = CompanyCRUD.get_by_id(db, current_user.company_id)
         if company:
             company_name = company.company_name
-            logo = company.logo
+            logo = f"/api/company/logo?v={version_query(company.logo)}" if company.logo else None
     return {"role": current_user.role, "company_name": company_name, "logo": logo}
 
 @router.get("/partials/{file_name}", response_class=HTMLResponse)
@@ -40,8 +41,8 @@ async def serve_partial_html(request: Request, file_name: str):
 
 @router.get("/api/models/available")
 async def get_available_models(
-    current_user: User = Depends(get_current_active_user),
-    db=Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     plan = "free"
     local_llm_enabled = False
@@ -98,8 +99,8 @@ CONTACT_CATEGORIES = {"bug", "feature", "question", "feedback", "message"}
 @router.post("/api/contact")
 async def contact_us(
     form: ContactForm,
-    current_user: User = Depends(get_current_active_user),
-    db=Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     if form.category not in CONTACT_CATEGORIES:
         raise HTTPException(status_code=400, detail="Invalid category.")
@@ -108,7 +109,7 @@ async def contact_us(
     recent = (
         db.query(SystemNotification)
         .filter(
-            SystemNotification.source == "contact",
+            SystemNotification.source == NotificationSource.CONTACT,
             SystemNotification.recipient_id == current_user.user_id,
             SystemNotification.created_at >= now - timedelta(minutes=5),
         )
@@ -120,7 +121,7 @@ async def contact_us(
     day_count = (
         db.query(SystemNotification)
         .filter(
-            SystemNotification.source == "contact",
+            SystemNotification.source == NotificationSource.CONTACT,
             SystemNotification.recipient_id == current_user.user_id,
             SystemNotification.created_at >= day_start,
         )
@@ -128,21 +129,21 @@ async def contact_us(
     )
     if day_count >= 3:
         raise HTTPException(status_code=429, detail="Daily contact message limit reached (3 per day).")
-    level = "error" if form.category == "bug" else "info"
+    level = NotificationLevel.ERROR if form.category == "bug" else NotificationLevel.INFO
     label = form.category.upper().replace("_", " ")
     # Title line = category tag + subject; the body is kept separately so the
     # description renders line-by-line instead of one collapsed sentence.
     notification_msg = f"[{label}] {form.subject}"
     thread_id = str(uuid.uuid4())
-    NotificationCRUD.create(
+    SystemNotificationCRUD.create(
         db,
         message=notification_msg,
         level=level,
-        source="contact",
+        source=NotificationSource.CONTACT,
         details=f"{form.message}\n\nFrom: {current_user.username} ({current_user.email})",
         entity_id=current_user.user_id,
         # Private to the super-admin dashboard; replies go back via the bell.
-        scope="admin",
+        scope=NotificationScope.SUPERADMIN,
         recipient_id=current_user.user_id,
         thread_id=thread_id,
     )

@@ -18,7 +18,7 @@ function initCards(): void {
 
 function updateCards(details: DashboardStatus): void {
   const mapping: Record<string, string> = {
-    cost_card: `$${details.llm_cost.toFixed(2)}`,
+    cost_card: `$${details.total_cost.toFixed(2)}`,
     users_card: String(details.active_users),
     companies_card: String(details.companies),
     databases_card: String(details.active_databases),
@@ -38,17 +38,6 @@ function updateCards(details: DashboardStatus): void {
     }
     el.textContent = value;
     prev[id] = value;
-  }
-
-  const costCard = cards["cost_card"];
-  if (costCard) {
-    const breakdown = Object.entries(details.cost_by_provider || {});
-    costCard.setAttribute(
-      "data-tooltip",
-      breakdown.length > 0
-        ? breakdown.map(([p, v]) => `${p}: $${v.toFixed(2)}`).join("\n")
-        : "No provider cost data yet.",
-    );
   }
 }
 

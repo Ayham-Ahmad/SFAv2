@@ -1,51 +1,43 @@
-from fastapi import Depends, HTTPException, status, Cookie
-from jose import jwt, JWTError
+from typing import Annotated
+
+from fastapi import Cookie, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from .database.schemas import TokenData
-from .database.database import SessionLocal
-from .database.models import User
-from .database.events import UserCRUD, SessionCRUD
-from .config import settings
 from .constants import UserRole
+from .database.database import session_scope
+from .database.events import CompanyCRUD, SessionCRUD, UserCRUD
+from .database.models import Company, User
+from .security import decode_access_token
+from .utils.csrf import SESSION_COOKIE
+
 
 def get_db():
-    db = SessionLocal()
-    try:
+    with session_scope() as db:
         yield db
-    finally:
-        db.close()
-        
-async def get_token_from_cookie(
-    access_token: str | None = Cookie(default=None)
-):    
-    if not access_token:
-        raise HTTPException(
-            status_code=401,
-            detail="Not authenticated"
-        )
 
-    return access_token
+
+DbSession = Annotated[Session, Depends(get_db)]
+
 
 async def get_current_user(
-    db: Session = Depends(get_db),
-    token: str  = Depends(get_token_from_cookie),
+    db: DbSession,
+    token: str | None = Cookie(default=None, alias=SESSION_COOKIE),
 ) -> User:
     exc = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    try:
-        payload  = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        username: str = payload.get("sub")
-        if not username:
-            raise exc
-        token_data = TokenData(username=username)
-    except JWTError:
+    if not token:
+        raise exc
+    payload = decode_access_token(token)
+    if not payload:
+        raise exc
+    username: str = payload.get("sub")
+    if not username:
         raise exc
 
-    user = UserCRUD.get_by_username(db, token_data.username)
+    user = UserCRUD.get_by_username(db, username)
     if not user:
         raise exc
 
@@ -56,17 +48,41 @@ async def get_current_user(
             raise exc
     return user
 
-async def get_current_active_user(current_user: User= Depends(get_current_user)):
+
+async def get_current_active_user(current_user: Annotated[User, Depends(get_current_user)]):
     if not current_user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
     return current_user
 
-async def check_super_admin_access(current_user: User = Depends(get_current_active_user)) -> User:
-    if current_user.role != UserRole.SUPERADMIN:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Special access required.")
-    return current_user
 
-async def check_admin_access(current_user: User = Depends(get_current_active_user)) -> User:
-    if current_user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.SUPERADMIN):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Special access required.")
-    return current_user
+CurrentUser = Annotated[User, Depends(get_current_active_user)]
+
+
+def require_roles(*roles: UserRole):
+    "for each role based to this function, it will check if the current is one of it"
+    async def dependency(current_user: CurrentUser) -> User:
+        if current_user.role not in roles:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Special access required.")
+        return current_user
+    return dependency
+
+
+SuperAdminUser = Annotated[User, Depends(require_roles(UserRole.SUPERADMIN))]
+AdminSuperAdminUser = Annotated[User, Depends(require_roles(UserRole.SUPERADMIN, UserRole.ADMIN))]
+
+
+def get_current_company( db: DbSession, current_user: CurrentUser) -> Company | None:
+    "just get the company of the user"
+    if not current_user.company_id:
+        return None
+    return CompanyCRUD.get_by_id(db, current_user.company_id)
+
+
+def get_required_company(company: Annotated[Company | None, Depends(get_current_company)]) -> Company:
+    "just make sure that the company is real"
+    if not company:
+        raise HTTPException(status_code=404, detail="Company not found")
+    return company
+
+
+RequiredCompany = Annotated[Company, Depends(get_required_company)]

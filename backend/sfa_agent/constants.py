@@ -1,30 +1,25 @@
 """Shared constants for the SFA agent pipeline."""
 
-import os
+from api.config import settings
+from api.constants import GraphType
 
 STOPPED_ANSWER = "Generation stopped by user."
 STOPPED_EVENT = "stopped"
 
 # Overall cap for one pipeline run (M13). Per-call timeouts are 60s; without a
 # total deadline an ANALYSIS run could burn 30+ minutes and hold the SSE stream.
-PIPELINE_TIMEOUT_SECONDS = int(os.getenv("SFA_PIPELINE_TIMEOUT_SECONDS", "600"))
+PIPELINE_TIMEOUT_SECONDS = settings.SFA_PIPELINE_TIMEOUT_SECONDS
 
 # Chart-type groupings used to route each chart_type to the right builder and
-# to guardrail graph generation. Values mirror the GraphType enum in api/constants.py.
-AXES_TYPES = frozenset({
-    "bar", "line", "area", "scatter",
-    "candlestick", "bubble", "histogram", "box", "heatmap", "waterfall",
-})
-
-PIE_LIKE = frozenset({"pie", "doughnut"})
-
-X2_SUPPORT = frozenset({"bar", "line", "area"})
-
-COMPARISON = frozenset({"line", "bar", "area"})
-
-OHLC_TYPES = frozenset({"candlestick"})
-SIZE_TYPES = frozenset({"bubble"})
-BINNED_TYPES = frozenset({"histogram"})
-GROUPED_TYPES = frozenset({"box"})
-MATRIX_TYPES = frozenset({"heatmap"})
-FLOATING_TYPES = frozenset({"waterfall"})
+# to guardrail graph generation. Single source of truth lives on GraphType in
+# api/constants.py; these aliases keep graph.py imports stable.
+AXES_TYPES = GraphType.AXES_TYPES
+PIE_LIKE = GraphType.PIE_LIKE
+X2_SUPPORT = GraphType.X2_SUPPORT
+COMPARISON = GraphType.COMPARISON
+OHLC_TYPES = GraphType.OHLC_TYPES
+SIZE_TYPES = GraphType.SIZE_TYPES
+BINNED_TYPES = GraphType.BINNED_TYPES
+GROUPED_TYPES = GraphType.GROUPED_TYPES
+MATRIX_TYPES = GraphType.MATRIX_TYPES
+FLOATING_TYPES = GraphType.FLOATING_TYPES

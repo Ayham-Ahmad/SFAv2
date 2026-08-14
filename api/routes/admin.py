@@ -1,25 +1,28 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File
-from sqlalchemy.orm import Session
-from sqlalchemy import func
-from typing import List
-from pydantic import BaseModel
-import sentry_sdk
 import httpx
+import sentry_sdk
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 
-from ..deps import get_db, check_admin_access
-from ..constants import UserRole, CompanyPlan
-from ..plans import PLAN_LIMITS, PLAN_PRICING
-from ..database.models import User, TentDatabase, Company
-from ..database.schemas import (
-    UserCreate, UserOut, UserUpdate,
-    CompanyUpdate, CompanyOut, PlanLimits
-)
-from ..database.events import UserCRUD, CompanyCRUD, NotificationCRUD
-from ..utils.file_upload import save_upload, delete_file, ALLOWED_LOGO_TYPES
-from ..utils.net_safety import validate_local_llm_url
+from api.config import settings
 from backend.utils.encryption import decrypt_local_llm_config
 from backend.utils.responses import create_response
-from api.config import settings
+
+from ..constants import UserRole
+from ..database.events import CompanyCRUD, SystemNotificationCRUD, UserCRUD
+from ..database.schemas import (
+    CompanyOut,
+    CompanyPlanUpdate,
+    CompanyUpdate,
+    PlanLimits,
+    UserCreate,
+    UserOut,
+    UserUpdate,
+)
+from ..deps import AdminSuperAdminUser, DbSession, RequiredCompany, RequiredCompany
+from ..plans import plan_catalog
+from ..utils.file_upload import ALLOWED_LOGO_TYPES
+from ..utils.image_store import LOGO_MAX_WIDTH, process_upload
+from ..utils.net_safety import validate_local_llm_url
 
 router = APIRouter(prefix="/api/admin", tags=["Company Administration"])
 
@@ -27,37 +30,11 @@ router = APIRouter(prefix="/api/admin", tags=["Company Administration"])
 
 @router.get("/company", response_model=CompanyOut)
 async def get_my_company(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession
 ):
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found")
-
-    company.databases_count = db.query(func.count(TentDatabase.db_id)).filter(
-        TentDatabase.company_id == company.company_id,
-    ).scalar()
-
-    company.managers_count = db.query(func.count(User.user_id)).filter(
-        User.company_id == company.company_id,
-    ).scalar()
-
-    tents = db.query(TentDatabase).filter(
-        TentDatabase.company_id == company.company_id,
-    ).all()
-
-    total_tables = 0
-    total_storage = 0.0
-    for tent in tents:
-        schema = tent.cached_schema or {}
-        total_tables += schema.get("total_tables", 0)
-        if tent.db_type in ("csv", "sqlite"):
-            total_storage += schema.get("total_size_mb", 0.0)
-
-    company.total_tables_count = total_tables
-    company.total_storage_mb = round(total_storage, 2)
-
-    return company
+    return current_company
 
 class PlanCatalogItem(BaseModel):
     name: str
@@ -66,62 +43,64 @@ class PlanCatalogItem(BaseModel):
     price_yearly: int
 
 class PlansOut(BaseModel):
-    plans: List[PlanCatalogItem]
+    plans: list[PlanCatalogItem]
 
 @router.get("/plans", response_model=PlansOut)
 async def get_plan_catalog(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
 ):
     """The full plan catalog (limits + pricing), so the billing page never
     duplicates plan values in the frontend."""
-    plans = []
-    for plan in (CompanyPlan.FREE, CompanyPlan.PRO, CompanyPlan.ULTRA):
-        limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[CompanyPlan.FREE])
-        price = PLAN_PRICING.get(plan, {"monthly": 0, "yearly": 0})
-        plans.append(PlanCatalogItem(
-            name=plan.value,
-            limits=PlanLimits(**limits),
-            price_monthly=price["monthly"],
-            price_yearly=price["yearly"],
-        ))
-    return PlansOut(plans=plans)
+    return PlansOut(plans=[
+        PlanCatalogItem(
+            name=item["name"],
+            limits=PlanLimits(**item["limits"]),
+            price_monthly=item["price_monthly"],
+            price_yearly=item["price_yearly"],
+        )
+        for item in plan_catalog()
+    ])
 
 @router.patch("/company", response_model=CompanyOut)
 async def update_my_company(
     request: CompanyUpdate,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession
 ):
     """Update company-wide settings."""
-    return CompanyCRUD.update(db, current_user.company_id, request, actor_id=current_user.user_id)
-
-class CompanyPlanUpdate(BaseModel):
-    plan: CompanyPlan
+    return CompanyCRUD.update(db, current_company.company_id, request, actor_id=current_user.user_id)
 
 @router.patch("/company/plan", response_model=CompanyOut)
 async def change_my_company_plan(
     payload: CompanyPlanUpdate,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     """Self-service plan change from the admin billing page."""
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found")
-    return CompanyCRUD.update(db, company.company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
+    updated = CompanyCRUD.update(db, current_company.company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
+    # A downgrade can leave the company over quota (usage was fine on the old
+    # plan). Start the 5-day grace clock and bell-notify right away; the block
+    # notification only fires once the grace period expires without the
+    # company fixing usage.
+    CompanyCRUD.sync_plan_grace(db, current_company)
+    SystemNotificationCRUD.notify_plan_grace_warning(
+        db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
+    )
+    SystemNotificationCRUD.notify_plan_over_limit(
+        db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
+    )
+    return updated
 
 @router.post("/company/test-local-llm")
 async def test_local_llm(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession
 ):
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found")
-
     llm_config = decrypt_local_llm_config(
-        (company.settings or {}).get("local_llm_config", {})
+        (current_company.settings or {}).get("local_llm_config", {})
     )
     if not llm_config.get("enabled"):
         raise HTTPException(status_code=400, detail="Local LLM is not enabled.")
@@ -161,26 +140,26 @@ async def test_local_llm(
         return create_response(False, f"Connection to {base_url} timed out.")
     except Exception as e:
         sentry_sdk.capture_exception(e)
-        return create_response(False, f"Error: {str(e)}")
+        return create_response(False, f"Error: {e!s}")
 
 # --- USER MANAGEMENT ---
 
-@router.get("/users", response_model=List[UserOut])
+@router.get("/users", response_model=list[UserOut])
 async def list_company_users(
-    current_user: User = Depends(check_admin_access), 
-    db: Session = Depends(get_db),
-    skip: int = Query(default=0, ge=0, description="Number of records to skip"),
-    limit: int = Query(default=50, ge=1, le=settings.ADMIN_PAGE_MAX_LIMIT, description="Max records to return"),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
-    return UserCRUD.get_all_by_company(db, current_user.company_id, skip=skip, limit=limit)
+    return UserCRUD.get_all_by_company(db, current_company.company_id)
 
 @router.post("/users", response_model=UserOut)
 async def create_company_user(
     user_data: UserCreate, 
-    current_user: User = Depends(check_admin_access), 
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany, 
+    db: DbSession
 ):
-    user_data.company_id = current_user.company_id
+    user_data.company_id = current_company.company_id
     if current_user.role != UserRole.SUPERADMIN:
         user_data.role = UserRole.MANAGER
     try:
@@ -192,11 +171,12 @@ async def create_company_user(
 async def update_company_user(
     user_id: int,
     user_data: UserUpdate,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession
 ):
     target_user = UserCRUD.get_by_id(db, user_id)
-    if not target_user or target_user.company_id != current_user.company_id:
+    if not target_user or target_user.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="User not found or access denied")
     if current_user.role != UserRole.SUPERADMIN:
         if user_data.role is not None or user_data.password is not None:
@@ -210,42 +190,35 @@ async def update_company_user(
 @router.delete("/users/{user_id}")
 async def delete_company_user(
     user_id: int, 
-    current_user: User = Depends(check_admin_access), 
-    db: Session = Depends(get_db)
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany, 
+    db: DbSession
 ):
     if user_id == current_user.user_id:
         raise HTTPException(status_code=400, detail="Self-deletion is not permitted.")  
     target_user = UserCRUD.get_by_id(db, user_id)
-    if not target_user or target_user.company_id != current_user.company_id:
+    if not target_user or target_user.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="User not found or access denied.")  
     success = UserCRUD.delete(db, user_id, actor_id=current_user.user_id)
     return create_response(success, "User removed")
 
 @router.post("/company/logo", response_model=CompanyOut)
 async def upload_company_logo(
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
     file: UploadFile = File(...),
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
 ):
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found")
-    if company.logo:
-        delete_file(company.logo)
-    path = await save_upload(file, subfolder="logos", prefix=f"company_{company.company_id}", allowed_types=ALLOWED_LOGO_TYPES)
-    updated = CompanyCRUD.update(db, company.company_id, {"logo": path}, actor_id=current_user.user_id)
+    blob = await process_upload(file, ALLOWED_LOGO_TYPES, LOGO_MAX_WIDTH, by_width=True)
+    updated = CompanyCRUD.update(db, current_company.company_id, {"logo": blob}, actor_id=current_user.user_id)
     return updated
 
 
 @router.delete("/company/logo", response_model=CompanyOut)
 async def remove_company_logo(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found")
-    if company.logo:
-        delete_file(company.logo)
-    updated = CompanyCRUD.update(db, company.company_id, {"logo": None}, actor_id=current_user.user_id)
+    updated = CompanyCRUD.update(db, current_company.company_id, {"logo": None}, actor_id=current_user.user_id)
     return updated

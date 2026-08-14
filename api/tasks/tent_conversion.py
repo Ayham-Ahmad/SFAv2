@@ -6,9 +6,9 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
-from api.config import settings
-from api.constants import CompanyPlan, DatabaseType
-from api.plans import PLAN_LIMITS
+from api.config import settings, get_tent_root
+from api.constants import DatabaseType
+from api.plans import get_plan_limits
 from backend.utils.logger import logging
 from backend.utils.responses import create_response
 
@@ -50,7 +50,7 @@ def _csv_limits_ok(company, res_data: dict) -> Tuple[bool, Optional[str]]:
     """Plan-limit checks for a converted CSV. ``res_data`` carries the sqlite
     schema dict with ``total_tables`` and ``total_size_mb``. Returns
     (ok, error_message)."""
-    limits = PLAN_LIMITS.get(company.plan, PLAN_LIMITS[CompanyPlan.FREE])
+    limits = get_plan_limits(company.plan)
     incoming_tables = int(res_data.get("total_tables", 0))
     incoming_size_mb = float(res_data.get("total_size_mb", 0.0))
 
@@ -183,7 +183,7 @@ def csv_to_sqlite(
 def _delete_upload_if_rooted(path: str) -> None:
     """Best-effort delete of a source file, only when inside TENT_FILE_ROOT."""
     try:
-        root = os.path.realpath(settings.TENT_FILE_ROOT)
+        root = get_tent_root()
         real = os.path.realpath(path)
         if real.startswith(root + os.sep) and os.path.isfile(real):
             os.remove(real)
@@ -208,10 +208,11 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
     session is left open because the caller owns it.
     """
     from api.database.database import SessionLocal
-    from api.database.events import CompanyCRUD, NotificationCRUD, TentCRUD
-    from api.database.events.modify_events import get_current_snapshot, record_modification
+    from api.database.events import CompanyCRUD, SystemNotificationCRUD, TentCRUD
+    from api.database.events.modify_events import ModificationCRUD
+    from api.utils.modify_helpers import get_current_snapshot
     from api.database.models import TentDatabase
-    from api.constants import TableName, ActionType
+    from api.constants import TableName, ActionType, NotificationScope, NotificationLevel, TentStatus
     from backend.utils.encryption import decrypt_config, encrypt_config
 
     own_session = db_factory is None
@@ -232,7 +233,7 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
         db_path = config.get("TARGET_PATH") or ""
         actor_id = config.get("ACTOR_ID")
         if not csv_path or not os.path.isfile(csv_path) or not db_path:
-            tent.db_status = "error"
+            tent.db_status = TentStatus.ERROR
             session.commit()
             return
 
@@ -244,16 +245,16 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
             has_header=bool(config.get("HEADER", True)),
         )
         if not result.get("success"):
-            tent.db_status = "error"
+            tent.db_status = TentStatus.ERROR
             session.commit()
-            NotificationCRUD.create(
+            SystemNotificationCRUD.create(
                 session,
                 message=f"CSV '{tent.db_name}' failed to import: {result.get('message')}",
-                level="error",
+                level=NotificationLevel.ERROR,
                 source="csv_import",
                 details=result.get("message") or "Import failed.",
                 entity_id=tent.db_id,
-                scope="user" if actor_id else "all",
+                scope=NotificationScope.USER if actor_id else NotificationScope.ALL,
                 recipient_id=actor_id if actor_id else None,
             )
             return
@@ -271,16 +272,16 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
                         os.remove(db_path)
                 except OSError:
                     pass
-                tent.db_status = "error"
+                tent.db_status = TentStatus.ERROR
                 session.commit()
-                NotificationCRUD.create(
+                SystemNotificationCRUD.create(
                     session,
                     message=f"CSV '{tent.db_name}' could not be added: {err}",
-                    level="error",
+                    level=NotificationLevel.ERROR,
                     source="csv_import",
                     details=err,
                     entity_id=tent.db_id,
-                    scope="user" if actor_id else "all",
+                    scope=NotificationScope.USER if actor_id else NotificationScope.ALL,
                     recipient_id=actor_id if actor_id else None,
                 )
                 return
@@ -290,7 +291,7 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
         tent.cached_schema = res_data
         tent.is_connected = True
         tent.is_active = True
-        tent.db_status = "ready"
+        tent.db_status = TentStatus.READY
         tent.last_synced = datetime.now(timezone.utc)
 
         if company:
@@ -303,7 +304,7 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
                 + float(res_data.get("total_size_mb", 0.0)),
                 2,
             )
-            record_modification(
+            ModificationCRUD.record_modification(
                 session,
                 TableName.COMPANIES,
                 company.company_id,
@@ -329,7 +330,7 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
         try:
             failed = session.get(TentDatabase, db_id)
             if failed is not None:
-                failed.db_status = "error"
+                failed.db_status = TentStatus.ERROR
                 session.commit()
         except Exception:
             try:

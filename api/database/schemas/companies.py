@@ -1,10 +1,11 @@
-from pydantic import BaseModel, Field, model_validator, EmailStr, computed_field
+import hashlib
+from pydantic import BaseModel, Field, model_validator, EmailStr, computed_field, field_serializer
 from datetime import datetime
 from typing import Optional, List, Any, Dict
 import copy
 
 from ...constants import CompanyPlan, GraphType, MetricFormat
-from ...plans import PLAN_LIMITS
+from ...plans import get_plan_limits
 from .base import BaseSchema
 from .tents import TentStatusSchema
 
@@ -114,6 +115,9 @@ class PlanLimits(BaseModel):
     tables: int
     storage_mb: int
 
+class CompanyPlanUpdate(BaseModel):
+    plan: CompanyPlan
+
 class CompanyOut(CompanyBase):
     company_id: int
     databases_count: int
@@ -121,73 +125,39 @@ class CompanyOut(CompanyBase):
     total_tables_count: int = 0
     total_storage_mb: float = 0.0
     company_created_at: datetime
-    logo: Optional[str] = None
+    logo: Optional[bytes] = None
+
+    @field_serializer("logo")
+    def _logo_url(self, value: Optional[bytes]) -> Optional[str]:
+        if not value:
+            return None
+        version = hashlib.sha1(value).hexdigest()[:8]
+        return f"/api/company/logo?v={version}"
 
     @computed_field
     @property
     def plan_limits(self) -> PlanLimits:
-        """Single source of truth for the plan's quotas (also set on the ORM
-        via the before-validator above, so clients read it directly from the
-        payload instead of duplicating PLAN_LIMITS in the frontend)."""
-        return PlanLimits(**PLAN_LIMITS.get(self.plan, PLAN_LIMITS[CompanyPlan.FREE]))
+        """Single source of truth for the plan's quotas, so clients read it
+        directly from the payload instead of duplicating PLAN_LIMITS in the
+        frontend."""
+        return PlanLimits(**get_plan_limits(self.plan))
 
     @model_validator(mode='before')
     @classmethod
-    def apply_plan_limits(cls, data: Any) -> Any:
+    def mask_local_llm_key(cls, data: Any) -> Any:
         if isinstance(data, dict):
             data = copy.deepcopy(data)
-
-        plan = getattr(data, 'plan', None)
-        if plan is None and isinstance(data, dict):
-            plan = data.get('plan')
 
         settings = getattr(data, 'settings', None)
         if settings is None and isinstance(data, dict):
             settings = data.get('settings')
 
-        managers_count = getattr(data, 'managers_count', None)
-        if managers_count is None and isinstance(data, dict):
-            managers_count = data.get('managers_count', 0)
-
-        databases_count = getattr(data, 'databases_count', None)
-        if databases_count is None and isinstance(data, dict):
-            databases_count = data.get('databases_count', 0)
-
-        tables_count = getattr(data, 'total_tables_count', None)
-        if tables_count is None and isinstance(data, dict):
-            tables_count = data.get('total_tables_count', 0)
-
-        storage_mb = getattr(data, 'total_storage_mb', None)
-        if storage_mb is None and isinstance(data, dict):
-            storage_mb = data.get('total_storage_mb', 0.0)
-
-        if plan and settings:
-            limits = PLAN_LIMITS.get(plan, PLAN_LIMITS[CompanyPlan.FREE])
-
+        if settings:
             if isinstance(settings, dict):
-                tent_config = settings.get('tent_config')
-                if not isinstance(tent_config, dict):
-                    tent_config = {}
-                    settings['tent_config'] = tent_config
-                tent_config['total_allowed'] = limits['dbs']
-                tent_config['current_count'] = databases_count
-
-                manager_config = settings.get('manager_config')
-                if not isinstance(manager_config, dict):
-                    manager_config = {}
-                    settings['manager_config'] = manager_config
-                manager_config['total_allowed'] = limits['managers']
-                manager_config['current_count'] = managers_count
-
                 llm_config = settings.get('local_llm_config')
                 if isinstance(llm_config, dict) and llm_config.get('api_key'):
                     llm_config['api_key'] = '•••'
             else:
-                settings.tent_config.total_allowed = limits['dbs']
-                settings.tent_config.current_count = databases_count
-                settings.manager_config.total_allowed = limits['managers']
-                settings.manager_config.current_count = managers_count
-
                 llm_config = getattr(settings, 'local_llm_config', None)
                 if llm_config is not None and getattr(llm_config, 'api_key', None):
                     llm_config.api_key = '•••'

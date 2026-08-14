@@ -1,5 +1,6 @@
 from enum import Enum
 
+
 class UserRole(str, Enum):
     SUPERADMIN = "superadmin"
     ADMIN = "admin"
@@ -18,6 +19,36 @@ class ActionType(str, Enum):
     UPDATE = "update"
     DELETE = "delete"
 
+# Notification routing (feature: contact + messaging + announcements).
+# "all"         → every user's bell + super-admin dashboard (system events, announcements)
+# "superadmin"  → super-admin dashboard only, private (contact messages)
+# "user"        → a single recipient's bell (replies / read receipts)
+class NotificationScope(str, Enum):
+    ALL = "all"
+    SUPERADMIN = "superadmin"
+    USER = "user"
+
+class NotificationLevel(str, Enum):
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+class NotificationSource(str, Enum):
+    CONTACT = "contact"
+    READ_RECEIPT = "read_receipt"
+    REPLY = "reply"
+    ANNOUNCEMENT = "announcement"
+    PLAN = "plan"
+
+class NotificationMessage(str, Enum):
+    READ_RECEIPT = "Your message has been read by the team."
+
+class TentStatus(str, Enum):
+    IDLE = ""
+    CONVERTING = "converting"
+    READY = "ready"
+    ERROR = "error"
+
 class CompanyPlan(str, Enum):
     FREE = "free"
     PRO = "pro"
@@ -34,15 +65,6 @@ class InteractionStatus(str, Enum):
     PENDING = "pending"
     COMPLETED = "completed"
     FAILED = "failed"
-
-class LlmUsageOut(str, Enum):
-    COST = "cost"
-    TOKENS = "tokens"
-    CALLS = "calls"
-    FEEDBACK = "feedback"
-    ART = "avg_response_time"
-    AMU = "avg_memory_usage"
-    PROVIDER = "provider"
 
 class ThemesTypes(str, Enum):
     DARK = "dark"
@@ -70,16 +92,6 @@ class GraphType(str, Enum):
     def values_list(cls) -> list[str]:
         return [member.value for member in cls]
 
-    @classmethod
-    def normalize(cls, value: str) -> str:
-        if value in cls.values_list():
-            return value
-        return (
-            f"Unsupported chart type: {value}. Supported types: "
-            + ", ".join(cls.values_list()) + "."
-        )
-
-
 class MetricFormat(str, Enum):
     TEXT = "text"
     CURRENCY = "currency"
@@ -89,6 +101,14 @@ class MetricFormat(str, Enum):
     DATE = "date"
     DURATION = "duration"
 
-    @classmethod
-    def values_list(cls) -> list[str]:
-        return [member.value for member in cls]
+
+GraphType.AXES_TYPES = frozenset({"bar", "line", "area", "scatter","candlestick", "bubble", "histogram", "box", "heatmap", "waterfall",})
+GraphType.PIE_LIKE = frozenset({"pie", "doughnut"})
+GraphType.X2_SUPPORT = frozenset({"bar", "line", "area"})
+GraphType.COMPARISON = frozenset({"line", "bar", "area"})
+GraphType.OHLC_TYPES = frozenset({"candlestick"})
+GraphType.SIZE_TYPES = frozenset({"bubble"})
+GraphType.BINNED_TYPES = frozenset({"histogram"})
+GraphType.GROUPED_TYPES = frozenset({"box"})
+GraphType.MATRIX_TYPES = frozenset({"heatmap"})
+GraphType.FLOATING_TYPES = frozenset({"waterfall"})

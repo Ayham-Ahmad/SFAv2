@@ -2,7 +2,7 @@ import os
 
 import sentry_sdk
 
-from api.config import settings
+from api.config import settings, get_tent_root
 
 # Directory that holds the platform's own live SQLite DB and other runtime
 # data. Tent connections must never be allowed to point here.
@@ -55,7 +55,7 @@ def db_path_error(path: str, db_type: str, company_id: int | None = None) -> str
     if company_id is None:
         return None
 
-    root = os.path.realpath(settings.TENT_FILE_ROOT)
+    root = get_tent_root()
     upload_dir = os.path.realpath(os.path.join(root, f"company_{company_id}"))
     if real != upload_dir and not real.startswith(upload_dir + os.sep):
         return "PATH must point to a file you uploaded."

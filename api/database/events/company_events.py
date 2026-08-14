@@ -1,20 +1,29 @@
-from sqlalchemy.orm import Session
-from typing import Union, Optional, List
+import sentry_sdk
 from pydantic import BaseModel
+from sqlalchemy import func
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
-from ..models import User, Company, TentDatabase
-from .modify_events import record_modification, get_current_snapshot
-from ...constants import TableName, ActionType, UserRole
+from backend.utils.logger import logging
+
+from ...constants import ActionType, TableName, UserRole
+from ...plans import company_over_limits
 from ...utils import to_dict
-from backend.utils.encryption import encrypt_secret
+from ...utils.data_upload import UPLOAD_DB_TYPES
+from ...utils.db_types import utcnow
+from ...utils.modify_helpers import get_current_snapshot
+from ...utils.settings_helpers import _merge_settings
+from ..models import Company, TentDatabase, User
+from .modify_events import ModificationCRUD
 
+logger = logging.getLogger("sfa.company_events")
 
 class CompanyCRUD:
     @staticmethod
     def create(
         db: Session,
-        company_data: Union[dict, BaseModel],
-        admin_data: Union[dict, BaseModel],
+        company_data: dict | BaseModel,
+        admin_data: dict | BaseModel,
         actor_id: int,
     ) -> Company:
         from . import UserCRUD  # Lazy import
@@ -29,100 +38,155 @@ class CompanyCRUD:
         a_data["company_id"] = new_company.company_id
         a_data["role"] = UserRole.ADMIN
 
-        UserCRUD.create(db, a_data, actor_id=actor_id)
+        try:
+            actor = UserCRUD.create(db, a_data, actor_id=actor_id)
 
-        record_modification(
-            db,
-            TableName.COMPANIES,
-            new_company.company_id,
-            ActionType.CREATE,
-            actor_id,
-            None,
-        )
+            ModificationCRUD.record_modification(
+                db,
+                TableName.COMPANIES,
+                new_company.company_id,
+                ActionType.CREATE,
+                actor.user_id,
+                None,
+            )
 
-        db.commit()
-        db.refresh(new_company)
+            db.commit()
+            db.refresh(new_company)
+        except SQLAlchemyError as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("Error creating interaction: %s", e)
+            raise
         return new_company
 
     @staticmethod
-    def get_by_id(db: Session, company_id: int) -> Optional[Company]:
+    def get_by_id(db: Session, company_id: int) -> Company | None:
         return db.query(Company).filter(Company.company_id == company_id).first()
-
+    
     @staticmethod
     def get_by_name(db: Session, company_name: str):
         return db.query(Company).filter(Company.company_name == company_name).first()
 
     @staticmethod
-    def get_all(db: Session, skip: int = 0, limit: int = 500) -> List[Company]:
+    def get_managers_ids(db: Session, company_id: int) -> list[int]:
+        return [row[0] for row in db.query(User.user_id).filter(User.company_id == company_id).all()]
+
+    @staticmethod
+    def get_all(db: Session) -> list[Company]:
+        return db.query(Company).order_by(Company.company_id).all()
+    
+    @staticmethod
+    def get_all_count(db: Session) -> int:
         return (
-            db.query(Company)
-            .order_by(Company.company_id)
-            .offset(skip)
-            .limit(limit)
-            .all()
+            db.query(func.count(Company.company_id))
+            .scalar()
         )
 
     @staticmethod
-    def get_companies_summary(db: Session):
-        return db.query(
-            Company.company_id,
-            Company.company_name,
-            Company.plan,
-            Company.managers_count,
-            Company.databases_count,
-            Company.company_created_at,
-        ).all()
+    def sync_plan_grace(db: Session, company) -> bool:
+        """just a function to check the it the company exceeded the limit so it can start the grace counter"""
+        before = company.plan_grace_started_at
+        if company_over_limits(company):
+            if company.plan_grace_started_at is None:
+                company.plan_grace_started_at = utcnow()
+        elif company.plan_grace_started_at is not None:
+            company.plan_grace_started_at = None
+
+        if company.plan_grace_started_at != before:
+            try:
+                db.commit()
+                db.refresh(company)
+                return True
+            except SQLAlchemyError as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("Error completing interaction: %s", e)
+                return False
+        return False
 
     @staticmethod
     def update(
-        db: Session, company_id: int, updated_data: Union[dict, BaseModel], actor_id
-    ) -> Optional[Company]:
+        db: Session, company_id: int, updated_data: dict | BaseModel, actor_id
+    ) -> Company | None:
         company_record = CompanyCRUD.get_by_id(db, company_id)
         if company_record:
             company_old_snapshot = get_current_snapshot(company_record)
 
             data = to_dict(updated_data, for_update=True)
 
-            for key, value in data.items():
-                if hasattr(company_record, key):
-                    if key == "settings" and isinstance(value, dict):
-                        existing = company_record.settings or {}
-                        merged = {**existing, **value}
+            try:
+                for key, value in data.items():
+                    if hasattr(company_record, key):
+                        if key == "settings" and isinstance(value, dict):
+                            setattr(
+                                company_record,
+                                key,
+                                _merge_settings(company_record.settings or {}, value),
+                            )
+                        else:
+                            setattr(company_record, key, value)
 
-                        llm_in = value.get("local_llm_config")
-                        if isinstance(llm_in, dict):
-                            llm_merged = dict(merged.get("local_llm_config") or {})
-                            in_key = llm_in.get("api_key")
-                            if in_key == "•••":
-                                stored_key = (existing.get("local_llm_config") or {}).get("api_key")
-                                if stored_key:
-                                    llm_merged["api_key"] = stored_key
-                                else:
-                                    llm_merged.pop("api_key", None)
-                            elif in_key:
-                                llm_merged["api_key"] = encrypt_secret(in_key)
-                            else:
-                                llm_merged.pop("api_key", None)
-                            merged["local_llm_config"] = llm_merged
-
-                        setattr(company_record, key, merged)
-                    else:
-                        setattr(company_record, key, value)
-
-            record_modification(
-                db,
-                TableName.COMPANIES,
-                company_id,
-                ActionType.UPDATE,
-                actor_id,
-                company_old_snapshot,
-            )
-            db.commit()
-            db.refresh(company_record)
+                ModificationCRUD.record_modification(
+                    db,
+                    TableName.COMPANIES,
+                    company_id,
+                    ActionType.UPDATE,
+                    actor_id,
+                    company_old_snapshot,
+                )
+                db.commit()
+                db.refresh(company_record)
+            except SQLAlchemyError as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("Error completing interaction: %s", e)
+                raise
         return company_record
 
     @staticmethod
-    def _delete_all_company_users(db: Session, company_id: int, actor_id: int):
+    def update_company_tents_count_and_size(db: Session, tent: TentDatabase, new_schema: dict, actor_id: int) -> bool:
+        old_schema = tent.cached_schema or {}
+        old_tables = int(old_schema.get("total_tables", 0))
+        old_size = float(old_schema.get("total_size_mb", 0.0))
+        new_tables = int(new_schema.get("total_tables", 0))
+        new_size = float(new_schema.get("total_size_mb", 0.0))
+
+        company = CompanyCRUD.get_by_id(db, tent.company_id)
+        if not company:
+            return False
+        
+        company_old_snapshot = get_current_snapshot(company)
+
+        isChanged = False
+        if new_tables != old_tables:
+            company.total_tables_count = new_tables
+            isChanged = True
+        if tent.db_type in UPLOAD_DB_TYPES and new_size != old_size:
+            company.total_storage_mb = new_size
+            isChanged = True
+
+        if isChanged:
+            try: 
+                ModificationCRUD.record_modification(
+                    db,
+                    TableName.COMPANIES,
+                    company.company_id,
+                    ActionType.UPDATE,
+                    actor_id,
+                    company_old_snapshot,
+                )
+                db.commit()
+                db.refresh(company)
+            except SQLAlchemyError as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("Error completing interaction: %s", e)
+                raise
+            
+        return True
+
+    @staticmethod
+    def _delete_all_company_managers(db: Session, company_id: int, actor_id: int):
         from .user_events import UserCRUD  # Lazy Import
 
         users = db.query(User).filter(User.company_id == company_id).all()
@@ -133,30 +197,32 @@ class CompanyCRUD:
     def _delete_all_company_tents(db: Session, company_id: int, actor_id: int):
         from .tent_events import TentCRUD  # Lazy Import
 
-        tents = (
-            db.query(TentDatabase).filter(TentDatabase.company_id == company_id).all()
-        )
+        tents = db.query(TentDatabase).filter(TentDatabase.company_id == company_id).all()
         for tent in tents:
             TentCRUD.delete(db, tent.db_id, actor_id)
 
     @staticmethod
     def delete(db: Session, company_id: int, actor_id) -> bool:
-        company_record = (
-            db.query(Company).filter(Company.company_id == company_id).first()
-        )
+        company_record = CompanyCRUD.get_by_id(db, company_id)
         if company_record:
-            CompanyCRUD._delete_all_company_users(db, company_id, actor_id)
-            CompanyCRUD._delete_all_company_tents(db, company_id, actor_id)
+            try:
+                CompanyCRUD._delete_all_company_managers(db, company_id, actor_id)
+                CompanyCRUD._delete_all_company_tents(db, company_id, actor_id)
 
-            record_modification(
-                db,
-                TableName.COMPANIES,
-                company_id,
-                ActionType.DELETE,
-                actor_id,
-                get_current_snapshot(company_record),
-            )
-            db.delete(company_record)
-            db.commit()
-            return True
+                ModificationCRUD.record_modification(
+                    db,
+                    TableName.COMPANIES,
+                    company_id,
+                    ActionType.DELETE,
+                    actor_id,
+                    get_current_snapshot(company_record),
+                )
+                db.delete(company_record)
+                db.commit()
+                return True
+            except SQLAlchemyError as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("Error completing interaction: %s", e)
+                raise
         return False

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from dataclasses import dataclass
 
 import pandas as pd
@@ -10,18 +11,20 @@ from ..sql_safety.validator import validate_and_fix, SQLRejected
 from ..tools.mongo import execute_mongo
 from .base import run_structured
 
+logger = logging.getLogger("sfa.lookup")
+
 QUERY_TIMEOUT = 60
 
 LOOKUP_PROMPT = (
     "You are a data query generator for a financial analysis system. "
     "Given a user's lookup query and the schema, generate a single query that "
-    "answers it. The schema marks each table's database type as 'db: <type>'.\n"
+    "answers it. The schema marks each table's database type as 'db_type: <type>'.\n"
     "Rules:\n"
-    "- For a SQL database (db: sqlite / mysql / postgres): fill 'sql' with a "
+    "- For a SQL database (db_type: sqlite / mysql / postgres): fill 'sql' with a "
     "single SELECT query that answers the question. Use only SELECT statements, "
     "always include a LIMIT clause (max 500 rows), and use aggregates (SUM, AVG, "
     "COUNT, MAX, MIN) when appropriate.\n"
-    "- For a MongoDB database (db: mongodb): MongoDB does not speak SQL, so leave "
+    "- For a MongoDB database (db_type: mongodb): MongoDB does not speak SQL, so leave "
     "'sql' empty and instead fill 'collection' (a collection name from the "
     "schema), 'operation' ('find' returns matching documents, 'count' returns "
     "the total), an optional 'filter_json' (a JSON object string, e.g. "
@@ -52,6 +55,15 @@ class LookupQuery(BaseModel):
     limit: int | None = None
 
 
+async def _emit(event_bus, event: str, data: dict) -> None:
+    if event_bus is None:
+        return
+    try:
+        await event_bus.publish(event, data)
+    except Exception:
+        logger.warning("lookup.emit | event=%s | err=emit failed", event, exc_info=True)
+
+
 async def run_lookup(
     client: LLMClient,
     query: str,
@@ -61,6 +73,7 @@ async def run_lookup(
     tier=None,
     schema_cache: dict[int, dict] | None = None,
     allowed_tables: dict[int, list[str]] | None = None,
+    event_bus=None,
 ) -> str:
     if schema_cache is None:
         schema_cache = {}
@@ -104,7 +117,7 @@ async def run_lookup(
 
     tent_schema = schema_cache.get(result.tent_id, {})
     if isinstance(tent_schema, dict) and tent_schema.get("db_type") == "mongodb":
-        return await _run_mongo_lookup(result, data_mining)
+        return await _run_mongo_lookup(result, data_mining, event_bus)
 
     dialect = "sqlite"
     if isinstance(tent_schema, dict):
@@ -121,15 +134,29 @@ async def run_lookup(
     except SQLRejected as e:
         return LookupAnswer(f"The generated query was rejected: {e.reason}")
 
+    await _emit(event_bus, "tool_call", {
+        "tool": "run_sql",
+        "friendly": "Querying database",
+        "detail": {"queries": [{"tent_id": result.tent_id, "sql": executed_sql}]},
+    })
+
     try:
         df = await asyncio.wait_for(
             data_mining.execute_sql(result.tent_id, executed_sql),
             timeout=QUERY_TIMEOUT,
         )
     except asyncio.TimeoutError:
+        await _emit(event_bus, "tool_result", {"tool": "run_sql", "error": "query timed out"})
         return LookupAnswer("The database query timed out. Please try a simpler query or check the database connection.")
     except Exception as e:
+        await _emit(event_bus, "tool_result", {"tool": "run_sql", "error": str(e)})
         return LookupAnswer(f"The database query failed: {e}")
+
+    await _emit(event_bus, "tool_result", {
+        "tool": "run_sql",
+        "row_count": len(df),
+        "columns": [str(c) for c in df.columns],
+    })
 
     if df.empty:
         return LookupAnswer("No data found for your query.")
@@ -149,7 +176,7 @@ async def run_lookup(
     )
 
 
-async def _run_mongo_lookup(result: LookupQuery, data_mining) -> LookupAnswer:
+async def _run_mongo_lookup(result: LookupQuery, data_mining, event_bus=None) -> LookupAnswer:
     """Execute a generated Mongo query through the Mongo code path.
 
     MongoDB does not speak SQL, so a lookup targeting a MongoDB tent is
@@ -177,21 +204,36 @@ async def _run_mongo_lookup(result: LookupQuery, data_mining) -> LookupAnswer:
     if result.limit:
         query["limit"] = result.limit
 
+    await _emit(event_bus, "tool_call", {
+        "tool": "run_sql",
+        "friendly": "Querying database",
+        "detail": {"queries": [query]},
+    })
+
     try:
         results = await asyncio.wait_for(
             execute_mongo(data_mining, [query]),
             timeout=QUERY_TIMEOUT,
         )
     except asyncio.TimeoutError:
+        await _emit(event_bus, "tool_result", {"tool": "run_sql", "error": "query timed out"})
         return LookupAnswer("The MongoDB query timed out. Please try a simpler query or check the database connection.")
     except Exception as e:
+        await _emit(event_bus, "tool_result", {"tool": "run_sql", "error": str(e)})
         return LookupAnswer(f"The MongoDB query failed: {e}")
 
     r = results[0]
     if "error" in r:
+        await _emit(event_bus, "tool_result", {"tool": "run_sql", "error": r["error"]})
         return LookupAnswer(f"The MongoDB query failed: {r['error']}")
 
     rows = r["data"]
+    await _emit(event_bus, "tool_result", {
+        "tool": "run_sql",
+        "row_count": r.get("row_count") if r.get("row_count") is not None else len(rows),
+        "columns": r.get("columns") or [],
+    })
+
     if not rows:
         return LookupAnswer("No data found for your query.")
 

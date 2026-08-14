@@ -96,15 +96,15 @@ def _extract_keywords(query: str) -> list[str]:
 
 
 def _db_label(entry: dict) -> str:
-    """Human label for a tent's database type, e.g. \"db: mongodb\"."""
+    """Human label for a tent's database type, e.g. \"db_type: mongodb\"."""
     if not isinstance(entry, dict):
         return ""
     db_type = entry.get("db_type")
     dialect = entry.get("dialect")
     if db_type:
-        return f"db: {db_type}"
+        return f"db_type: {db_type}"
     if dialect:
-        return f"db: {dialect}"
+        return f"db_type: {dialect}"
     return ""
 
 

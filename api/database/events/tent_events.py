@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
+from sqlalchemy import desc, func
 from typing import Union, Optional, List, Dict
 from pydantic import BaseModel
 from datetime import datetime, timezone
@@ -7,12 +7,14 @@ import os
 import sentry_sdk
 
 from ..models import TentDatabase, Company
-from .modify_events import record_modification, get_current_snapshot
-from ...constants import TableName, ActionType, DatabaseType, UserRole
-from ...plans import PLAN_LIMITS
+from ...utils.modify_helpers import get_current_snapshot
+from .modify_events import ModificationCRUD
+from ...constants import TableName, ActionType, DatabaseType, UserRole, TentStatus
+from ...plans import get_plan_limits
 from ...utils import to_dict
-from ...config import settings
-from ...tasks.tent_conversion import _delete_upload_if_rooted, sanitize_identifier
+from ...utils.data_upload import UPLOAD_DB_TYPES
+from ...config import settings, get_tent_root
+from ...tasks.tent_conversion import sanitize_identifier
 from backend.utils.encryption import encrypt_config, decrypt_config
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.data_mining.path_guard import db_path_error
@@ -42,10 +44,10 @@ class TentCRUD:
             actor = UserCRUD.get_by_id(db, actor_id)
             is_company_member = bool(actor and actor.company_id == company_id)
             is_admin_role = bool(
-                actor and actor.role in (UserRole.SUPERADMIN, UserRole.ADMIN, UserRole.MANAGER)
+                actor and actor.role in (UserRole.SUPERADMIN, UserRole.ADMIN)
             )
             if company and is_company_member and is_admin_role:
-                limits = PLAN_LIMITS.get(company.plan, PLAN_LIMITS["free"])
+                limits = get_plan_limits(company.plan)
 
                 if company.databases_count >= limits["dbs"]:
                     raise ValueError(
@@ -94,26 +96,6 @@ class TentCRUD:
                 db_path = os.path.join(company_dir, f"{csv_base}_{counter}.db")
                 counter += 1
 
-            if company:
-                # Fast pre-conversion quota check on the raw CSV size so an
-                # oversized file is rejected before a tent row is created. The
-                # exact post-conversion check runs in the background worker.
-                csv_size_mb = os.path.getsize(csv_real) / (1024 * 1024)
-                if (float(company.total_storage_mb or 0.0) + csv_size_mb) > limits["storage_mb"]:
-                    # The file can never be added under this plan, so don't
-                    # leave an orphaned multi-GB upload behind.
-                    _delete_upload_if_rooted(csv_real)
-                    raise ValueError(
-                        f"Storage limit reached. This CSV ({round(csv_size_mb, 2)}MB) would exceed "
-                        f"your remaining quota of "
-                        f"{round(limits['storage_mb'] - float(company.total_storage_mb or 0.0), 2)}MB."
-                    )
-                if (int(company.total_tables_count or 0) + 1) > limits["tables"]:
-                    raise ValueError(
-                        f"Table limit reached. This CSV would bring your total to "
-                        f"{int(company.total_tables_count or 0) + 1}/{limits['tables']} tables."
-                    )
-
             new_tent.db_type = DatabaseType.SQLITE.value
             new_tent.connection_config = encrypt_config(
                 {
@@ -126,7 +108,7 @@ class TentCRUD:
             new_tent.cached_schema = None
             new_tent.is_connected = False
             new_tent.is_active = False
-            new_tent.db_status = "converting"
+            new_tent.db_status = TentStatus.CONVERTING
             new_tent.last_synced = None
         else:
             schema_response = await MultiTenantDBManager.get_schema_for_tent(new_tent)
@@ -143,7 +125,7 @@ class TentCRUD:
                     f"{company.total_tables_count + incoming_table_count}/{limits['tables']} tables."
                 )
 
-            if new_tent.db_type in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+            if new_tent.db_type in UPLOAD_DB_TYPES:
                 incoming_size_mb = res_data.get("total_size_mb", 0.0)
                 if (company.total_storage_mb + incoming_size_mb) > limits["storage_mb"]:
                     raise ValueError(
@@ -159,10 +141,10 @@ class TentCRUD:
             company.databases_count += 1
             company.total_tables_count += incoming_table_count
 
-            if new_tent.db_type in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+            if new_tent.db_type in UPLOAD_DB_TYPES:
                 company.total_storage_mb += incoming_size_mb
 
-            record_modification(
+            ModificationCRUD.record_modification(
                 db,
                 TableName.COMPANIES,
                 company.company_id,
@@ -171,7 +153,7 @@ class TentCRUD:
                 company_old_snapshot,
             )
 
-        record_modification(
+        ModificationCRUD.record_modification(
             db, TableName.TENTS, new_tent.db_id, ActionType.CREATE, actor_id, None
         )
 
@@ -188,29 +170,13 @@ class TentCRUD:
     def get_tents_by_company(
         db: Session,
         company_id: int,
-        skip: int = 0,
-        limit: int = 50,
     ) -> List[TentDatabase]:
         return (
             db.query(TentDatabase)
             .filter(TentDatabase.company_id == company_id)
             .order_by(desc(TentDatabase.db_created_at))
-            .offset(skip)
-            .limit(limit)
             .all()
         )
-
-    @staticmethod
-    def get_tents_list(db: Session, company_id: int) -> List[str]:
-        tents = (
-            db.query(TentDatabase)
-            .filter(
-                TentDatabase.company_id == company_id, TentDatabase.is_active == True
-            )
-            .all()
-        )
-
-        return [{"id": t.db_id, "name": t.db_name} for t in tents]
 
     @staticmethod
     def get_tables_schema(
@@ -258,8 +224,12 @@ class TentCRUD:
         )
 
     @staticmethod
-    def get_all(db: Session) -> List[TentDatabase]:
-        return db.query(TentDatabase).join(Company).order_by(Company.company_name).all()
+    def get_all_active_count(db: Session) -> int:
+        return (
+            db.query(func.count(TentDatabase.db_id))
+            .filter(TentDatabase.is_active.is_(True))
+            .scalar()
+        )
 
     @staticmethod
     def update(
@@ -276,7 +246,7 @@ class TentCRUD:
                 if hasattr(tent_record, key):
                     setattr(tent_record, key, value)
 
-            record_modification(
+            ModificationCRUD.record_modification(
                 db,
                 TableName.TENTS,
                 db_id,
@@ -304,11 +274,11 @@ class TentCRUD:
                     tables_to_remove = old_schema_data.get("total_tables", 0)
                     company.total_tables_count = max(0, company.total_tables_count - tables_to_remove)
 
-                    if tent_record.db_type in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+                    if tent_record.db_type in UPLOAD_DB_TYPES:
                         size_to_remove = old_schema_data.get("total_size_mb", 0.0)
                         company.total_storage_mb = max(0.0, company.total_storage_mb - size_to_remove)
 
-                    record_modification(
+                    ModificationCRUD.record_modification(
                         db,
                         TableName.COMPANIES,
                         company.company_id,
@@ -317,7 +287,7 @@ class TentCRUD:
                         company_old_snapshot,
                     )
 
-            record_modification(
+            ModificationCRUD.record_modification(
                 db,
                 TableName.TENTS,
                 db_id,
@@ -342,7 +312,7 @@ class TentCRUD:
         Only files inside TENT_FILE_ROOT are ever touched; legacy paths that
         predate the upload feature are left alone.
         """
-        if tent_record.db_type not in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+        if tent_record.db_type not in UPLOAD_DB_TYPES:
             return
         try:
             config = decrypt_config(tent_record.connection_config)
@@ -353,7 +323,7 @@ class TentCRUD:
         if not path:
             return
         try:
-            root = os.path.realpath(settings.TENT_FILE_ROOT)
+            root = get_tent_root()
             real = os.path.realpath(path)
         except Exception as e:
             sentry_sdk.capture_exception(e)

@@ -1,7 +1,7 @@
 from pydantic import BaseModel
 from datetime import datetime
 from typing import Dict, Any, Optional
-from ...constants import DatabaseType
+from ...constants import DatabaseType, TentStatus
 from .base import BaseSchema
 
 class TentOut(BaseSchema):
@@ -14,7 +14,7 @@ class TentOut(BaseSchema):
     last_synced: Optional[datetime] = None
     last_ping: Optional[datetime] = None
     db_created_at: datetime
-    db_status: str = ""
+    db_status: str = TentStatus.IDLE
 
 class TentCreate(BaseModel):
     db_name: str

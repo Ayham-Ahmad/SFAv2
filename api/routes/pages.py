@@ -1,9 +1,8 @@
-from fastapi import APIRouter, Request, Depends
+from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from ..deps import get_current_active_user, check_super_admin_access, check_admin_access
-from ..database.models import User
+from ..deps import AdminSuperAdminUser, CurrentUser, SuperAdminUser
 
 router = APIRouter(tags=["Pages"])
 templates = Jinja2Templates(directory="frontend/templates")
@@ -40,7 +39,7 @@ async def reset_password_page(request: Request):
 @router.get("/company/dashboard", response_class=HTMLResponse)
 async def company_dashboard(
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: CurrentUser
 ):
     return _page(request, "dashboard.html")
 
@@ -48,7 +47,7 @@ async def company_dashboard(
 @router.get("/analytics", response_class=HTMLResponse)
 async def analytics_page(
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: CurrentUser
 ):
     return _page(request, "analytics.html")
 
@@ -56,7 +55,7 @@ async def analytics_page(
 @router.get("/profile", response_class=HTMLResponse)
 async def profile_page(
     request: Request,
-    current_user: User = Depends(get_current_active_user)
+    current_user: CurrentUser
 ):
     return _page(request, "profile.html")
 
@@ -66,7 +65,7 @@ async def profile_page(
 @router.get("/admin/settings", response_class=HTMLResponse)
 async def admin_settings(
     request: Request,
-    current_user: User = Depends(check_admin_access)
+    current_user: AdminSuperAdminUser
 ):
     return _page(request, "admin/settings.html")
 
@@ -74,7 +73,7 @@ async def admin_settings(
 @router.get("/admin/tents", response_class=HTMLResponse)
 async def admin_tents(
     request: Request,
-    current_user: User = Depends(check_admin_access)
+    current_user: AdminSuperAdminUser
 ):
     return _page(request, "admin/tents.html")
 
@@ -82,7 +81,7 @@ async def admin_tents(
 @router.get("/admin/team", response_class=HTMLResponse)
 async def admin_team(
     request: Request,
-    current_user: User = Depends(check_admin_access)
+    current_user: AdminSuperAdminUser
 ):
     return _page(request, "admin/team.html")
 
@@ -90,7 +89,7 @@ async def admin_team(
 @router.get("/admin/billing", response_class=HTMLResponse)
 async def admin_billing(
     request: Request,
-    current_user: User = Depends(check_admin_access)
+    current_user: AdminSuperAdminUser
 ):
     return _page(request, "admin/billing.html")
 
@@ -100,7 +99,7 @@ async def admin_billing(
 @router.get("/super-admin/dashboard", response_class=HTMLResponse)
 async def super_dashboard(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/dashboard.html")
 
@@ -108,7 +107,7 @@ async def super_dashboard(
 @router.get("/super-admin/companies", response_class=HTMLResponse)
 async def super_companies(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/companies.html")
 
@@ -116,7 +115,7 @@ async def super_companies(
 @router.get("/super-admin/users", response_class=HTMLResponse)
 async def super_users(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/users.html")
 
@@ -124,7 +123,7 @@ async def super_users(
 @router.get("/super-admin/usage", response_class=HTMLResponse)
 async def super_usage(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/usage.html")
 
@@ -132,7 +131,7 @@ async def super_usage(
 @router.get("/super-admin/models", response_class=HTMLResponse)
 async def super_models(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/models.html")
 
@@ -140,6 +139,6 @@ async def super_models(
 @router.get("/super-admin/announcements", response_class=HTMLResponse)
 async def super_announcements(
     request: Request,
-    current_user: User = Depends(check_super_admin_access)
+    current_user: SuperAdminUser
 ):
     return _page(request, "super_admin/announcements.html")

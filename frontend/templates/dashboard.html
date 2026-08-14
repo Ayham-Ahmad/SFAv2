@@ -8,6 +8,13 @@
 
 {% block main %}
 <div class="dashboard-layout">
+    <div class="dashboard-plan-warning" id="dashboard_plan_warning" hidden>
+        <span class="dashboard-plan-warning-icon" aria-hidden="true">&#9888;</span>
+        <span class="dashboard-plan-warning-text" id="dashboard_plan_warning_text"></span>
+        <button type="button" class="dashboard-plan-warning-close" id="dashboard_plan_warning_close"
+            data-tooltip="Dismiss this warning for this session" aria-label="Dismiss plan warning">&#x2715;</button>
+    </div>
+
     <section class="dashboard-section">
         <div class="dashboard-section-header">
             <span class="dashboard-section-title">Pinned Graphs</span>

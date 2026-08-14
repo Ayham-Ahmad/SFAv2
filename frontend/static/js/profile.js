@@ -1,4 +1,4 @@
-import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, fetchCompany, formatDateCell } from "./base.js";
+import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, formatDateCell } from "./base.js";
 function isManager() {
     const stored = localStorage.getItem("user");
     if (!stored)
@@ -36,7 +36,7 @@ async function loadProfile() {
     const avatarRemove = document.getElementById("avatar_remove_btn");
     if (user.avatar) {
         const img = document.createElement("img");
-        img.src = `/static/${user.avatar}`;
+        img.src = user.avatar;
         img.alt = "Avatar";
         avatarCircle.innerHTML = "";
         avatarCircle.appendChild(img);
@@ -53,7 +53,7 @@ async function loadProfile() {
     document.getElementById("company_card").style.display = "flex";
 }
 async function loadCompany() {
-    const company = await fetchCompany();
+    const company = await fetchJSON("/api/company/info");
     if (!company)
         return;
     const details = document.getElementById("company_info");
@@ -66,7 +66,7 @@ async function loadCompany() {
     const logoImg = document.getElementById("company_logo_display");
     const logoRemove = document.getElementById("logo_remove_btn");
     if (company.logo) {
-        logoImg.src = `/static/${company.logo}`;
+        logoImg.src = company.logo;
         logoRemove.style.display = "flex";
     }
     else {
@@ -88,7 +88,7 @@ async function uploadAvatar(file) {
     }
     const avatarCircle = document.getElementById("avatar_display");
     const img = document.createElement("img");
-    img.src = `/static/${user.avatar}`;
+    img.src = user.avatar;
     img.alt = "Avatar";
     avatarCircle.innerHTML = "";
     avatarCircle.appendChild(img);
@@ -126,7 +126,7 @@ async function uploadLogo(file) {
         return;
     }
     const logoImg = document.getElementById("company_logo_display");
-    logoImg.src = `/static/${company.logo}`;
+    logoImg.src = company.logo;
     document.getElementById("logo_remove_btn").style.display = "flex";
     showToast("Company logo updated", "success");
 }

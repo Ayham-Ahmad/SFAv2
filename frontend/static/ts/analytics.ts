@@ -1,5 +1,5 @@
 import { showToast, escapeHtml, confirmDoubleAction, sanitizeHtml, fetchJSON, getCsrfToken } from "./base.js";
-import { buildChartJsConfig } from "./graphs.js";
+import { applyPlanBlockOverlay, buildChartJsConfig } from "./graphs.js";
 import type { ChartConfig, TrackingTag, ChatStreamEvent, HistoryEntry, MetaFooter, StepCounts, ChartInstance, SchemaSelection, SchemaTent, SchemaTable } from "./types.js";
 
 declare const Chart: any;
@@ -761,6 +761,8 @@ function renderGraphs(graphs: ChartConfig[], opts: { prepend?: boolean; isNew?: 
             console.error("renderGraphs: skipping graph card", err, g);
             card.remove();
         }
+
+        applyPlanBlockOverlay(card, g.plan_notice);
     }
 
     refreshGraphsCount();
@@ -1576,6 +1578,7 @@ function init() {
     buildSuggestions();
     loadHistory();
     loadSavedGraphs();
+    wirePlanWarningDismiss();
 
     // F-L6: destroy live Chart.js instances when the page goes away to avoid leaks.
     window.addEventListener("pagehide", () => {
@@ -1583,30 +1586,66 @@ function init() {
             try { c.destroy(); } catch { /* already destroyed */ }
         }
         charts = [];
+        if (stopController) stopController.abort();
     });
 }
 
 async function checkDatabases(): Promise<void> {
     try {
-        const status: { total_count: number; active_count: number; locked: boolean } = await fetchJSON<{ total_count: number; active_count: number; locked: boolean }>(
+        const status: { total_count: number; active_count: number; locked: boolean; plan_blocked: boolean; plan_over_limits: boolean; plan_message: string | null } = await fetchJSON<{ total_count: number; active_count: number; locked: boolean; plan_blocked: boolean; plan_over_limits: boolean; plan_message: string | null }>(
             "/api/chat/status",
             { toastErrors: false },
         );
         hasDatabases = !status.locked;
-        if (status.locked) {
+        if (status.plan_blocked) {
+            hasDatabases = false;
+            showChatLocked("plan", status.plan_message || "Chat is locked due to your current plan limits.");
+            setPlanGraceWarning(null);
+        } else if (status.locked) {
             if (status.total_count === 0) {
                 showChatLocked("none", "Add at least one database in admin settings before using the chat.");
             } else {
                 showChatLocked("inactive", "Check your database connections in admin settings.");
             }
+            setPlanGraceWarning(null);
+        } else {
+            setPlanGraceWarning(status.plan_over_limits ? status.plan_message : null);
         }
     } catch {
         hasDatabases = false;
+        setPlanGraceWarning(null);
         showChatLocked("check", "Unable to verify database status.");
     }
 }
 
-function showChatLocked(reason: "none" | "inactive" | "check", subtitle: string): void {
+const PLAN_WARNING_DISMISS_KEY = "sfa_plan_warning_dismissed_chat";
+
+function setPlanGraceWarning(message: string | null): void {
+    const banner = document.getElementById("chat_plan_warning");
+    const text = document.getElementById("chat_plan_warning_text");
+    if (!banner || !text) return;
+    if (message && sessionStorage.getItem(PLAN_WARNING_DISMISS_KEY)) {
+        return;
+    }
+    if (message) {
+        text.textContent = message;
+        banner.hidden = false;
+    } else {
+        banner.hidden = true;
+    }
+}
+
+function wirePlanWarningDismiss(): void {
+    const banner = document.getElementById("chat_plan_warning");
+    const closeBtn = document.getElementById("chat_plan_warning_close");
+    if (!banner || !closeBtn) return;
+    closeBtn.addEventListener("click", () => {
+        banner.hidden = true;
+        sessionStorage.setItem(PLAN_WARNING_DISMISS_KEY, "1");
+    });
+}
+
+function showChatLocked(reason: "none" | "inactive" | "check" | "plan", subtitle: string): void {
     const empty = document.getElementById("chat_empty");
     if (empty) {
         const title = empty.querySelector(".chat-empty-title");
@@ -1616,6 +1655,7 @@ function showChatLocked(reason: "none" | "inactive" | "check", subtitle: string)
             none: "No databases configured",
             inactive: "No active databases",
             check: "Cannot verify databases",
+            plan: "Chat locked",
         };
         if (title) title.textContent = titles[reason] || "Chat unavailable";
         if (subEl) subEl.textContent = subtitle;
@@ -1625,7 +1665,9 @@ function showChatLocked(reason: "none" | "inactive" | "check", subtitle: string)
     const sendBtn = document.getElementById("chat_send_btn") as HTMLButtonElement;
     if (input) {
         input.disabled = true;
-        input.placeholder = "Add a database in admin settings to start chatting...";
+        input.placeholder = reason === "plan"
+            ? "Chat is locked due to plan limits. Upgrade your plan or reduce usage..."
+            : "Add a database in admin settings to start chatting...";
     }
     if (sendBtn) sendBtn.disabled = true;
 }

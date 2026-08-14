@@ -152,7 +152,7 @@ RETRIEVAL_TOOL = {
             "connected database(s). Use this whenever you need actual data — "
             "never state a number you have not retrieved this way. Each query "
             "requires a tent_id. For a SQL database provide the read-only SQL "
-            "text in 'sql'. For a MongoDB tent (db: mongodb) MongoDB does not "
+            "text in 'sql'. For a MongoDB tent (db_type: mongodb) MongoDB does not "
             "speak SQL: put a JSON Mongo query in 'sql' instead, e.g. "
             '{"collection": "...", "operation": "find|count|distinct|aggregate", '
             '"filter": {...}, "limit": 20}. Use operation "aggregate" with a '

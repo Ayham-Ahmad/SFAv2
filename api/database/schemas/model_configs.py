@@ -51,6 +51,3 @@ class ModelConfigOut(BaseSchema):
     is_intent_model: bool
     thinking_enabled: bool
     added_at: datetime
-    total_tokens_used: int
-    total_api_calls: int
-    rating: float

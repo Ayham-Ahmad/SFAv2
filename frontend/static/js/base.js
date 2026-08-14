@@ -46,7 +46,7 @@ async function initializeNav() {
     if (data.logo) {
         const navLogo = document.getElementById("nav_logo_img");
         if (navLogo) {
-            navLogo.src = `/static/${data.logo}`;
+            navLogo.src = data.logo;
         }
     }
 }
@@ -69,6 +69,10 @@ document.getElementById("logout_btn")?.addEventListener("click", async (e) => {
     e.preventDefault();
     await fetch("/logout", { method: "POST", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
     localStorage.removeItem("user");
+    // The plan-limit warning must re-appear on the next login, so drop the
+    // session-level dismiss flags recorded by the chat / dashboard banners.
+    sessionStorage.removeItem("sfa_plan_warning_dismissed_chat");
+    sessionStorage.removeItem("sfa_plan_warning_dismissed_dashboard");
     window.location.href = "/login";
 });
 export function showToast(message, type) {

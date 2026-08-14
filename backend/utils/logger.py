@@ -54,7 +54,7 @@ def setup_logging(level=logging.DEBUG):
     file_handler.setFormatter(SFAFormatter())
     root.addHandler(file_handler)
 
-    for name in ("urllib3", "httpx", "httpcore", "groq", "openai", "langchain", "chromadb", "sentence_transformers", "asyncio", "python_multipart", "pymongo"):
+    for name in ("urllib3", "httpx", "httpcore", "groq", "openai", "langchain", "chromadb", "sentence_transformers", "asyncio", "python_multipart", "pymongo", "PIL"):
         logging.getLogger(name).setLevel(logging.WARNING)
 
 

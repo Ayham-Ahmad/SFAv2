@@ -1,5 +1,5 @@
 import { showToast, escapeHtml, confirmDoubleAction, sanitizeHtml, fetchJSON, getCsrfToken } from "./base.js";
-import { buildChartJsConfig } from "./graphs.js";
+import { applyPlanBlockOverlay, buildChartJsConfig } from "./graphs.js";
 let isProcessing = false;
 let stopController = null;
 let stopRequested = false;
@@ -769,6 +769,7 @@ function renderGraphs(graphs, opts = {}) {
             console.error("renderGraphs: skipping graph card", err, g);
             card.remove();
         }
+        applyPlanBlockOverlay(card, g.plan_notice);
     }
     refreshGraphsCount();
     if (opts.prepend && container.scrollTop !== undefined) {
@@ -1595,6 +1596,7 @@ function init() {
     buildSuggestions();
     loadHistory();
     loadSavedGraphs();
+    wirePlanWarningDismiss();
     // F-L6: destroy live Chart.js instances when the page goes away to avoid leaks.
     window.addEventListener("pagehide", () => {
         for (const c of charts) {
@@ -1604,25 +1606,64 @@ function init() {
             catch { /* already destroyed */ }
         }
         charts = [];
+        if (stopController)
+            stopController.abort();
     });
 }
 async function checkDatabases() {
     try {
         const status = await fetchJSON("/api/chat/status", { toastErrors: false });
         hasDatabases = !status.locked;
-        if (status.locked) {
+        if (status.plan_blocked) {
+            hasDatabases = false;
+            showChatLocked("plan", status.plan_message || "Chat is locked due to your current plan limits.");
+            setPlanGraceWarning(null);
+        }
+        else if (status.locked) {
             if (status.total_count === 0) {
                 showChatLocked("none", "Add at least one database in admin settings before using the chat.");
             }
             else {
                 showChatLocked("inactive", "Check your database connections in admin settings.");
             }
+            setPlanGraceWarning(null);
+        }
+        else {
+            setPlanGraceWarning(status.plan_over_limits ? status.plan_message : null);
         }
     }
     catch {
         hasDatabases = false;
+        setPlanGraceWarning(null);
         showChatLocked("check", "Unable to verify database status.");
     }
+}
+const PLAN_WARNING_DISMISS_KEY = "sfa_plan_warning_dismissed_chat";
+function setPlanGraceWarning(message) {
+    const banner = document.getElementById("chat_plan_warning");
+    const text = document.getElementById("chat_plan_warning_text");
+    if (!banner || !text)
+        return;
+    if (message && sessionStorage.getItem(PLAN_WARNING_DISMISS_KEY)) {
+        return;
+    }
+    if (message) {
+        text.textContent = message;
+        banner.hidden = false;
+    }
+    else {
+        banner.hidden = true;
+    }
+}
+function wirePlanWarningDismiss() {
+    const banner = document.getElementById("chat_plan_warning");
+    const closeBtn = document.getElementById("chat_plan_warning_close");
+    if (!banner || !closeBtn)
+        return;
+    closeBtn.addEventListener("click", () => {
+        banner.hidden = true;
+        sessionStorage.setItem(PLAN_WARNING_DISMISS_KEY, "1");
+    });
 }
 function showChatLocked(reason, subtitle) {
     const empty = document.getElementById("chat_empty");
@@ -1634,6 +1675,7 @@ function showChatLocked(reason, subtitle) {
             none: "No databases configured",
             inactive: "No active databases",
             check: "Cannot verify databases",
+            plan: "Chat locked",
         };
         if (title)
             title.textContent = titles[reason] || "Chat unavailable";
@@ -1646,7 +1688,9 @@ function showChatLocked(reason, subtitle) {
     const sendBtn = document.getElementById("chat_send_btn");
     if (input) {
         input.disabled = true;
-        input.placeholder = "Add a database in admin settings to start chatting...";
+        input.placeholder = reason === "plan"
+            ? "Chat is locked due to plan limits. Upgrade your plan or reduce usage..."
+            : "Add a database in admin settings to start chatting...";
     }
     if (sendBtn)
         sendBtn.disabled = true;

@@ -520,6 +520,35 @@ export function buildGraphSourceCaption(g: ChartConfig): HTMLElement | null {
     return cap.children.length ? cap : null;
 }
 
+// Plan-limit overlay. Once a company's plan-limit grace period has expired,
+// every graph card gets a translucent layer on top so the charts stay readable
+// but are visibly flagged with the chat-block message. No-op during the grace
+// period (nothing shows until the block is actually active).
+export function applyPlanBlockOverlay(card: HTMLElement, message: string | null | undefined): void {
+    let overlay = card.querySelector<HTMLElement>(".graph-card-plan-block");
+    if (!message) {
+        overlay?.remove();
+        return;
+    }
+    if (!overlay) {
+        overlay = document.createElement("div");
+        overlay.className = "graph-card-plan-block";
+        const inner = document.createElement("div");
+        inner.className = "graph-card-plan-block-inner";
+        const icon = document.createElement("div");
+        icon.className = "graph-card-plan-block-icon";
+        icon.textContent = "\u26A0";
+        const msg = document.createElement("div");
+        msg.className = "graph-card-plan-block-msg";
+        inner.appendChild(icon);
+        inner.appendChild(msg);
+        overlay.appendChild(inner);
+        card.appendChild(overlay);
+    }
+    const msgEl = overlay.querySelector<HTMLElement>(".graph-card-plan-block-msg");
+    if (msgEl && msgEl.textContent !== message) msgEl.textContent = message;
+}
+
 export function graphSignature(g: ChartConfig): string {
     const labels = g.labels || [];
     const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).length}`).join("|");
@@ -574,6 +603,8 @@ export function createGraphCard(
         titleRow.insertBefore(delBtn, titleRow.firstChild);
         delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart, container, opts));
     }
+
+    applyPlanBlockOverlay(card, g.plan_notice);
 
     return { card, chart };
 }
@@ -721,6 +752,11 @@ function applyPinnedUpdate(g: PinnedGraph): void {
     const id = String(g.graph_id || "");
     let entry = pinnedEntries.get(id);
     if (!entry) entry = createPinnedCard(id);
+
+    // The overlay depends only on the plan-limit state, not the chart content,
+    // so it must refresh even when the same chart is pushed again (e.g. the
+    // SSE stream delivers a "notice changed" frame with identical signatures).
+    applyPlanBlockOverlay(entry.card, g.plan_notice);
 
     // Same rendered content as the last push (REST load and the SSE stream can
     // both deliver the identical graph on page load) → skip the destroy/rebuild.

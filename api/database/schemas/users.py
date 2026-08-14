@@ -1,4 +1,6 @@
-from pydantic import BaseModel, EmailStr, Field
+import hashlib
+
+from pydantic import BaseModel, EmailStr, Field, field_serializer
 from datetime import datetime
 from typing import Optional
 from ...constants import UserRole, Languages, ThemesTypes
@@ -31,4 +33,11 @@ class UserOut(UserBase):
     user_created_at: datetime
     last_login: Optional[datetime] = None
     ui_prefs: UserPreferences = Field(default_factory=UserPreferences)
-    avatar: Optional[str] = None
+    avatar: Optional[bytes] = None
+
+    @field_serializer("avatar")
+    def _avatar_url(self, value: Optional[bytes]) -> Optional[str]:
+        if not value:
+            return None
+        version = hashlib.sha1(value).hexdigest()[:8]
+        return f"/api/users/{self.user_id}/avatar?v={version}"

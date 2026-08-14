@@ -1,12 +1,14 @@
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from datetime import datetime, timezone
 from typing import Union, Optional, List
 from pydantic import BaseModel
 
 from ..models import User
-from .modify_events import record_modification, get_current_snapshot
-from ...constants import TableName, ActionType, CompanyPlan, UserRole
-from ...plans import PLAN_LIMITS
+from ...utils.modify_helpers import get_current_snapshot
+from .modify_events import ModificationCRUD
+from ...constants import TableName, ActionType, UserRole
+from ...plans import get_plan_limits
 from ...utils import to_dict
 from ...security import get_password_hash
 
@@ -30,7 +32,7 @@ class UserCRUD:
         if data.get("company_id"):
             company = CompanyCRUD.get_by_id(db, data["company_id"])
             if company:
-                limit = PLAN_LIMITS.get(company.plan, PLAN_LIMITS[CompanyPlan.FREE])["managers"]
+                limit = get_plan_limits(company.plan)["managers"]
                 if company.managers_count >= limit:
                     raise ValueError(
                         f"Manager limit reached for {company.plan} plan ({limit})."
@@ -45,12 +47,12 @@ class UserCRUD:
             if company:
                 company_old_snapshot = get_current_snapshot(company)
                 company.managers_count += 1
-                record_modification(
+                ModificationCRUD.record_modification(
                     db, TableName.COMPANIES, company.company_id,
                     ActionType.UPDATE, actor_id, company_old_snapshot,
                 )
 
-        record_modification(
+        ModificationCRUD.record_modification(
             db, TableName.USERS, new_user.user_id, ActionType.CREATE, actor_id, None
         )
 
@@ -75,23 +77,27 @@ class UserCRUD:
         return db.query(User).filter(User.reset_token == token).first()
 
     @staticmethod
-    def get_all(db: Session, skip: int = 0, limit: int = 500) -> List[User]:
+    def get_all(db: Session) -> List[User]:
         return (
             db.query(User)
             .order_by(User.user_id)
-            .offset(skip)
-            .limit(limit)
             .all()
         )
 
     @staticmethod
-    def get_all_by_company(db: Session, company_id: int, skip: int = 0, limit: int = 50) -> List[User]:
+    def get_all_active_count(db: Session) -> int:
+        return (
+            db.query(func.count(User.user_id))
+            .filter(User.is_active.is_(True))
+            .scalar()
+        )
+    
+    @staticmethod
+    def get_all_by_company(db: Session, company_id: int) -> List[User]:
         return (
             db.query(User)
             .filter(User.company_id == company_id)
             .order_by(User.user_created_at.desc())
-            .offset(skip)
-            .limit(limit)
             .all()
         )
 
@@ -115,6 +121,15 @@ class UserCRUD:
         db.refresh(user)
 
     @staticmethod
+    def mark_chat_cleared(db: Session, user_id: int) -> Optional[User]:
+        user = UserCRUD.get_by_id(db, user_id)
+        if user:
+            user.chat_cleared_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(user)
+        return user
+
+    @staticmethod
     def set_password_reset_token(db: Session, user: User, token: str, expire: datetime):
         user.reset_token = token
         user.reset_token_expires = expire
@@ -134,10 +149,7 @@ class UserCRUD:
             return False
         if not user.reset_token_expires:
             return False
-        expires = user.reset_token_expires
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) > expires:
+        if datetime.now(timezone.utc) > user.reset_token_expires:
             return False
         return True
 
@@ -155,7 +167,7 @@ class UserCRUD:
                 if hasattr(user_record, key):
                     setattr(user_record, key, value)
 
-            record_modification(
+            ModificationCRUD.record_modification(
                 db, TableName.USERS, user_id,
                 ActionType.UPDATE, actor_id, snapshot_before_update,
             )
@@ -167,6 +179,7 @@ class UserCRUD:
     @staticmethod
     def delete(db: Session, user_id: int, actor_id) -> bool:
         from .company_events import CompanyCRUD  # Lazy Import
+        from .graphs_events import GraphsCRUD  # Lazy Import
 
         user_record = UserCRUD.get_by_id(db, user_id)
         if user_record:
@@ -177,16 +190,17 @@ class UserCRUD:
                 if company:
                     company_old_snapshot = get_current_snapshot(company)
                     company.managers_count -= 1
-                    record_modification(
+                    ModificationCRUD.record_modification(
                         db, TableName.COMPANIES, company.company_id,
                         ActionType.UPDATE, actor_id, company_old_snapshot,
                     )
 
-            record_modification(
+            ModificationCRUD.record_modification(
                 db, TableName.USERS, user_id,
                 ActionType.DELETE, actor_id, last_snapshot_before_delete,
             )
 
+            GraphsCRUD.delete_all_by_user(db, user_id)
             db.delete(user_record)
             db.commit()
             return True

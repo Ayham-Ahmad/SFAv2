@@ -67,9 +67,40 @@ function wireDeleteAll() {
         }, "Delete all", false);
     });
 }
+const PLAN_WARNING_DISMISS_KEY = "sfa_plan_warning_dismissed_dashboard";
+function wirePlanWarningDismiss() {
+    const banner = document.getElementById("dashboard_plan_warning");
+    const closeBtn = document.getElementById("dashboard_plan_warning_close");
+    if (!banner || !closeBtn)
+        return;
+    closeBtn.addEventListener("click", () => {
+        banner.hidden = true;
+        sessionStorage.setItem(PLAN_WARNING_DISMISS_KEY, "1");
+    });
+}
+async function loadPlanGraceWarning() {
+    const banner = document.getElementById("dashboard_plan_warning");
+    const text = document.getElementById("dashboard_plan_warning_text");
+    if (!banner || !text)
+        return;
+    if (sessionStorage.getItem(PLAN_WARNING_DISMISS_KEY))
+        return;
+    try {
+        const status = await fetchJSON("/api/chat/status", { toastErrors: false });
+        if (status.plan_over_limits && status.plan_message) {
+            text.textContent = status.plan_message;
+            banner.hidden = false;
+        }
+    }
+    catch {
+        /* non-fatal — the banner is informational only */
+    }
+}
 async function init() {
     const pinnedContainer = document.getElementById("pinned_graphs_container");
     const graphsContainer = document.getElementById("graphs_container");
+    wirePlanWarningDismiss();
+    loadPlanGraceWarning();
     if (pinnedContainer) {
         await loadPinnedGraphs(pinnedContainer);
         startPinnedLiveStream(pinnedContainer);

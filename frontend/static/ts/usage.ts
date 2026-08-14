@@ -10,17 +10,6 @@ interface UsageTotals {
     calls: number;
 }
 
-interface UsageRow {
-    date: string;
-    model: string;
-    provider: string;
-    input_cache_hit: number;
-    input_cache_miss: number;
-    output: number;
-    cost: number;
-    calls: number;
-}
-
 interface UsageDaily {
     date: string;
     input_cache_hit: number;
@@ -32,7 +21,6 @@ interface UsageDaily {
 
 interface UsageByModel {
     model: string;
-    provider: string;
     input_cache_hit: number;
     input_cache_miss: number;
     output: number;
@@ -47,7 +35,6 @@ interface UsageByModel {
 interface UsagePayload {
     totals: UsageTotals;
     daily: UsageDaily[];
-    rows: UsageRow[];
     by_model: UsageByModel[];
 }
 

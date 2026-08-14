@@ -14,6 +14,8 @@ DATA_EXTENSIONS = {
     DatabaseType.CSV: (".csv", ".txt"),
 }
 
+UPLOAD_DB_TYPES = (DatabaseType.SQLITE, DatabaseType.CSV)
+
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
 _CHUNK_SIZE = 64 * 1024

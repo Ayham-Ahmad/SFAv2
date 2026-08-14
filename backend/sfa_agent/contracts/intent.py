@@ -1,5 +1,4 @@
 from enum import Enum
-from typing import Optional
 from pydantic import BaseModel, ConfigDict
 
 
@@ -34,6 +33,6 @@ class IntentResult(BaseModel):
 
     intent: Intent
     complexity: Complexity = Complexity.NONE
-    specialist: Optional[Specialist] = None
+    specialist: Specialist = Specialist.FUNDAMENTAL
     confidence: float
     canned_response: str

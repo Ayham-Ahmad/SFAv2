@@ -83,7 +83,7 @@ async function loadUsers() {
                 ? user.email.slice(0, 20) + "..."
                 : user.email;
             const avatarHtml = user.avatar
-                ? `<img src="/static/${escapeHtml(user.avatar)}" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border-default);">`
+                ? `<img src="${escapeHtml(user.avatar)}" alt="" style="width:32px;height:32px;border-radius:50%;object-fit:cover;border:1px solid var(--border-default);">`
                 : `<span style="display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:50%;background-color:var(--accent-primary);color:var(--bg-base);font-weight:bold;font-size:12px;">${getInitials(user.username)}</span>`;
             tr.innerHTML = `
         <td>${avatarHtml}</td>

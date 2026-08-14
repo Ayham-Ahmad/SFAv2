@@ -16,7 +16,7 @@ from ..data_mining.mongo_manager import MongoManager
 from ..data_mining.postgres_manager import PostgreSQLManager
 from ..data_mining.path_guard import db_path_error
 from api.utils.net_safety import validate_db_host
-
+from api.utils.data_upload import UPLOAD_DB_TYPES
 from api.config import settings
 from api.constants import DatabaseType
 from api.database.models import TentDatabase
@@ -97,7 +97,7 @@ class MultiTenantDBManager:
         config = config or {}
         db_type = (db_type or "").lower()
 
-        if db_type in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+        if db_type in UPLOAD_DB_TYPES:
             path = config.get("PATH") or config.get("path")
             if path:
                 return db_path_error(path, db_type, company_id=company_id)
@@ -158,7 +158,7 @@ class MultiTenantDBManager:
         timeout would kill a legitimate large upload mid-import. Network
         databases keep the tight budget.
         """
-        if (db_type or "").lower() in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+        if (db_type or "").lower() in UPLOAD_DB_TYPES:
             return 120.0
         return 5.0
 
@@ -261,7 +261,7 @@ class MultiTenantDBManager:
 
     @staticmethod
     async def execute_query_for_tent(tent: TentDatabase, query: str, row_limit: int | None = None) -> Dict[str, Any]:
-        if tent.db_type in (DatabaseType.SQLITE, DatabaseType.CSV):
+        if tent.db_type in UPLOAD_DB_TYPES:
             path_error = MultiTenantDBManager._check_tent_path(tent)
             if path_error:
                 return create_response(False, path_error)
@@ -348,7 +348,7 @@ class MultiTenantDBManager:
 
     @staticmethod
     def _connection_failed(db_type: str = "") -> Dict[str, Any]:
-        if (db_type or "").lower() in (DatabaseType.SQLITE.value, DatabaseType.CSV.value):
+        if (db_type or "").lower() in UPLOAD_DB_TYPES:
             return create_response(
                 success=False,
                 message="Could not connect to the uploaded file. It may be too large to import or is no longer present.",

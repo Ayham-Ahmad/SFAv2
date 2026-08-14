@@ -3,13 +3,13 @@ from datetime import datetime, timezone
 from pydantic import BaseModel
 from typing import Union, Optional
 
-from ..models import Session as SessionModel, User
+from ..models import Session as SessionModel
 from ...utils import to_dict
 
 class SessionCRUD:
     @staticmethod
     def create(db: Session, user_id: int):
-        # first we make sure that there is not active session for this user
+        # first we make sure that there is no active session for this user
         db.query(SessionModel).filter(
             SessionModel.user_id == user_id,
             SessionModel.is_active == True
@@ -27,13 +27,6 @@ class SessionCRUD:
     @staticmethod
     def get_by_id(db: Session, session_id: int) -> Optional[SessionModel]:
         return db.query(SessionModel).filter(SessionModel.session_id == session_id).first()
-
-    @staticmethod
-    def get_by_company_id(db: Session, company_id: int):
-        return db.query(SessionModel)\
-            .join(SessionModel.user_session)\
-            .filter(User.company_id == company_id)\
-            .all()
 
     @staticmethod
     def get_active_by_user(db: Session, user_id: int) -> Optional[SessionModel]:

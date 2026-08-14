@@ -365,6 +365,7 @@ async def _run_pipeline(
                     tier=client.reasoning_tier,
                     schema_cache=filtered_schema,
                     allowed_tables=allowed_tables,
+                    event_bus=event_bus,
                 )
             except LocalLLMError:
                 raise

@@ -1,6 +1,5 @@
 import json
 import base64
-import os
 from typing import Dict, List
 
 import sentry_sdk
@@ -23,7 +22,7 @@ def _get_encryption_keys() -> List[bytes]:
     data is re-encrypted lazily on the next write.
     """
     keys = [_get_encryption_key()]
-    legacy = os.getenv("DB_ENCRYPTION_KEY_LEGACY", "")
+    legacy = settings.DB_ENCRYPTION_KEY_LEGACY
     if legacy:
         for raw in legacy.split(","):
             raw = raw.strip()

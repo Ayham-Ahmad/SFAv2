@@ -1,16 +1,21 @@
 import os
 from pathlib import Path
-from dotenv import load_dotenv
-from pydantic_settings import BaseSettings
-from pydantic import Field
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
 from backend.utils.logger import logging
 
 logger = logging.getLogger("sfa.config")
 
-env_path = Path(__file__).parent.parent / ".env"
-load_dotenv(dotenv_path=env_path)
 
-class StaticSettings(BaseSettings):
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parent.parent / ".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
     ALGORITHM:                  str   = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int  = 1440
     DATABASE_URL:               str   = "sqlite:///./api/database/data/sfa_database.db"
@@ -18,6 +23,7 @@ class StaticSettings(BaseSettings):
     CHART_ROW_LIMIT:            int   = 100000
     AGGREGATE_ROW_LIMIT:        int   = 500
     MAX_GRAPHS:                 int   = 1000
+    MIN_INTENT_CONTEXT:         int   = 512
     CONNECTION_TTL_MINUTES:     int   = 30
     MAX_CACHED_CONNECTIONS:     int   = 100
     CHAT_MESSAGE_MAX_LENGTH:    int   = 2000
@@ -34,35 +40,41 @@ class StaticSettings(BaseSettings):
     SMTP_USER:                  str   = ""
     SMTP_PASSWORD:              str   = ""
     PINNED_GRAPH_POLL_SECONDS:  int   = 5
-
-class EnvSettings(BaseSettings):
-    SECRET_KEY:        str = Field(default_factory=lambda: os.getenv("SECRET_KEY", ""))
-    DB_ENCRYPTION_KEY: str = Field(default_factory=lambda: os.getenv("DB_ENCRYPTION_KEY", ""))
-    SENTRY_DSN:        str = Field(default_factory=lambda: os.getenv("SENTRY_DSN") or os.getenv("SENTRY_SDK_DNS", ""))
-    GROQ_API_KEY:      str = Field(default_factory=lambda: os.getenv("GROQ_API_KEY", ""))
-    OPENAI_API_KEY:    str = Field(default_factory=lambda: os.getenv("OPENAI_API_KEY", ""))
-    DEEPSEEK_API_KEY:  str = Field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
-    DEEPSEEK_BASE_URL: str = Field(default_factory=lambda: os.getenv("DEEPSEEK_BASE_URL", ""))
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        if not self.SECRET_KEY:
-            raise ValueError("CRITICAL ERROR: 'SECRET_KEY' not found in .env file.")
-        if not self.DB_ENCRYPTION_KEY:
-            raise ValueError("CRITICAL ERROR: 'DB_ENCRYPTION_KEY' not found in .env file.")
+    SECRET_KEY:                 str   = ""
+    DB_ENCRYPTION_KEY:          str   = ""
+    DB_ENCRYPTION_KEY_LEGACY:   str   = ""
+    SENTRY_DSN:                 str   = ""
+    GROQ_API_KEY:               str   = ""
+    DEEPSEEK_API_KEY:           str   = ""
+    DEEPSEEK_BASE_URL:          str   = ""
+    SFA_PIPELINE_TIMEOUT_SECONDS: int = 600
+    DEEPSEEK_TOKENIZER_PATH:    str   = ""
+    NOTIFICATION_FEED_LIMIT:    int   = 50
+    DEDUP_COOLDOWN_MINUTES:     int   = 30
+    NOTIFICATION_CLEANUP_DAYS:  int   = 30
+    PLAN_GRACE_DAYS:            int   = 5
 
 
-class UnifiedSettings(StaticSettings, EnvSettings):
-    def __init__(self, **kwargs):
-        StaticSettings.__init__(self, **kwargs)
-        EnvSettings.__init__(self, **kwargs)
+settings = Settings()
+
+if not settings.SECRET_KEY:
+    raise ValueError("CRITICAL ERROR: 'SECRET_KEY' not found in .env file.")
+if not settings.DB_ENCRYPTION_KEY:
+    raise ValueError("CRITICAL ERROR: 'DB_ENCRYPTION_KEY' not found in .env file.")
 
 
-settings = UnifiedSettings()
+def get_tent_root() -> str:
+    return os.path.realpath(settings.TENT_FILE_ROOT)
 
-if settings.DATABASE_URL.startswith("sqlite"):
-    db_path_str = settings.DATABASE_URL.replace("sqlite:///", "")
-    db_folder   = Path(db_path_str).parent
-    if not db_folder.exists():
-        db_folder.mkdir(parents=True, exist_ok=True)
-        logger.info("Created directory: %s", db_folder)
+
+def get_allowed_origins() -> list[str]:
+    return [o.strip() for o in settings.ALLOWED_ORIGINS.split(",") if o.strip()]
+
+
+def ensure_db_directory() -> None:
+    if settings.DATABASE_URL.startswith("sqlite"):
+        db_path = Path(settings.DATABASE_URL.replace("sqlite:///", ""))
+        db_folder = db_path.parent
+        if not db_folder.exists():
+            db_folder.mkdir(parents=True, exist_ok=True)
+            logger.info("Created directory: %s", db_folder)

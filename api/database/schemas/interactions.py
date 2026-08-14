@@ -49,10 +49,30 @@ def get_usage_metrics_dict() -> dict:
 class DashboardOut(BaseSchema):
     active_users: int
     companies: int
-    llm_cost: float
+    total_cost: float
     active_databases: int
     total_interactions: int
-    total_tokens: int = 0
-    tokens_by_provider: dict[str, int] = Field(default_factory=dict)
-    cost_by_provider: dict[str, float] = Field(default_factory=dict)
-    calls_by_provider: dict[str, int] = Field(default_factory=dict)
+
+
+class ModelUsageOut(BaseSchema):
+    model: str
+    input_cache_hit: int
+    input_cache_miss: int
+    output: int
+    cost: float
+    calls: int
+    response_time_sum: float
+    response_time_count: int
+    memory_usage_sum: float
+    memory_usage_count: int
+    feedback_positive: int
+    feedback_total: int
+    avg_response_time: float
+    avg_memory_usage: float
+    feedback: float
+
+
+class UsageBreakdownOut(BaseSchema):
+    totals: dict
+    daily: list[dict]
+    by_model: list[dict]

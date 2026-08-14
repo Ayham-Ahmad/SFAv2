@@ -6,18 +6,17 @@ import threading
 import tracemalloc
 from collections import Counter, deque
 import sentry_sdk
-from fastapi import APIRouter, Depends, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException
 from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
-from api.deps import get_db, get_current_active_user
+from api.deps import CurrentUser, DbSession, RequiredCompany
 from api.constants import UserRole, ModelRole
-from api.database.models import User
-from api.database.database import SessionLocal
+from api.database.database import session_scope
 from api.database.schemas import ChatRequest, InteractionCreate, Performance
-from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, TentCRUD
-from api.database.events.graphs_events import GraphsCRUD
+from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, TentCRUD, SystemNotificationCRUD, UserCRUD, ModelUsageDailyCRUD
+from api.database.events import GraphsCRUD
 from backend.utils.responses import create_response
 from backend.utils.logger import logging
 from backend.agent_adapter import AgentDataMining, build_schema_cache
@@ -33,6 +32,7 @@ from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
 from backend.utils.encryption import decrypt_local_llm_config
 from api.config import settings
+from api.plans import plan_status
 from api.utils.rate_limit import rate_limit_exceeded
 
 logger = logging.getLogger("sfa.chat")
@@ -45,6 +45,12 @@ templates = Jinja2Templates(directory="frontend/templates")
 # so it is shared across requests.
 CHAT_CONCURRENCY_LIMIT = 3
 _chat_semaphore = asyncio.Semaphore(CHAT_CONCURRENCY_LIMIT)
+
+# Terminal LLM-failure codes emitted by the pipeline. When one arrives the
+# agent produced no answer, so the interaction is recorded as FAILED instead of
+# COMPLETED. LOOKUP_FAILED is deliberately excluded — the agent self-corrects
+# that mid-pipeline and keeps going.
+_LLM_FAILURE_CODES = {"ALL_MODELS_EXHAUSTED", "LLM_FAILED"}
 
 # B-L17: in-memory fallback for the stop signal. The DB flag is the source of
 # truth, but if the stop-flag read ever fails (DB hiccup), this set still
@@ -280,23 +286,38 @@ def _build_tracking_tag(event_name: str, data: dict, flat: dict) -> dict | None:
 
 @router.get("/status")
 async def chat_status(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
     total_count = len(tents)
     active_count = len([t for t in tents if t.is_active and t.is_connected])
+
+    plan_state = {"blocked": False, "message": None, "over_limits": False}
+    if current_user.company_id:
+        company = CompanyCRUD.get_by_id(db, current_user.company_id)
+        if company:
+            CompanyCRUD.sync_plan_grace(db, company)
+            SystemNotificationCRUD.notify_plan_grace_warning(
+                db, company, CompanyCRUD.get_managers_ids(db, company.company_id)
+            )
+            plan_state = plan_status(company)
+
     return {
         "total_count": total_count,
         "active_count": active_count,
         "locked": total_count == 0 or active_count == 0,
+        "plan_blocked": plan_state["blocked"],
+        "plan_message": plan_state["message"],
+        "plan_over_limits": plan_state["over_limits"],
     }
 
 
 @router.get("/schema-tree")
 async def chat_schema_tree(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     """Tents -> tables -> columns for the chat schema helper drawer.
 
@@ -306,7 +327,7 @@ async def chat_schema_tree(
     annotation is stripped for display and for matching user selections against
     the cached schema.
     """
-    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    tents = TentCRUD.get_tents_by_company(db, current_company.company_id)
     connected = [t for t in tents if t.is_active and t.is_connected]
     tree = []
     for tent in connected:
@@ -347,8 +368,9 @@ async def chat_schema_tree(
 async def chat_endpoint(
     http_request: Request,
     payload: ChatRequest,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_company: RequiredCompany,
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     tracing = False
     try:
@@ -365,20 +387,32 @@ async def chat_endpoint(
     ):
         raise HTTPException(status_code=429, detail="Too many requests. Please slow down.")
 
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found.")
+    # Plan-limit enforcement. A downgrade that leaves the company over quota
+    # starts a PLAN_GRACE_DAYS grace period; chat stays fully usable during it
+    # (no bell, no overlay). Once it expires without the company fixing usage,
+    # chat is blocked for the whole company until they upgrade or get within
+    # limits. Same HTTP-400 shape as the no-databases guard below.
+    CompanyCRUD.sync_plan_grace(db, current_company)
+    SystemNotificationCRUD.notify_plan_grace_warning(
+        db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
+    )
+    plan_state = plan_status(current_company)
+    if plan_state["blocked"]:
+        SystemNotificationCRUD.notify_plan_over_limit(
+            db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
+        )
+        raise HTTPException(status_code=400, detail=plan_state["message"])
 
-    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    tents = TentCRUD.get_tents_by_company(db, current_company.company_id)
     connected = [t for t in tents if t.is_active and t.is_connected]
     if not tents:
         raise HTTPException(status_code=400, detail="No databases found. Please add at least one database in admin settings before using the chat.")
     if not connected:
         raise HTTPException(status_code=400, detail="No active databases found. Check your database connections in admin settings.")
 
-    plan = company.plan or "free"
+    plan = current_company.plan or "free"
     local_llm_config = decrypt_local_llm_config(
-        (company.settings or {}).get("local_llm_config") if company.settings else None
+        (current_company.settings or {}).get("local_llm_config") if current_company.settings else None
     )
     local_llm_enabled = bool((local_llm_config or {}).get("enabled", False))
     is_super_admin = current_user.role == UserRole.SUPERADMIN
@@ -444,7 +478,7 @@ async def chat_endpoint(
     event_bus = EventBus()
     event_log = []
 
-    model_specs = _build_model_specs(sorted_models, user_id=str(company.company_id), thinking=payload.thinking)
+    model_specs = _build_model_specs(sorted_models, user_id=str(current_company.company_id), thinking=payload.thinking)
     client = LLMClient(api_key=settings.GROQ_API_KEY, local_llm_config=local_llm_config, model_specs=model_specs)
     reasoning_tier, class_tier = _build_tiers_from_db(
         db, plan, local_llm_enabled=use_local, candidate_models=sorted_models
@@ -463,8 +497,8 @@ async def chat_endpoint(
     client.reasoning_tier = reasoning_tier
     client.classification_tier = class_tier
     tent_ids = [t.db_id for t in connected]
-    schema_cache = build_schema_cache(db, company.company_id, tent_ids)
-    data_mining = AgentDataMining(db, company.company_id)
+    schema_cache = build_schema_cache(db, current_company.company_id, tent_ids)
+    data_mining = AgentDataMining(db, current_company.company_id)
 
     connected_tents = [
         {"tent_id": t.db_id, "tent_name": t.db_name}
@@ -474,7 +508,7 @@ async def chat_endpoint(
     async def generate():
         pipeline_task = None
         event_bus_sub = event_bus.subscribe()
-        sentry_sdk.set_context("chat", {"session_id": session.session_id, "company_id": company.company_id})
+        sentry_sdk.set_context("chat", {"session_id": session.session_id, "company_id": current_company.company_id})
         sentry_sdk.set_user({"id": str(current_user.user_id)})
         try:
             event_log.append({"type": "user_message", "message": payload.message})
@@ -492,11 +526,8 @@ async def chat_endpoint(
                     return True
 
                 def _read_stop_flag():
-                    check_db = SessionLocal()
-                    try:
+                    with session_scope() as check_db:
                         return SessionCRUD.stop_requested(check_db, current_user.user_id)
-                    finally:
-                        check_db.close()
 
                 try:
                     return await asyncio.to_thread(_read_stop_flag)
@@ -523,7 +554,7 @@ async def chat_endpoint(
                     run_pipeline(
                         client=client,
                         user_query=payload.message,
-                        company_name=company.company_name,
+                        company_name=current_company.company_name,
                         connected_tents=connected_tents,
                         schema_cache=schema_cache,
                         data_mining=data_mining,
@@ -541,6 +572,40 @@ async def chat_endpoint(
             tag_queue: deque[dict] = deque()
             seen_graph_signatures: set[str] = set()
             answer_degraded = False
+            llm_failed = False
+            answer_sent = False
+
+            def _handle_disconnect() -> None:
+                # Client left the page / closed the stream: treat it like a
+                # stop — cancel the pipeline so no further LLM tokens are spent
+                # on an answer nobody will see. `answer_sent` flips only AFTER
+                # the answer SSE frame is handed to the transport, so a
+                # disconnect before the frame was delivered is recorded as
+                # FAILED (the user never saw the answer); only an answer that
+                # actually reached the client is persisted as completed.
+                if pipeline_task and not pipeline_task.done():
+                    pipeline_task.cancel()
+                    logger.info("Client disconnected — pipeline cancelled for session %s", session.session_id)
+                if answer_sent:
+                    answer_event = next(
+                        (e for e in event_log if e.get("type") == "answer"),
+                        None,
+                    )
+                    if answer_event is not None:
+                        InteractionCRUD.complete_interaction(
+                            db=db,
+                            interaction_id=interaction.interaction_id,
+                            content={
+                                "answer": answer_event.get("message", ""),
+                                "event_log": event_log,
+                                "degraded": answer_event.get("degraded", False),
+                            },
+                            steps={},
+                            model_used={},
+                            performance_data={},
+                        )
+                        return
+                InteractionCRUD.mark_failed(db, interaction.interaction_id)
 
             while True:
                 try:
@@ -561,11 +626,14 @@ async def chat_endpoint(
                     if signature in seen_graph_signatures:
                         continue
                     seen_graph_signatures.add(signature)
-                    saved = GraphsCRUD.create(db, data, current_user.user_id, session.session_id)
+                    saved = GraphsCRUD.create(db, data, current_user.user_id)
                     if saved is not None:
                         data["graph_id"] = saved.graph_id
                 flat = _flatten_event(ev, data)
                 event_log.append(flat)
+
+                if ev == "error" and data.get("code") in _LLM_FAILURE_CODES:
+                    llm_failed = True
 
                 tag = _build_tracking_tag(ev, data, flat)
                 if tag:
@@ -594,6 +662,7 @@ async def chat_endpoint(
                     if data.get("degraded"):
                         answer_degraded = True
                     yield f"data: {json.dumps(_sanitize_jsonable(flat))}\n\n"
+                    answer_sent = True
                 else:
                     yield f"data: {json.dumps(_sanitize_jsonable(flat))}\n\n"
 
@@ -601,23 +670,19 @@ async def chat_endpoint(
                     stopped = True
                     break
 
-        except GeneratorExit:
-            if pipeline_task and not pipeline_task.done():
-                pipeline_task.cancel()
-                logger.info("Client disconnected — pipeline cancelled for session %s", session.session_id)
-            InteractionCRUD.complete_interaction(
-                db=db,
-                interaction_id=interaction.interaction_id,
-                content={"answer": "(incomplete — client disconnected)"},
-                steps={},
-                model_used={},
-                performance_data={},
-            )
+        except (GeneratorExit, asyncio.CancelledError) as disconnect_exc:
+            # Client left the page / closed the stream (GeneratorExit from
+            # aclose, or CancelledError when uvicorn cancels the request task
+            # after a fetch abort).
+            _handle_disconnect()
             event_bus.unsubscribe(event_bus_sub)
+            if isinstance(disconnect_exc, asyncio.CancelledError):
+                raise
             return
         except Exception as e:
             logger.exception("chat.error | session=%s", session.session_id)
             sentry_sdk.capture_exception(e)
+            InteractionCRUD.mark_failed(db, interaction.interaction_id)
             yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': 'The pipeline failed. Please try again.'})}\n\n"
             yield f"data: {json.dumps({'type': 'done'})}\n\n"
         finally:
@@ -638,17 +703,32 @@ async def chat_endpoint(
             if tracing:
                 tracemalloc.stop()
         else:
-            answer_text, graph_data = await pipeline_task
+            try:
+                answer_text, graph_data = await pipeline_task
+            except asyncio.CancelledError:
+                _handle_disconnect()
+                raise
+            except Exception as e:
+                logger.exception("chat.pipeline | unexpected failure", exc_info=True)
+                sentry_sdk.capture_exception(e)
+                InteractionCRUD.mark_failed(db, interaction.interaction_id)
+                yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': 'The pipeline failed. Please try again.'})}\n\n"
+                yield f"data: {json.dumps({'type': 'done'})}\n\n"
+                return
             if stopped:
                 answer_text = STOPPED_ANSWER
 
         if stopped:
             event_log.append({"type": STOPPED_EVENT, "message": STOPPED_ANSWER})
-            yield f"data: {json.dumps({'type': STOPPED_EVENT, 'message': STOPPED_ANSWER})}\n\n"
+            try:
+                yield f"data: {json.dumps({'type': STOPPED_EVENT, 'message': STOPPED_ANSWER})}\n\n"
+            except (GeneratorExit, asyncio.CancelledError) as disconnect_exc:
+                _handle_disconnect()
+                if isinstance(disconnect_exc, asyncio.CancelledError):
+                    raise
+                return
 
         model_used_dict, total_calls = client.get_usage_summary()
-        for model_id, counts in model_used_dict.items():
-            ModelConfigCRUD.increment_usage(db, model_id, counts["p_tokens"] + counts["c_tokens"], counts["calls"])
 
         step_counts: dict[str, int] = Counter()
         for entry in event_log:
@@ -687,7 +767,7 @@ async def chat_endpoint(
             if signature in seen_graph_signatures or signature in saved_graph_signatures:
                 continue
             saved_graph_signatures.add(signature)
-            GraphsCRUD.create(db, graph_config, current_user.user_id, session.session_id)
+            GraphsCRUD.create(db, graph_config, current_user.user_id)
 
         InteractionCRUD.complete_interaction(
             db=db,
@@ -699,8 +779,13 @@ async def chat_endpoint(
                 response_time=response_time,
                 api_call_count=total_calls,
                 memory_usage=memory_usage_mb,
-            ).model_dump(),
+            ),
         )
+
+        ModelUsageDailyCRUD.record_usage(db, interaction)
+
+        if llm_failed:
+            InteractionCRUD.mark_failed(db, interaction.interaction_id)
 
         dashboard_bus = http_request.app.state.event_bus
         await dashboard_bus.publish("dashboard_update", {})
@@ -715,8 +800,8 @@ async def chat_endpoint(
 
 @router.post("/stop")
 async def stop_chat(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if session:
@@ -727,8 +812,8 @@ async def stop_chat(
 
 @router.get("/history")
 async def get_chat_history(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
     interactions = InteractionCRUD.get_entire_user_history(db, current_user.user_id, current_user.chat_cleared_at)
     history = [
@@ -753,10 +838,10 @@ async def get_chat_history(
 
 @router.post("/clear")
 async def clear_chat(
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    db: DbSession,
 ):
-    user = InteractionCRUD.mark_chat_cleared(db, current_user.user_id)
+    user = UserCRUD.mark_chat_cleared(db, current_user.user_id)
     cleared_at = user.chat_cleared_at.isoformat() if user and user.chat_cleared_at else None
     return create_response(True, data={"cleared_at": cleared_at})
 
@@ -765,10 +850,11 @@ async def clear_chat(
 async def submit_feedback(
     interaction_id: int,
     feedback: bool,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
+    current_user: CurrentUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
-    result = InteractionCRUD.set_feedback(db, interaction_id, feedback, current_user.company_id)
+    result = InteractionCRUD.set_feedback(db, interaction_id, feedback, current_company.company_id)
     if not result:
         raise HTTPException(status_code=404, detail="Interaction not found.")
     return create_response(True, "Feedback recorded.")

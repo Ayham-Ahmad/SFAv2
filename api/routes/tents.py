@@ -3,58 +3,63 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Query, File, UploadFile, status
+from fastapi import APIRouter, HTTPException, Query, File, UploadFile, status
 from starlette.background import BackgroundTasks
-from sqlalchemy.orm import Session
 from typing import List
 import sentry_sdk
 
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.utils.responses import create_response
 from backend.utils.encryption import decrypt_config
-from ..constants import DatabaseType, TableName, ActionType, CompanyPlan
-from ..plans import PLAN_LIMITS
-from ..config import settings
-from ..deps import get_db, check_admin_access
-from ..database.models import User
+from ..constants import DatabaseType, TableName, ActionType, NotificationScope, NotificationLevel, NotificationSource, TentStatus
+from ..plans import get_plan_limits
+from ..config import settings, get_tent_root
+from ..deps import AdminSuperAdminUser, DbSession, RequiredCompany
 from ..database.schemas import TentCreate, TentOut, TentUpdate
 from ..database.events import (
-    TentCRUD, CompanyCRUD, NotificationCRUD, record_modification, get_current_snapshot,
+    TentCRUD, CompanyCRUD, SystemNotificationCRUD, ModificationCRUD,
 )
 from ..tasks.tent_conversion import csv_to_sqlite, sanitize_identifier, convert_csv_in_background
 from ..utils.data_upload import save_data_file
+from ..utils.modify_helpers import get_current_snapshot
+from ..utils.data_upload import UPLOAD_DB_TYPES
+
 
 router = APIRouter(prefix="/api/tents", tags=["Database Tents"])
 
 
 def _company_upload_dir(company_id: int) -> Path:
-    return Path(os.path.realpath(os.path.join(settings.TENT_FILE_ROOT, f"company_{company_id}")))
+    return Path(os.path.join(get_tent_root(), f"company_{company_id}"))
 
 
 def _remaining_quota_bytes(company) -> int:
-    limits = PLAN_LIMITS.get(company.plan, PLAN_LIMITS[CompanyPlan.FREE])
+    limits = get_plan_limits(company.plan)
     remaining_mb = max(0.0, float(limits["storage_mb"]) - float(company.total_storage_mb or 0.0))
     return int(remaining_mb * 1024 * 1024)
 
 
 @router.post("/upload")
 async def upload_tent_file(
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
     db_type: DatabaseType = Query(...),
     file: UploadFile = File(...),
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
 ):
-    if db_type not in (DatabaseType.SQLITE, DatabaseType.CSV):
+    if db_type not in UPLOAD_DB_TYPES:
         raise HTTPException(status_code=400, detail="Uploads are only supported for SQLite and CSV databases.")
-    if not current_user.company_id:
-        raise HTTPException(status_code=400, detail="No company associated with this account.")
 
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found.")
+    # CSV uploads are converted to SQLite, so the raw file is gated on the
+    # estimated size after converting to a sqlite db (~1.3x the CSV text:
+    # SQLite stores TEXT values raw with no compression, plus row/page overhead).
+    # SQLite uploads are the final artifact, so they use the exact plan quota.
+    if db_type == DatabaseType.CSV:
+        max_bytes = int(_remaining_quota_bytes(current_company) * 1000 // 1300)
+    else:
+        max_bytes = _remaining_quota_bytes(current_company)
 
     path, size = await save_data_file(
-        file, db_type, _company_upload_dir(company.company_id), _remaining_quota_bytes(company)
+        file, db_type, _company_upload_dir(current_company.company_id), max_bytes
     )
     return create_response(
         True,
@@ -64,27 +69,24 @@ async def upload_tent_file(
 
 @router.post("/{db_id}/replace-file")
 async def replace_tent_file(
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
     db_id: int,
     file: UploadFile = File(...),
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
-    if tent.db_type not in (DatabaseType.SQLITE, DatabaseType.CSV):
+    if tent.db_type not in UPLOAD_DB_TYPES:
         raise HTTPException(status_code=400, detail="File replacement is only supported for SQLite and CSV databases.")
 
     # A pending/failed tent is reactivated once a valid file replaces it.
-    was_pending = tent.db_status in ("converting", "error")
+    was_pending = tent.db_status in (TentStatus.CONVERTING, TentStatus.ERROR)
 
-    company = CompanyCRUD.get_by_id(db, current_user.company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found.")
-
-    company_old_snapshot = get_current_snapshot(company)
+    company_old_snapshot = get_current_snapshot(current_company)
     tent_old_snapshot = get_current_snapshot(tent)
 
     old_config = {}
@@ -102,7 +104,7 @@ async def replace_tent_file(
     if old_size_bytes <= 0 and old_path and os.path.isfile(old_path):
         old_size_bytes = os.path.getsize(old_path)
 
-    quota_available = _remaining_quota_bytes(company) + old_size_bytes
+    quota_available = _remaining_quota_bytes(current_company) + old_size_bytes
 
     # The replacement may be either a SQLite file or a CSV. A CSV upload is
     # reconverted (in-request) into a fresh durable .db named after it.
@@ -110,8 +112,14 @@ async def replace_tent_file(
     is_csv_upload = ext in (".csv", ".txt")
     file_type = DatabaseType.CSV.value if is_csv_upload else tent.db_type
 
+    if is_csv_upload:
+        # Estimated size after converting to a sqlite db (~1.3x the CSV text).
+        max_bytes = int(quota_available * 1000 // 1300)
+    else:
+        max_bytes = quota_available
+
     new_path, _new_size = await save_data_file(
-        file, file_type, _company_upload_dir(company.company_id), quota_available
+        file, file_type, _company_upload_dir(current_company.company_id), max_bytes
     )
 
     # Drop any cached connection BEFORE the file is overwritten so an open
@@ -143,8 +151,8 @@ async def replace_tent_file(
 
         res_data = result.get("data", {})
         new_db_size_mb = float(res_data.get("total_size_mb", 0.0))
-        limits = PLAN_LIMITS.get(company.plan, PLAN_LIMITS[CompanyPlan.FREE])
-        if (float(company.total_storage_mb or 0.0) - old_size_mb + new_db_size_mb) > limits["storage_mb"]:
+        limits = get_plan_limits(current_company.plan)
+        if (float(current_company.total_storage_mb or 0.0) - old_size_mb + new_db_size_mb) > limits["storage_mb"]:
             for cleanup in (temp_db, uploaded_csv):
                 try:
                     if os.path.exists(cleanup):
@@ -155,7 +163,7 @@ async def replace_tent_file(
                 status_code=400,
                 detail=(
                     f"Storage limit reached. This database ({new_db_size_mb}MB) would exceed "
-                    f"your remaining quota of {round(float(limits['storage_mb']) - float(company.total_storage_mb or 0.0), 2)}MB."
+                    f"your remaining quota of {round(float(limits['storage_mb']) - float(current_company.total_storage_mb or 0.0), 2)}MB."
                 ),
             )
 
@@ -178,7 +186,7 @@ async def replace_tent_file(
 
     tent.connection_config = TentCRUD._get_encrypt_config(
         {"connection_config": {**old_config, "PATH": new_path}},
-        company_id=company.company_id,
+        company_id=current_company.company_id,
     )["connection_config"]
 
     if new_schema is None:
@@ -191,29 +199,29 @@ async def replace_tent_file(
 
     new_tables = int(new_schema.get("total_tables", 0))
     new_size_mb = float(new_schema.get("total_size_mb", 0.0))
-    company.total_storage_mb = max(0.0, round(float(company.total_storage_mb or 0.0) - old_size_mb + new_size_mb, 2))
+    current_company.total_storage_mb = max(0.0, round(float(current_company.total_storage_mb or 0.0) - old_size_mb + new_size_mb, 2))
     if new_schema:
         tent.cached_schema = new_schema
         tent.is_connected = True
-        tent.db_status = "ready"
+        tent.db_status = TentStatus.READY
         if was_pending:
             tent.is_active = True
         tent.last_synced = datetime.now(timezone.utc)
-    company.total_tables_count = max(0, int(company.total_tables_count or 0) - old_tables + new_tables)
+    current_company.total_tables_count = max(0, int(current_company.total_tables_count or 0) - old_tables + new_tables)
 
-    record_modification(
+    ModificationCRUD.record_modification(
         db, TableName.TENTS, db_id, ActionType.UPDATE,
         current_user.user_id, tent_old_snapshot,
     )
-    record_modification(
-        db, TableName.COMPANIES, company.company_id, ActionType.UPDATE,
+    ModificationCRUD.record_modification(
+        db, TableName.COMPANIES, current_company.company_id, ActionType.UPDATE,
         current_user.user_id, company_old_snapshot,
     )
 
     db.commit()
 
     if old_path and old_path != new_path:
-        root = os.path.realpath(settings.TENT_FILE_ROOT)
+        root = get_tent_root()
         old_real = os.path.realpath(old_path)
         if old_real.startswith(root + os.sep) and os.path.isfile(old_real):
             try:
@@ -227,44 +235,44 @@ async def replace_tent_file(
 @router.post("/test")
 async def test_connection(
     request: TentCreate,
-    current_user: User = Depends(check_admin_access),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
 ):
     return MultiTenantDBManager.test_connection_with_config(
-        request.db_type, request.connection_config, company_id=current_user.company_id
+        request.db_type, request.connection_config, company_id=current_company.company_id
     )
 
 
 @router.post("/", response_model=TentOut)
 async def create_tent(
     request: TentCreate,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
     background_tasks: BackgroundTasks = BackgroundTasks(),
 ):
-    request.company_id = current_user.company_id
+    request.company_id = current_company.company_id
     try:
         tent = await TentCRUD.create(db, request, actor_id=current_user.user_id)
         # CSV conversion runs after the response is sent (in a threadpool) so
         # a large file never holds the HTTP request — the frontend polls the
         # tent's db_status ("converting" -> "ready").
-        if tent is not None and tent.db_status == "converting":
+        if tent is not None and tent.db_status == TentStatus.CONVERTING:
             background_tasks.add_task(convert_csv_in_background, tent.db_id)
         return tent
     except ValueError as e:
         db.rollback()
         if "limit" in str(e).lower():
-            company = CompanyCRUD.get_by_id(db, current_user.company_id)
-            if company:
-                NotificationCRUD.create_with_dedup(
-                    db,
-                    message=f"Company '{company.company_name}' hit a plan limit: {e}",
-                    level="warning",
-                    source="plan",
-                    details=str(e),
-                    entity_id=company.company_id,
-                    scope="user",
-                    recipient_id=current_user.user_id,
-                )
+            SystemNotificationCRUD.create_with_dedup(
+                db,
+                message=f"Company '{current_company.company_name}' hit a plan limit: {e}",
+                level=NotificationLevel.WARNING,
+                source=NotificationSource.PLAN,
+                details=str(e),
+                entity_id=current_company.company_id,
+                scope=NotificationScope.USER,
+                recipient_id=current_user.user_id,
+            )
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except Exception as e:
         sentry_sdk.capture_exception(e)
@@ -273,23 +281,25 @@ async def create_tent(
 
 @router.get("/", response_model=List[TentOut])
 async def list_tents(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
-    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    tents = TentCRUD.get_tents_by_company(db, current_company.company_id)
     return tents
 
 
 @router.get("/{db_id}/schema")
 async def get_tent_schema(
     db_id: int,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
 
     result = await MultiTenantDBManager.get_schema_for_tent(tent)
@@ -303,13 +313,14 @@ async def get_tent_schema(
 @router.post("/{db_id}/refresh-schema")
 async def refresh_tent_schema(
     db_id: int,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Tent not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
 
     schema_response = await MultiTenantDBManager.get_schema_for_tent(tent)
@@ -319,9 +330,17 @@ async def refresh_tent_schema(
         db.commit()
         raise HTTPException(status_code=400, detail=schema_response.get("message", "Schema refresh failed."))
 
-    tent.cached_schema = schema_response.get("data", {})
+    old_schema = tent.cached_schema or {}
+    new_schema = schema_response.get("data", {})
     tent.is_connected = True
     tent.last_synced = datetime.now(timezone.utc)
+    print(old_schema)
+    if new_schema != old_schema:
+        print(True)
+        CompanyCRUD.update_company_tents_count_and_size(
+            db, tent, new_schema, current_user.user_id
+        )
+        tent.cached_schema = new_schema
     db.commit()
 
     return create_response(True, data={"schema": tent.cached_schema})
@@ -330,13 +349,14 @@ async def refresh_tent_schema(
 @router.get("/{db_id}/check")
 async def check_tent_connection(
     db_id: int,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
 
     manager = await MultiTenantDBManager.get_manager_for_tent(tent)
@@ -354,10 +374,11 @@ async def check_tent_connection(
 
 @router.post("/check-all")
 async def check_all_connections(
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
-    tents = TentCRUD.get_tents_by_company(db, current_user.company_id)
+    tents = TentCRUD.get_tents_by_company(db, current_company.company_id)
     if not tents:
         return {"results": [], "summary": "No databases found."}
 
@@ -392,35 +413,51 @@ async def check_all_connections(
 async def update_tent(
     db_id: int,
     request: TentUpdate,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
     if request.is_active is True and not tent.is_connected:
         raise HTTPException(status_code=400, detail="Cannot activate a database that is not connected. Fix the connection first.")
     if request.db_name is not None and request.db_name != tent.db_name:
-        existing = TentCRUD.get_by_name_and_company(db, request.db_name, current_user.company_id)
+        existing = TentCRUD.get_by_name_and_company(db, request.db_name, current_company.company_id)
         if existing:
             raise HTTPException(status_code=400, detail=f"A database with the name '{request.db_name}' already exists.")
     if request.connection_config is not None:
         await MultiTenantDBManager.disconnect_tent(db_id)
-    return TentCRUD.update(db, db_id, request, actor_id=current_user.user_id)
+    tent = TentCRUD.update(db, db_id, request, actor_id=current_user.user_id)
+    if tent and request.connection_config is not None:
+        schema_response = await MultiTenantDBManager.get_schema_for_tent(tent)
+        if schema_response.get("success"):
+            new_schema = schema_response.get("data", {})
+            CompanyCRUD.update_company_tents_count_and_size(
+                db, tent, new_schema, actor_id=current_user.user_id
+            )
+            tent.cached_schema = new_schema
+            tent.is_connected = True
+            tent.last_synced = datetime.now(timezone.utc)
+        else:
+            tent.is_connected = False
+        db.commit()
+    return tent
 
 
 @router.delete("/{db_id}")
 async def delete_tent(
     db_id: int,
-    current_user: User = Depends(check_admin_access),
-    db: Session = Depends(get_db),
+    current_user: AdminSuperAdminUser,
+    current_company: RequiredCompany,
+    db: DbSession,
 ):
     tent = TentCRUD.get_by_id(db, db_id)
     if not tent:
         raise HTTPException(status_code=404, detail="Database not found.")
-    if tent.company_id != current_user.company_id:
+    if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
     success = await TentCRUD.delete(db, db_id, actor_id=current_user.user_id)
     return {"success": success, "message": "Database connection removed."}

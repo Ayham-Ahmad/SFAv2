@@ -7,10 +7,10 @@ without the folder) we fall back to the old ``len(text) // 4 + 1`` heuristic so
 estimation still works.
 """
 import logging
-import os
 from pathlib import Path
 
 from backend.utils.paths import BASE_DIR
+from api.config import settings
 
 logger = logging.getLogger("sfa.tokenizer")
 
@@ -20,7 +20,7 @@ _tokenizer = None
 
 
 def tokenizer_path() -> Path:
-    override = os.getenv("DEEPSEEK_TOKENIZER_PATH", "")
+    override = settings.DEEPSEEK_TOKENIZER_PATH
     if override:
         return Path(override)
     return DEFAULT_TOKENIZER_DIR / "tokenizer.json"

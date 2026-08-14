@@ -1,17 +1,16 @@
+from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy.orm import Session
 from fastapi import Response
 
-from ..deps import get_db, get_current_active_user
+from ..deps import DbSession, CurrentUser
 from ..database.events import UserCRUD, SessionCRUD, CompanyCRUD
-from ..database.models import User
 from ..database.schemas import UserCreate, UserOut, CompanyCreate, RegisterRequest, RegisterResponse
 from ..security import (
     verify_password,
     create_access_token, get_access_token_expires,
-    generate_reset_token, get_reset_token_expires,
+    generate_secure_token, get_reset_token_expires, is_secure_request,
 )
 from ..utils.rate_limit import rate_limit_exceeded, reset_rate_limit
 from ..utils.csrf import set_csrf_cookie, clear_csrf_cookie
@@ -24,9 +23,9 @@ router = APIRouter(tags=["Authentication"])
 @router.post("/token")
 async def login(
     response: Response,
-    creds: OAuth2PasswordRequestForm = Depends(),
-    request: Request = None,
-    db: Session = Depends(get_db)):
+    creds: Annotated[OAuth2PasswordRequestForm, Depends()],
+    db: DbSession,
+    request: Request = None):
     client_ip = request.client.host if request and request.client else "unknown"
 
     if rate_limit_exceeded(f"login:ip:{client_ip}", max_attempts=30, window_seconds=900):
@@ -37,26 +36,27 @@ async def login(
     user = UserCRUD.get_by_username(db, creds.username)
     if not user or not verify_password(creds.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"})
+            detail="Are you sure these are the correct username or password?", headers={"WWW-Authenticate": "Bearer"})
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Your account is deactivated. Plz contact your company admin.")
 
     reset_rate_limit(f"login:user:{creds.username}")
     UserCRUD.update_last_login(db, user)
     session = SessionCRUD.create(db, user.user_id)
+    expires = get_access_token_expires()
     token   = create_access_token(
         data={"sub": user.username, "company_id": user.company_id, "role": user.role,
               "sid": session.session_id},
-        access_token_expires=get_access_token_expires(),
+        access_token_expires=expires,
     )
     
     response.set_cookie(
         key="access_token",
         value=token,
         httponly=True,
-        secure=(request.url.scheme == "https"),  # Secure over HTTPS only (local dev stays HTTP)
+        secure=is_secure_request(request),
         samesite="lax",
-        max_age=get_access_token_expires().total_seconds(),
+        max_age=expires.total_seconds(),
     )
     set_csrf_cookie(response, request)
     
@@ -72,9 +72,9 @@ async def login(
 @router.post("/logout")
 async def logout(
     response: Response,
+    current_user: CurrentUser,
+    db: DbSession,
     request: Request = None,
-    current_user: User = Depends(get_current_active_user),
-    db: Session = Depends(get_db),
 ):
     session = SessionCRUD.get_active_by_user(db, current_user.user_id)
     if session:
@@ -91,7 +91,7 @@ async def logout(
 # ── Register ──────────────────────────────────────────────────────────────────
 
 @router.post("/api/auth/register", response_model=RegisterResponse, status_code=201)
-async def register(payload: RegisterRequest, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
+async def register(payload: RegisterRequest, background_tasks: BackgroundTasks, db: DbSession):
     if UserCRUD.get_by_username(db, payload.username):
         raise HTTPException(status_code=400, detail="Username already taken.")
     if UserCRUD.get_by_email(db, payload.email):
@@ -115,7 +115,7 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 @router.post("/api/auth/forgot-password")
-async def forgot_password(payload: ForgotPasswordRequest, background_tasks: BackgroundTasks, request: Request = None, db: Session = Depends(get_db)):
+async def forgot_password(payload: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: DbSession, request: Request = None):
     client_ip = request.client.host if request and request.client else "unknown"
     if rate_limit_exceeded(f"reset:ip:{client_ip}", max_attempts=10, window_seconds=3600):
         raise HTTPException(status_code=429, detail="Too many reset requests. Try again later.")
@@ -123,7 +123,7 @@ async def forgot_password(payload: ForgotPasswordRequest, background_tasks: Back
         raise HTTPException(status_code=429, detail="Too many reset requests. Try again later.")
     user = UserCRUD.get_by_email(db, payload.email)
     if user:
-        token  = generate_reset_token()
+        token  = generate_secure_token()
         expire = get_reset_token_expires()
         UserCRUD.set_password_reset_token(db, user, token, expire)
         background_tasks.add_task(send_password_reset_email, user.email, user.username, token)
@@ -135,7 +135,7 @@ class ResetPasswordRequest(BaseModel):
     token: str; new_password: str = Field(min_length=8)
 
 @router.post("/api/auth/reset-password")
-async def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+async def reset_password(payload: ResetPasswordRequest, db: DbSession):
     user = UserCRUD.get_by_reset_token(db, payload.token)
     if not user or not UserCRUD.is_reset_token_valid(user, payload.token):
         raise HTTPException(status_code=400, detail="Invalid or expired reset token.")
@@ -150,8 +150,8 @@ class ChangePasswordRequest(BaseModel):
 
 @router.post("/api/auth/change-password")
 async def change_password(payload: ChangePasswordRequest,
-                          current_user: User = Depends(get_current_active_user),
-                          db: Session = Depends(get_db)):
+                          current_user: CurrentUser,
+                          db: DbSession):
     if not verify_password(payload.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect.")
     UserCRUD.update(db, current_user.user_id, {"password": payload.new_password}, actor_id=current_user.user_id)

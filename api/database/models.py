@@ -1,29 +1,27 @@
 import uuid
-from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON, Float, Text
-from sqlalchemy.types import TypeDecorator
-from sqlalchemy.orm import relationship
 
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    Column,
+    Float,
+    ForeignKey,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
+
+from ..constants import (
+    InteractionStatus,
+    NotificationLevel,
+    NotificationScope,
+    TentStatus,
+)
+from ..utils.db_types import UTCDateTime, utcnow
 from .database import Base
 
-
-class UTCDateTime(TypeDecorator):
-    """DateTime that reattaches UTC tzinfo on read.
-
-    SQLite (via the default DateTime column) stores datetimes without a
-    timezone marker, so aware UTC values come back naive. Reattaching the
-    timezone on read keeps server-side comparisons consistent and makes
-    pydantic serialize timestamps with a UTC offset, so clients can convert
-    to their local time correctly.
-    """
-
-    impl = DateTime
-    cache_ok = True
-
-    def process_result_value(self, value, dialect):
-        if value is not None and value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value
 
 class User(Base):
     __tablename__ = "users"
@@ -35,21 +33,16 @@ class User(Base):
     hashed_password = Column(String)
     role = Column(String)
     ui_prefs = Column(JSON, default=dict)
-    avatar = Column(String, nullable=True)
+    avatar = Column(LargeBinary, nullable=True)
     
     is_active = Column(Boolean, default=True)
     last_login = Column(UTCDateTime, nullable=True)
     reset_token = Column(String, nullable=True)
     reset_token_expires = Column(UTCDateTime, nullable=True)
-    user_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    user_created_at = Column(UTCDateTime, default=utcnow)
     chat_cleared_at = Column(UTCDateTime, nullable=True)
 
     company_id = Column(Integer, ForeignKey("companies.company_id"))
-
-    user_company = relationship("Company", back_populates="managers")
-    active_sessions = relationship("Session", back_populates="user_session")
-    modifications = relationship("Modification", back_populates="actor")
-    generated_graphs = relationship("GeneratedGraphs", back_populates="user")
 
 class Company(Base):
     __tablename__ = "companies"
@@ -59,15 +52,13 @@ class Company(Base):
     company_name = Column(String, unique=True, index=True)
     plan = Column(String, default="free")
     settings = Column(JSON, default=dict)
-    logo = Column(String, nullable=True)
+    logo = Column(LargeBinary, nullable=True)
     databases_count = Column(Integer, default=0)
     total_tables_count = Column(Integer, default=0)
     total_storage_mb = Column(Float, default=0)
     managers_count = Column(Integer, default=0)
-    company_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
-
-    managers = relationship("User", back_populates="user_company")
-    tents = relationship("TentDatabase", back_populates="db_company")
+    company_created_at = Column(UTCDateTime, default=utcnow)
+    plan_grace_started_at = Column(UTCDateTime, nullable=True)
 
 class TentDatabase(Base):
     __tablename__ = "tents"
@@ -76,19 +67,16 @@ class TentDatabase(Base):
     modify_key = Column(String, unique=True, index=True, default=lambda: str(uuid.uuid4()))
     db_name = Column(String, index=True) 
     db_type = Column(String)
-
     connection_config = Column(JSON, nullable=True)
     cached_schema = Column(JSON, nullable=True, default=list) 
     last_synced = Column(UTCDateTime, nullable=True)
     is_connected = Column(Boolean, default=False)
     last_ping = Column(UTCDateTime, nullable=True)
     is_active = Column(Boolean, default=True)
-    db_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
-    # Background file-import lifecycle for CSV tents: "" | "converting" | "ready" | "error"
-    db_status = Column(String, default="")
+    db_created_at = Column(UTCDateTime, default=utcnow)
+    db_status = Column(String, default=TentStatus.IDLE)
 
     company_id = Column(Integer, ForeignKey("companies.company_id"))
-    db_company = relationship("Company", back_populates="tents")
 
 class Session(Base):
     __tablename__ = "sessions"
@@ -96,13 +84,10 @@ class Session(Base):
     session_id = Column(Integer, primary_key=True, index=True)
     is_active = Column(Boolean, default=True)
     stop_requested = Column(Boolean, default=False)
-    session_created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    session_created_at = Column(UTCDateTime, default=utcnow)
     session_ended_at = Column(UTCDateTime, nullable=True)
 
     user_id = Column(Integer, ForeignKey("users.user_id"))
-    user_session = relationship("User", back_populates="active_sessions")
-    interactions = relationship("Interaction", back_populates="session")
-    graphs = relationship("GeneratedGraphs", back_populates="session")
 
 class Interaction(Base):
     __tablename__ = "interactions"
@@ -112,16 +97,15 @@ class Interaction(Base):
     agent_steps = Column(JSON, nullable=True)
     
     model_used = Column(JSON, nullable=True)
-    status = Column(String, default="pending")
+    status = Column(String, default=InteractionStatus.PENDING)
     user_feedback = Column(Boolean, nullable=True)
     
     response_time = Column(Float, nullable=True)
     api_call_count = Column(Integer, nullable=True)
     memory_usage = Column(Float, nullable=True)
-    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCDateTime, default=utcnow)
 
     session_id = Column(Integer, ForeignKey("sessions.session_id"))
-    session = relationship("Session", back_populates="interactions")
 
 class Modification(Base):
     __tablename__ = "modifications"
@@ -133,31 +117,25 @@ class Modification(Base):
     previous_value = Column(JSON, nullable=True)
     snapshot = Column(JSON, nullable=True)
     is_last_modified = Column(Boolean, default=True)
-    modified_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    modified_at = Column(UTCDateTime, default=utcnow)
 
-    user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True, index=True)
-    actor = relationship("User", back_populates="modifications")
-    
+    actor_id = Column(Integer, ForeignKey("users.user_id"), nullable=True, index=True)
+
 class GeneratedGraphs(Base):
     __tablename__ = "generated_graphs"
-    
+
     graph_id = Column(Integer, primary_key=True, index=True)
     graph_config = Column(JSON, nullable=False)
 
-    tent_id         = Column(Integer,              nullable=True)
-    tables          = Column(JSON,                 nullable=True)
-    columns         = Column(JSON,                 nullable=True)
-    source_type     = Column(String(20),           nullable=True)
-    source_query    = Column(Text,                 nullable=True)
-    source_expression = Column(Text,               nullable=True)
+    tent_id = Column(Integer, nullable=True)
+    tables = Column(JSON, nullable=True)
+    columns = Column(JSON, nullable=True)
+    source_type = Column(String(20), nullable=True)
+    source_query = Column(Text, nullable=True)
+    source_expression = Column(Text, nullable=True)
+    created_at = Column(UTCDateTime, default=utcnow)
 
-    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
-    
-    user_id    = Column(Integer, ForeignKey("users.user_id"),        index=True)
-    session_id = Column(Integer, ForeignKey("sessions.session_id"),  index=True, nullable=True)
-
-    user    = relationship("User",    back_populates="generated_graphs")
-    session = relationship("Session", back_populates="graphs")
+    user_id = Column(Integer, ForeignKey("users.user_id"), index=True)
 
 
 class ModelConfig(Base):
@@ -169,8 +147,6 @@ class ModelConfig(Base):
     provider = Column(String, default="groq")
     input_price = Column(Float, default=0.0)
     output_price = Column(Float, default=0.0)
-    # DeepSeek cache-hit price ($/1M input tokens). NULL/0 for rows without a
-    # cache price -> cache-hit tokens are billed at ``input_price``.
     input_price_cache_hit = Column(Float, nullable=True)
     context_window = Column(Integer, default=0)
     plans = Column(JSON, default=list)
@@ -178,10 +154,30 @@ class ModelConfig(Base):
     role = Column(String, default="")
     is_intent_model = Column(Boolean, default=False)
     thinking_enabled = Column(Boolean, default=False)
-    added_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
-    total_tokens_used = Column(Integer, default=0)
-    total_api_calls = Column(Integer, default=0)
-    rating = Column(Float, default=0.0)
+    added_at = Column(UTCDateTime, default=utcnow)
+
+
+class ModelUsageDaily(Base):
+    __tablename__ = "model_usage_daily"
+
+    usage_id = Column(Integer, primary_key=True, index=True)
+    usage_date = Column(String(10), index=True, nullable=False)
+    model_id = Column(String, nullable=False)
+    input_cache_hit_tokens = Column(Integer, default=0)
+    input_cache_miss_tokens = Column(Integer, default=0)
+    output_tokens = Column(Integer, default=0)
+    cost = Column(Float, default=0.0)
+    api_calls = Column(Integer, default=0)
+    response_time_sum = Column(Float, default=0.0)
+    response_time_count = Column(Integer, default=0)
+    memory_usage_sum = Column(Float, default=0.0)
+    memory_usage_count = Column(Integer, default=0)
+    feedback_positive = Column(Integer, default=0)
+    feedback_total = Column(Integer, default=0)
+
+    __table_args__ = (
+        UniqueConstraint("usage_date", "model_id", name="uq_model_usage_daily_per_date_model"),
+    )
 
 
 class SystemNotification(Base):
@@ -189,17 +185,13 @@ class SystemNotification(Base):
 
     notification_id = Column(Integer, primary_key=True, index=True)
     message = Column(String, nullable=False)
-    level = Column(String, default="warning")
+    level = Column(String, default=NotificationLevel.WARNING)
     source = Column(String, nullable=True)
     details = Column(Text, nullable=True)
     entity_id = Column(Integer, nullable=True)
-    created_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(UTCDateTime, default=utcnow)
     read = Column(Boolean, default=False)
-    # Notification routing (feature: contact + messaging + announcements).
-    # "all"  → every user's bell + super-admin dashboard (system events, announcements)
-    # "admin"→ super-admin dashboard only, private (contact messages)
-    # "user" → a single recipient's bell (replies / read receipts)
-    scope = Column(String, default="all")
+    scope = Column(String, default=NotificationScope.ALL)
     recipient_id = Column(Integer, nullable=True)
     thread_id = Column(String, nullable=True)
     read_at = Column(UTCDateTime, nullable=True)
@@ -211,7 +203,8 @@ class NotificationRead(Base):
     id = Column(Integer, primary_key=True, index=True)
     notification_id = Column(Integer, index=True)
     user_id = Column(Integer, index=True)
-    read_at = Column(UTCDateTime, default=lambda: datetime.now(timezone.utc))
-    # True = the user dismissed it from their bell window ("clear all").
-    # Reading (mark-read / mark-all-read) keeps it visible; dismissing hides it.
+    read_at = Column(UTCDateTime, default=utcnow)
     dismissed = Column(Boolean, default=False)
+    __table_args__ = (
+        UniqueConstraint("notification_id", "user_id", name="uq_notification_read_per_user"),
+    )

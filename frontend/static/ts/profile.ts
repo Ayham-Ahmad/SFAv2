@@ -1,4 +1,4 @@
-import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, fetchCompany, formatDateCell } from "./base.js";
+import { showToast, getInitials, applyTheme, escapeHtml, fetchJSON, getCsrfToken, formatDateCell } from "./base.js";
 
 interface UserProfile {
   user_id: number;
@@ -64,7 +64,7 @@ async function loadProfile(): Promise<void> {
 
   if (user.avatar) {
     const img = document.createElement("img");
-    img.src = `/static/${user.avatar}`;
+    img.src = user.avatar;
     img.alt = "Avatar";
     avatarCircle.innerHTML = "";
     avatarCircle.appendChild(img);
@@ -82,7 +82,7 @@ async function loadProfile(): Promise<void> {
 }
 
 async function loadCompany(): Promise<void> {
-  const company = await fetchCompany<CompanyProfile>();
+  const company = await fetchJSON<CompanyProfile>("/api/company/info");
   if (!company) return;
 
   const details = document.getElementById("company_info")!;
@@ -96,7 +96,7 @@ async function loadCompany(): Promise<void> {
   const logoImg = document.getElementById("company_logo_display") as HTMLImageElement;
   const logoRemove = document.getElementById("logo_remove_btn")!;
   if (company.logo) {
-    logoImg.src = `/static/${company.logo}`;
+    logoImg.src = company.logo;
     logoRemove.style.display = "flex";
   } else {
     logoImg.src = "/static/images/SFA_logo.png";
@@ -118,7 +118,7 @@ async function uploadAvatar(file: File): Promise<void> {
   }
   const avatarCircle = document.getElementById("avatar_display")!;
   const img = document.createElement("img");
-  img.src = `/static/${user.avatar}`;
+  img.src = user.avatar!;
   img.alt = "Avatar";
   avatarCircle.innerHTML = "";
   avatarCircle.appendChild(img);
@@ -157,7 +157,7 @@ async function uploadLogo(file: File): Promise<void> {
     return;
   }
   const logoImg = document.getElementById("company_logo_display") as HTMLImageElement;
-  logoImg.src = `/static/${company.logo}`;
+  logoImg.src = company.logo!;
   document.getElementById("logo_remove_btn")!.style.display = "flex";
   showToast("Company logo updated", "success");
 }
