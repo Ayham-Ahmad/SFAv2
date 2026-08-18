@@ -1,10 +1,11 @@
-from typing import Optional
+
 from pydantic import Field
+
+from ...config import settings
+from backend.sfa_agent.contracts import SchemaSelection
 
 from ...constants import InteractionStatus
 from .base import BaseSchema
-from api.config import settings
-from backend.sfa_agent.contracts import SchemaSelection
 
 
 class InteractionCreate(BaseSchema):
@@ -17,14 +18,14 @@ class ChatRequest(BaseSchema):
         min_length=1,
         max_length=settings.CHAT_MESSAGE_MAX_LENGTH,
     )
-    model: Optional[str] = None
+    model: str | None = None
     # Per-session user toggle (chat page checkbox). AND-ed with the super
     # admin's per-model thinking_enabled toggle in _build_model_specs.
     thinking: bool = False
     # SFAv2 schema helper: user-selected tents/tables/columns from the chat
     # drawer. When present and valid, the pipeline skips the tents/tables LLM
     # agents and narrows the loop's schema context to the selection.
-    selection: Optional[SchemaSelection] = None
+    selection: SchemaSelection | None = None
     status: InteractionStatus = InteractionStatus.PENDING
 
 
@@ -33,18 +34,6 @@ class Performance(BaseSchema):
     api_call_count: int
     memory_usage:   float
 
-
-def get_usage_metrics_dict() -> dict:
-    return {
-        "model_tokens": {},
-        "api_call":    0,
-        "steps": {
-            "retrieval": 0,
-            "advisory":  0,
-            "math":      0,
-            "graph":     0,
-        },
-    }
 
 class DashboardOut(BaseSchema):
     active_users: int

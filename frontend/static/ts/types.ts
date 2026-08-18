@@ -186,12 +186,16 @@ export interface ChartOptions {
   formats?: { x?: FormatSpec | string; y?: FormatSpec | string; y2?: FormatSpec | string; x2?: FormatSpec | string };
 }
 
-export interface ChartProvenance {
-  source_query?: string;
-  source_expression?: string;
-  source_type?: string;
+export interface ChartProvenanceSource {
+  label?: string;
   tables?: string[];
   columns?: string[];
+}
+
+export interface ChartProvenance {
+  tables?: string[];
+  columns?: string[];
+  sources?: ChartProvenanceSource[];
 }
 
 export interface ChartConfig {
@@ -204,8 +208,18 @@ export interface ChartConfig {
   axis_labels?: ChartAxisLabels;
   options?: ChartOptions;
   provenance?: ChartProvenance;
+  /** True when the graph was built from a re-runnable query and can refresh live. */
+  can_live?: boolean;
+  /** Per-graph live refresh override (seconds), or null to use the company default. */
+  live_poll_seconds?: number | null;
+  /** Company-wide live refresh default (seconds). */
+  live_poll_default?: number;
   /** Chat-block message shown on the graph once the grace period expires, or null when within limits / during grace. */
   plan_notice?: string | null;
+  /** Materialization state: "ok" renders the chart, "error"/"not configured" render a message block instead. */
+  state?: "ok" | "not configured" | "error";
+  /** Human-readable message shown when state is not "ok". */
+  message?: string;
 }
 
 export interface PinnedGraph extends ChartConfig {

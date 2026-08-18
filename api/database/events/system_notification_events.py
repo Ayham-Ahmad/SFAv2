@@ -5,6 +5,8 @@ from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from backend.utils import logger
+
 from ...config import settings
 from ...constants import (
     NotificationLevel,
@@ -190,18 +192,18 @@ class SystemNotificationCRUD:
             )
 
     @staticmethod
-    def notify_plan_grace_warning(db: Session, company, recipient_ids: list[int]):
+    def notify_plan_grace_warning(db: Session, company, recipient_ids: list[int], status: dict):
         """Bell-notify each recipient that the company is over its plan limits
         and the PLAN_GRACE_DAYS clock is running (chat still usable).
 
-        Safe to call on every detection (page loads, chat requests, plan
-        changes): it only fires while over-quota and inside the grace window,
-        and it self-dedups to once per grace period via a thread keyed on the
-        grace start timestamp, so a new downgrade re-notifies while repeat
-        detections never spam. No-op once the grace period expired (that's the
-        block notification's job). The message mirrors the chat banner warning.
+        Callers pass the already-computed ``status`` from ``plan_status`` (the
+        plan gate computes it once). It only fires while over-quota and inside
+        the grace window, and it self-dedups to once per grace period via a
+        thread keyed on the grace start timestamp, so a new downgrade
+        re-notifies while repeat detections never spam. No-op once the grace
+        period expired (that's the block notification's job). The message
+        mirrors the chat banner warning.
         """
-        status = plan_status(company)
         if status["blocked"] or not status["over_limits"] or not recipient_ids:
             return
         message = status["message"]
@@ -309,44 +311,49 @@ class SystemNotificationCRUD:
         record = SystemNotificationCRUD._get_by_id(db, notification_id)
         if not record:
             return False
-        was_unread = record.read_at is None
-        record.read = True
-        record.read_at = datetime.now(timezone.utc)
-        db.commit()
-        # First super-admin read of a contact message triggers a read receipt
-        # to the user who sent it (deduped by the read_at transition).
-        if was_unread and record.source == NotificationSource.CONTACT and record.recipient_id:
-            SystemNotificationCRUD._send_read_receipt(db, record)
-        return True
+        try:
+            was_unread = record.read_at is None
+            record.read = True
+            record.read_at = datetime.now(timezone.utc)
+            db.commit()
+            # First super-admin read of a contact message triggers a read receipt
+            # to the user who sent it (deduped by the read_at transition).
+            if was_unread and record.source == NotificationSource.CONTACT and record.recipient_id:
+                SystemNotificationCRUD._send_read_receipt(db, record)
+            return True
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
+            db.rollback()
+            logger.error("SystemNotificationCRUD.mark_read | notification_id=%s error=%s", notification_id, e)
+            return False
 
     @staticmethod
     def mark_all_read(db: Session):
-        # Emit a read receipt for each contact message being marked read for
-        # the first time, so the sender learns the team saw it (mirrors the
-        # per-item mark_read behavior).
-        unread_contacts = (
-            db.query(SystemNotification)
-            .filter(
-                SystemNotification.scope.in_(PLATFORM_SCOPES),
-                SystemNotification.source == NotificationSource.CONTACT,
-                SystemNotification.read == False,
-                SystemNotification.recipient_id.isnot(None),
-                SystemNotification.thread_id.isnot(None),
+        try:
+            # Emit a read receipt for each contact message being marked read for
+            # the first time, so the sender learns the team saw it (mirrors the
+            # per-item mark_read behavior).
+            unread_contacts = (
+                db.query(SystemNotification)
+                .filter(
+                    SystemNotification.scope.in_(PLATFORM_SCOPES),
+                    SystemNotification.source == NotificationSource.CONTACT,
+                    SystemNotification.read == False,
+                    SystemNotification.recipient_id.isnot(None),
+                    SystemNotification.thread_id.isnot(None),
+                )
+                .all()
             )
-            .all()
-        )
-        SystemNotificationCRUD._send_read_receipts(db, unread_contacts)
-        db.query(SystemNotification).filter(
-            SystemNotification.scope.in_(PLATFORM_SCOPES),
-            SystemNotification.read == False,
-        ).update({"read": True, "read_at": datetime.now(timezone.utc)})
-        db.commit()
-
-    @staticmethod
-    def clear_old(db: Session, days: int = settings.NOTIFICATION_CLEANUP_DAYS):
-        cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        db.query(SystemNotification).filter(SystemNotification.created_at < cutoff).delete()
-        db.commit()
+            SystemNotificationCRUD._send_read_receipts(db, unread_contacts)
+            db.query(SystemNotification).filter(
+                SystemNotification.scope.in_(PLATFORM_SCOPES),
+                SystemNotification.read == False,
+            ).update({"read": True, "read_at": datetime.now(timezone.utc)})
+            db.commit()
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
+            db.rollback()
+            logger.error("SystemNotificationCRUD.mark_all_read | error=%s", e)
 
     # ── Per-user bell (scope 'all' + directed 'user' rows) ────────────────────
 
@@ -360,19 +367,21 @@ class SystemNotificationCRUD:
         )
 
     @staticmethod
-    def get_unread_count_for_user(db: Session, user_id: int) -> int:
-        return SystemNotificationCRUD._user_feed(db, user_id, unread_only=True).count()
-
-    @staticmethod
     def delete(db: Session, notification_id: int) -> bool:
         """Hard-delete a notification and its per-user read rows (announcements)."""
         record = SystemNotificationCRUD._get_by_id(db, notification_id)
         if not record:
             return False
-        db.query(NotificationRead).filter(NotificationRead.notification_id == notification_id).delete()
-        db.delete(record)
-        db.commit()
-        return True
+        try:
+            db.query(NotificationRead).filter(NotificationRead.notification_id == notification_id).delete()
+            db.delete(record)
+            db.commit()
+            return True
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
+            db.rollback()
+            logger.error("SystemNotificationCRUD.delete | notification_id=%s error=%s", notification_id, e)
+            return False
 
     # ── Threads / announcements ────────────────────────────────────────────────
 

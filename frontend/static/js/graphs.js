@@ -9,6 +9,50 @@ function panelFor(container) {
     }
     return p;
 }
+// ── Compact text mode ─────────────────────────────────────────────────────────
+// Strips canvas text (axis tick labels, axis titles, legend) when many graphs
+// are shown per row, so charts can be watched at a glance. CSS handles the card
+// text (title/source/interval); Chart.js text lives on the canvas and must be
+// toggled through options.
+let chartTextMinMode = false;
+export function setChartTextMinMode(enabled) {
+    chartTextMinMode = enabled;
+    for (const p of panels.values()) {
+        for (const c of p.charts) {
+            const anyC = c;
+            if (!anyC?.options)
+                continue;
+            applyTextMinModeOptions(anyC.options);
+            anyC.update?.("none");
+        }
+    }
+}
+function applyTextMinModeOptions(options) {
+    const scales = options?.scales;
+    if (scales) {
+        for (const key of Object.keys(scales)) {
+            const s = scales[key];
+            if (!s)
+                continue;
+            if (s.ticks) {
+                if (s.ticks._storedDisplay === undefined)
+                    s.ticks._storedDisplay = s.ticks.display ?? true;
+                s.ticks.display = chartTextMinMode ? false : s.ticks._storedDisplay;
+            }
+            if (s.title) {
+                if (s.title._storedDisplay === undefined)
+                    s.title._storedDisplay = s.title.display ?? false;
+                s.title.display = chartTextMinMode ? false : s.title._storedDisplay;
+            }
+        }
+    }
+    const legend = options?.plugins?.legend;
+    if (legend) {
+        if (legend._storedDisplay === undefined)
+            legend._storedDisplay = legend.display ?? false;
+        legend.display = chartTextMinMode ? false : legend._storedDisplay;
+    }
+}
 function cssVar(name) {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
@@ -94,16 +138,21 @@ export function formatChartValue(value, format) {
             out = isNum
                 ? new Intl.NumberFormat("en-US", {
                     style: "currency", currency: opts.currency || "USD",
-                    notation: "compact", maximumFractionDigits: 1,
+                    minimumFractionDigits: 2, maximumFractionDigits: 2,
                 }).format(num)
                 : String(value);
             break;
         case "percent":
-            // Percent data is a fraction (0.64) → "64%".
-            out = isNum
-                ? new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(num)
-                : String(value);
-            break;
+            // Percent data is usually a fraction (0.64 → "64%"), but some
+            // sources (e.g. MongoDB) store already-scaled percents (14.36 →
+            // "14.4%" instead of the wrong "1436%").
+            {
+                const scaled = isNum && Math.abs(num) > 1 ? num / 100 : num;
+                out = isNum
+                    ? new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 }).format(scaled)
+                    : String(value);
+                break;
+            }
         case "date": {
             const d = parseDateValue(value);
             out = d ? d.toLocaleDateString("en-US", { year: "numeric", month: "short" }) : String(value);
@@ -489,21 +538,65 @@ export function buildChartJsConfig(g) {
             },
         },
     };
+    // Charts built while compact mode is active get their canvas text hidden
+    // from the start (live refreshes rebuild charts, so this must be read here
+    // rather than only when the mode flag toggles).
+    if (chartTextMinMode)
+        applyTextMinModeOptions(config.options);
     return config;
 }
 export function buildGraphSourceCaption(g) {
     const prov = g.provenance || {};
     const cap = document.createElement("div");
     cap.className = "graph-card-source";
-    const parts = [];
-    if (prov.tables?.length)
-        parts.push(prov.tables.join(", "));
-    if (prov.columns?.length)
-        parts.push(prov.columns.join(", "));
-    if (parts.length) {
+    const sources = prov.sources && prov.sources.length ? prov.sources : null;
+    if (sources) {
         const line1 = document.createElement("div");
-        line1.textContent = "Source: " + parts.join(" · ");
+        line1.className = "graph-card-source-labels";
+        line1.textContent = "Source: " +
+            sources.map((s) => s.label || (s.tables || []).join(", ") || "source").join(" · ");
         cap.appendChild(line1);
+        // Hover tooltip: a table of database | tables per source.
+        const tip = document.createElement("div");
+        tip.className = "graph-card-source-tooltip";
+        const table = document.createElement("table");
+        table.className = "graph-card-source-tooltip-table";
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        const thDb = document.createElement("th");
+        thDb.textContent = "Database";
+        const thTabs = document.createElement("th");
+        thTabs.textContent = "Tables";
+        headRow.appendChild(thDb);
+        headRow.appendChild(thTabs);
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        const tbody = document.createElement("tbody");
+        for (const s of sources) {
+            const tr = document.createElement("tr");
+            const tdDb = document.createElement("td");
+            tdDb.textContent = s.label || "Source";
+            const tdTabs = document.createElement("td");
+            tdTabs.textContent = (s.tables || []).join(", ") || "—";
+            tr.appendChild(tdDb);
+            tr.appendChild(tdTabs);
+            tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tip.appendChild(table);
+        cap.appendChild(tip);
+    }
+    else {
+        const parts = [];
+        if (prov.tables?.length)
+            parts.push(prov.tables.join(", "));
+        if (prov.columns?.length)
+            parts.push(prov.columns.join(", "));
+        if (parts.length) {
+            const line1 = document.createElement("div");
+            line1.textContent = "Source: " + parts.join(" · ");
+            cap.appendChild(line1);
+        }
     }
     const desc = g.description || "";
     if (desc) {
@@ -545,8 +638,275 @@ export function applyPlanBlockOverlay(card, message) {
 }
 export function graphSignature(g) {
     const labels = g.labels || [];
-    const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).length}`).join("|");
-    return [g.title || "", g.chart_type, (g.description || "").slice(0, 80), labels.length, dss].join("::");
+    const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).join(",")}`).join("|");
+    return [g.title || "", g.chart_type, (g.description || "").slice(0, 80), labels.join("|"), dss].join("::");
+}
+// ── Live (re-runnable) session graphs ────────────────────────────────────────
+// A saved agent graph built from a re-runnable query can be refreshed from its
+// source by the LIVE toggle.  All session graphs share a single SSE connection
+// to /api/graphs/session/live; the server materializes and diffs on each tick,
+// pushing only changed graphs.  The per-card toggle adds/removes the graph
+// from a live set — the SSE handler only re-renders cards in the set.
+const LIVE_INTERVAL_MIN_S = 1;
+const LIVE_INTERVAL_MAX_S = 3600;
+const liveGraphIds = new Set();
+const sessionEntries = new Map();
+let sessionEventSource = null;
+export function stopLiveGraph(id) {
+    liveGraphIds.delete(id);
+    const entry = sessionEntries.get(id);
+    if (entry) {
+        entry.btn.classList.remove("active");
+        entry.btn.title = "Start live refresh from this chart's source query";
+        if (entry.refreshBtn)
+            entry.refreshBtn.style.display = "";
+    }
+}
+export function stopAllLiveGraphs() {
+    liveGraphIds.clear();
+    sessionEntries.clear();
+}
+function reRenderSessionGraph(g, force = false) {
+    const id = String(g.graph_id ?? "");
+    const entry = sessionEntries.get(id);
+    if (!entry || !entry.card.isConnected)
+        return;
+    applyPlanBlockOverlay(entry.card, g.plan_notice);
+    if (!force && !liveGraphIds.has(id))
+        return;
+    if (g.state === "error" || g.state === "not configured") {
+        try {
+            entry.chart.destroy();
+        }
+        catch { /* already destroyed */ }
+        const chartsArr = entry.chartsArr ?? [];
+        const idx = chartsArr.indexOf(entry.chart);
+        if (idx >= 0)
+            chartsArr.splice(idx, 1);
+        entry.card.remove();
+        sessionEntries.delete(id);
+        _disconnectCount++;
+        if (typeof _onDisconnectChange === "function")
+            _onDisconnectChange(_disconnectCount);
+        return;
+    }
+    const holder = entry.canvas.parentElement;
+    if (!holder)
+        return;
+    holder.querySelector(".graph-card-error")?.remove();
+    entry.canvas.style.display = "";
+    const chartsArr = entry.chartsArr ?? [];
+    const oldIdx = chartsArr.indexOf(entry.chart);
+    try {
+        entry.chart.destroy();
+    }
+    catch { /* already destroyed */ }
+    entry.chart = { destroy() { } };
+    try {
+        entry.chart = new Chart(entry.canvas, buildChartJsConfig(g));
+    }
+    catch { /* leave blank; next push retries */ }
+    if (oldIdx >= 0)
+        chartsArr[oldIdx] = entry.chart;
+    entry.titleEl.textContent = g.title || g.chart_type + " chart";
+    if (entry.descEl)
+        entry.descEl.textContent = g.description || "";
+    const freshMs = pickLiveIntervalMs(g);
+    if (freshMs !== entry.intervalMs) {
+        entry.intervalMs = freshMs;
+        if (entry.intervalInput)
+            entry.intervalInput.value = String(freshMs / 1000);
+    }
+}
+async function oneShotRefresh(id) {
+    const entry = sessionEntries.get(id);
+    if (!entry)
+        return;
+    try {
+        const res = await fetch(`/api/graphs/session/${id}/materialize`, {
+            method: "POST",
+            credentials: "include",
+            headers: { "X-CSRF-Token": getCsrfToken() },
+        });
+        if (!window.requireAuth(res))
+            return;
+        if (!res.ok)
+            return;
+        const payload = await res.json();
+        const g = payload?.data?.graph;
+        if (!g)
+            return;
+        reRenderSessionGraph(g, true);
+    }
+    catch { /* ignore */ }
+}
+function pickLiveIntervalMs(g) {
+    const s = Number(g.live_poll_seconds ?? g.live_poll_default ?? 15);
+    const v = Math.round(s);
+    if (!Number.isFinite(v) || v <= 0)
+        return 15000;
+    return Math.min(LIVE_INTERVAL_MAX_S, Math.max(LIVE_INTERVAL_MIN_S, v)) * 1000;
+}
+async function patchLiveInterval(id, seconds) {
+    try {
+        const res = await fetch(`/api/graphs/${id}/live-interval`, {
+            method: "PATCH",
+            credentials: "include",
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": getCsrfToken() },
+            body: JSON.stringify({ seconds }),
+        });
+        if (!window.requireAuth(res))
+            return;
+        if (!res.ok)
+            return;
+    }
+    catch { /* ignore */ }
+}
+export function startLiveGraph(id, entry) {
+    liveGraphIds.add(id);
+    entry.btn.classList.add("active");
+    entry.btn.title = "Live refresh on — click to stop";
+    if (entry.refreshBtn)
+        entry.refreshBtn.style.display = "none";
+}
+/** One-shot refresh of every rendered live-capable graph card. */
+export async function refreshAllGraphs() {
+    const ids = Array.from(sessionEntries.keys()).filter((id) => {
+        const e = sessionEntries.get(id);
+        return !!e && e.card.isConnected;
+    });
+    await Promise.all(ids.map((id) => oneShotRefresh(id)));
+}
+/**
+ * Toggle live refresh for every rendered live-capable graph card.
+ * Returns true when they are now ALL live, false when all stopped.
+ */
+export function liveAllGraphs() {
+    const ids = Array.from(sessionEntries.keys()).filter((id) => {
+        const e = sessionEntries.get(id);
+        return !!e && e.card.isConnected;
+    });
+    if (ids.length === 0)
+        return false;
+    const active = ids.filter((id) => liveGraphIds.has(id)).length;
+    if (active === ids.length) {
+        for (const id of ids)
+            stopLiveGraph(id);
+        return false;
+    }
+    for (const id of ids) {
+        const e = sessionEntries.get(id);
+        if (e && !liveGraphIds.has(id))
+            startLiveGraph(id, e);
+    }
+    return true;
+}
+export function buildLiveToggle(g, entry) {
+    if (!g.can_live || g.graph_id == null)
+        return null;
+    const id = String(g.graph_id);
+    const wrap = document.createElement("span");
+    wrap.className = "graph-card-live-wrap";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "graph-card-live";
+    btn.title = "Start live refresh from this chart's source query";
+    btn.textContent = "\u25C9";
+    btn.setAttribute("aria-label", "Toggle live refresh");
+    btn.addEventListener("click", () => {
+        if (liveGraphIds.has(id))
+            stopLiveGraph(id);
+        else
+            startLiveGraph(id, entry);
+    });
+    const refreshBtn = document.createElement("button");
+    refreshBtn.type = "button";
+    refreshBtn.className = "graph-card-refresh";
+    refreshBtn.title = "Refresh this chart from its source query now";
+    const refreshIcon = document.createElement("span");
+    refreshIcon.className = "graph-card-refresh-icon";
+    refreshIcon.textContent = "\u21BB";
+    refreshBtn.appendChild(refreshIcon);
+    refreshBtn.addEventListener("click", () => {
+        if (liveGraphIds.has(id) || refreshBtn.classList.contains("refreshing"))
+            return;
+        refreshBtn.classList.add("refreshing");
+        refreshBtn.disabled = true;
+        void oneShotRefresh(id).finally(() => {
+            refreshBtn.classList.remove("refreshing");
+            refreshBtn.disabled = false;
+        });
+    });
+    entry.refreshBtn = refreshBtn;
+    entry.intervalMs = pickLiveIntervalMs(g);
+    const intWrap = document.createElement("span");
+    intWrap.className = "graph-card-live-interval-wrap";
+    const secInput = document.createElement("input");
+    secInput.type = "number";
+    secInput.min = String(LIVE_INTERVAL_MIN_S);
+    secInput.max = String(LIVE_INTERVAL_MAX_S);
+    secInput.className = "graph-card-live-interval";
+    secInput.title = "Live refresh interval (seconds) — overrides the global default";
+    secInput.value = String(entry.intervalMs / 1000);
+    secInput.addEventListener("change", () => {
+        const raw = secInput.value.trim() === "" ? 0 : Math.round(Number(secInput.value));
+        if (!Number.isFinite(raw)) {
+            secInput.value = String(entry.intervalMs / 1000);
+            return;
+        }
+        if (raw === 0) {
+            const def = (g.live_poll_default ?? 15);
+            secInput.value = String(def);
+            entry.intervalMs = def * 1000;
+            void patchLiveInterval(id, null);
+        }
+        else {
+            const v = Math.max(LIVE_INTERVAL_MIN_S, Math.min(LIVE_INTERVAL_MAX_S, raw));
+            secInput.value = String(v);
+            entry.intervalMs = v * 1000;
+            void patchLiveInterval(id, v);
+        }
+    });
+    const unit = document.createElement("span");
+    unit.className = "graph-card-live-interval-unit";
+    unit.textContent = "s";
+    intWrap.appendChild(secInput);
+    intWrap.appendChild(unit);
+    entry.intervalInput = secInput;
+    entry.intervalWrap = intWrap;
+    wrap.appendChild(btn);
+    wrap.appendChild(refreshBtn);
+    entry.btn = btn;
+    sessionEntries.set(id, entry);
+    return wrap;
+}
+// ── Session graphs SSE stream ────────────────────────────────────────────────
+// Single EventSource connection that streams live updates for ALL session
+// graphs.  The server materializes, diffs by signature, and pushes only
+// changed graphs.  The frontend re-renders only cards in the live set.
+export function startSessionLiveStream() {
+    if (sessionEventSource)
+        return;
+    sessionEventSource = new EventSource("/api/graphs/session/live");
+    sessionEventSource.onmessage = (ev) => {
+        try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === "graph_update")
+                reRenderSessionGraph(msg);
+        }
+        catch { /* ignore malformed frames */ }
+    };
+    sessionEventSource.onerror = () => {
+        // EventSource auto-reconnects; leave cards showing last-known data.
+    };
+}
+export function closeSessionLiveStream() {
+    if (sessionEventSource) {
+        sessionEventSource.close();
+        sessionEventSource = null;
+    }
+    liveGraphIds.clear();
+    sessionEntries.clear();
 }
 export function createGraphCard(g, container, opts) {
     const card = document.createElement("div");
@@ -564,34 +924,89 @@ export function createGraphCard(g, container, opts) {
     if (caption)
         card.appendChild(caption);
     container.appendChild(card);
-    let chart = { destroy() { } };
-    try {
-        chart = new Chart(canvas, buildChartJsConfig(g));
-        panelFor(container).charts.push(chart);
+    let liveEntry = null;
+    if (g.can_live && g.graph_id != null) {
+        liveEntry = {
+            card,
+            titleEl,
+            canvas,
+            chart: { destroy() { } },
+            btn: null,
+            descEl: caption
+                ? caption.querySelector(".graph-card-source-snippet")
+                : null,
+            intervalMs: 15000,
+            chartsArr: panelFor(container).charts,
+        };
     }
-    catch {
+    let chart = { destroy() { } };
+    // A materialization failure (or an unconfigured graph) renders a message
+    // block over the canvas area, mirroring the pinned graphs' error state —
+    // the title and source caption stay so the card never blanks completely.
+    if (g.state === "error" || g.state === "not configured") {
         const err = document.createElement("div");
         err.className = "graph-card-error";
-        err.textContent = "Could not render this graph.";
-        card.appendChild(err);
+        err.textContent = g.message
+            || (g.state === "error" ? "Could not load this graph." : "Not configured — set it up in Admin Settings.");
+        card.insertBefore(err, canvas);
+        canvas.style.display = "none";
     }
+    else {
+        try {
+            chart = new Chart(canvas, buildChartJsConfig(g));
+            panelFor(container).charts.push(chart);
+        }
+        catch {
+            const err = document.createElement("div");
+            err.className = "graph-card-error";
+            err.textContent = "Could not render this graph.";
+            card.appendChild(err);
+        }
+    }
+    if (liveEntry)
+        liveEntry.chart = chart;
     if (opts?.deletable !== false) {
         const delBtn = document.createElement("button");
         delBtn.className = "graph-card-delete";
         delBtn.type = "button";
         delBtn.title = "Delete this graph";
         delBtn.textContent = "\u00d7";
-        titleRow.insertBefore(delBtn, titleRow.firstChild);
+        const controlsRow = document.createElement("div");
+        controlsRow.className = "graph-card-controls";
+        if (liveEntry) {
+            const toggle = buildLiveToggle(g, liveEntry);
+            if (toggle)
+                controlsRow.appendChild(toggle);
+        }
+        controlsRow.appendChild(delBtn);
+        if (liveEntry?.intervalWrap)
+            controlsRow.appendChild(liveEntry.intervalWrap);
+        card.insertBefore(controlsRow, titleRow);
         delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart, container, opts));
     }
     applyPlanBlockOverlay(card, g.plan_notice);
     return { card, chart };
 }
+let _disconnectCount = 0;
+let _onDisconnectChange = null;
+export function getDisconnectCount() { return _disconnectCount; }
+export function setDisconnectCount(n) { _disconnectCount = n; }
+export function onDisconnectChange(cb) { _onDisconnectChange = cb; }
 export function renderGraphs(graphs, container, opts) {
-    if (!graphs || graphs.length === 0)
-        return;
-    for (const g of graphs)
+    if (!graphs || graphs.length === 0) {
+        _disconnectCount = 0;
+        return 0;
+    }
+    let errors = 0;
+    for (const g of graphs) {
+        if (g.state === "error" || g.state === "not configured") {
+            errors++;
+            continue;
+        }
         createGraphCard(g, container, opts);
+    }
+    _disconnectCount = errors;
+    return errors;
 }
 export function countGraphs(container) {
     return container ? container.querySelectorAll(".graph-card").length : 0;
@@ -605,9 +1020,13 @@ export function clearGraphs(container) {
         catch { /* already destroyed */ }
     }
     p.charts = [];
-    container.innerHTML = "";
+    // Remove only the graph cards — never the container's empty-state element
+    // ("No graphs yet") — so the empty state can be shown again later.
+    container.querySelectorAll(".graph-card").forEach((card) => card.remove());
 }
 export function deleteGraphCard(g, card, chart, container, opts) {
+    if (g.graph_id != null)
+        stopLiveGraph(String(g.graph_id));
     confirmDoubleAction("Delete this graph? This cannot be undone.", async () => {
         try {
             let graphId = g.graph_id;
@@ -658,9 +1077,12 @@ export async function loadSavedGraphs(container, opts) {
         clearGraphs(container);
         if (graphs.length > 0)
             renderGraphs(graphs, container, opts);
+        else
+            _disconnectCount = 0;
         return graphs.length;
     }
     catch {
+        _disconnectCount = 0;
         return 0;
     }
 }
@@ -746,7 +1168,13 @@ function applyPinnedUpdate(g) {
         showPinnedState(entry, "not configured", g.message || "Not configured — set it up in Admin Settings.");
     }
     else {
-        showPinnedState(entry, "error", g.message || "Could not load this graph.");
+        const friendlyMsg = /connect/i.test(g.message || "")
+            ? "Database not connected — check connection settings in Admin \u2192 Tents."
+            : (g.message || "Could not load this graph.");
+        showPinnedState(entry, "error", friendlyMsg);
+        const caption = buildGraphSourceCaption(g);
+        if (caption)
+            entry.bodyEl.appendChild(caption);
     }
 }
 export async function loadPinnedGraphs(container) {

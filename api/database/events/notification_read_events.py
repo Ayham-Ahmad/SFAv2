@@ -1,9 +1,14 @@
 from datetime import datetime, timezone
 
+import sentry_sdk
 from sqlalchemy.orm import Session
+
+from backend.utils.logger import logging
 
 from ..models import NotificationRead, SystemNotification
 from .system_notification_events import SystemNotificationCRUD
+
+logger = logging.getLogger("sfa.notification_read_events")
 
 
 class NotificationReadCRUD:
@@ -103,15 +108,20 @@ class NotificationReadCRUD:
         deleting them, so 'all'-scope announcements/system events stay in other
         users' bells. Contact messages are also kept so their threads survive.
         """
-        rows = SystemNotificationCRUD._platform_rows(db).all()
-        ids = [r.notification_id for r in rows]
-        if ids:
-            db.query(SystemNotification).filter(
-                SystemNotification.notification_id.in_(ids),
-                SystemNotification.read == False,
-            ).update({"read": True, "read_at": datetime.now(timezone.utc)})
-            existing = NotificationReadCRUD._existing_read_rows_by_notification_id(db, user_id, ids)
-            for n in rows:
-                if n.notification_id not in existing:
-                    db.add(NotificationRead(notification_id=n.notification_id, user_id=user_id))
-        db.commit()
+        try:
+            rows = SystemNotificationCRUD._platform_rows(db).all()
+            ids = [r.notification_id for r in rows]
+            if ids:
+                db.query(SystemNotification).filter(
+                    SystemNotification.notification_id.in_(ids),
+                    SystemNotification.read == False,
+                ).update({"read": True, "read_at": datetime.now(timezone.utc)})
+                existing = NotificationReadCRUD._existing_read_rows_by_notification_id(db, user_id, ids)
+                for n in rows:
+                    if n.notification_id not in existing:
+                        db.add(NotificationRead(notification_id=n.notification_id, user_id=user_id))
+            db.commit()
+        except Exception as e:
+            sentry_sdk.capture_exception(e)
+            db.rollback()
+            logger.error("clear_all | user_id=%s error=%s", user_id, e)

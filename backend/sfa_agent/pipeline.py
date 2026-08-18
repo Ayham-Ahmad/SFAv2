@@ -356,6 +356,20 @@ async def _run_pipeline(
 
         # ── Stage 5a: LOOKUP shortcut ──────────────────────────────────────
         if complexity == Complexity.LOOKUP:
+            # Nothing to query — no tables were selected for any tent. Short
+            # circuit before any LLM call so the model can never hallucinate
+            # table names against an empty schema.
+            if not any(tables for tables in filtered_schema.values()):
+                logger.info("pipeline.lookup_skip | reason=no tables selected")
+                await _emit(event_bus, "step", {"stage": "lookup", "label": "Checking database contents"})
+                empty_answer = (
+                    "The selected database has no tables to query. "
+                    "Add data and refresh the schema before asking questions."
+                )
+                await _emit(event_bus, "answer", {"text": empty_answer, "verified": False})
+                await _emit(event_bus, "done", {})
+                return empty_answer, []
+
             metrics.inc("pipeline_stage_lookup")
             await _emit(event_bus, "step", {"stage": "lookup", "label": "Answering lookup query"})
             try:

@@ -1,8 +1,10 @@
 import json
+from datetime import datetime
+from decimal import Decimal
 from typing import Dict, Any, Optional
 from pymongo import MongoClient
 from pymongo.errors import ConnectionFailure
-from bson import json_util
+from bson import ObjectId, Decimal128
 
 import sentry_sdk
 
@@ -10,6 +12,44 @@ from .base import BaseDataManager
 from .mongo_safety import mongo_filter_error, mongo_pipeline_error
 from ..utils.responses import create_response
 from api.config import settings
+
+
+def _bson_to_plain(value: Any) -> Any:
+    """Recursively convert BSON documents into plain JSON-safe Python values.
+
+    json_util round-trips would wrap BSON types in extended-JSON dicts like
+    ``{"$date": "..."}`` and ``{"$numberDecimal": "..."}``, which then leak
+    into run_sql results and charts. Map them to the native JSON types
+    instead: datetime -> ISO string, Decimal128 -> float, ObjectId -> string.
+    """
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, Decimal128):
+        try:
+            return float(value.to_decimal())
+        except (ValueError, TypeError, OverflowError):
+            return str(value.to_decimal())
+    if isinstance(value, ObjectId):
+        return str(value)
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, dict):
+        # Unwrap single-key extended-JSON wrappers produced by aggregation
+        # pipelines or other drivers before recursing.
+        if len(value) == 1:
+            if "$date" in value:
+                return _bson_to_plain(value["$date"])
+            if "$numberDecimal" in value:
+                try:
+                    return float(value["$numberDecimal"])
+                except ValueError:
+                    return value["$numberDecimal"]
+            if "$numberLong" in value:
+                return _bson_to_plain(value["$numberLong"])
+        return {k: _bson_to_plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_bson_to_plain(v) for v in value]
+    return value
 
 
 class MongoManager(BaseDataManager):
@@ -182,7 +222,7 @@ class MongoManager(BaseDataManager):
                         message="Operation 'distinct' requires a plain 'key' field name.",
                     )
                 values = self.db[target_collection].distinct(key, db_filter)
-                rows = [{key: value} for value in values]
+                rows = [{key: _bson_to_plain(value)} for value in values]
                 return create_response(
                     success=True,
                     data={
@@ -208,7 +248,7 @@ class MongoManager(BaseDataManager):
                 limit = int(query_dict.get("limit", cap))
                 limit = max(1, min(limit, cap))
                 cursor = self.db[target_collection].aggregate(pipeline)
-                rows = json.loads(json_util.dumps(list(cursor)))
+                rows = [_bson_to_plain(doc) for doc in cursor]
                 truncated = len(rows) > limit
                 rows = rows[:limit]
                 columns = list(rows[0].keys()) if rows else []
@@ -227,7 +267,7 @@ class MongoManager(BaseDataManager):
             limit = max(1, min(limit, cap))
             cursor = self.db[target_collection].find(db_filter, {"_id": 0}).limit(limit)
 
-            rows = json.loads(json_util.dumps(list(cursor)))
+            rows = [_bson_to_plain(doc) for doc in cursor]
             columns = list(rows[0].keys()) if rows else []
 
             return create_response(

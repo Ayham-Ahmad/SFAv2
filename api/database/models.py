@@ -126,13 +126,10 @@ class GeneratedGraphs(Base):
 
     graph_id = Column(Integer, primary_key=True, index=True)
     graph_config = Column(JSON, nullable=False)
+    source = Column(JSON, nullable=True)
 
-    tent_id = Column(Integer, nullable=True)
     tables = Column(JSON, nullable=True)
     columns = Column(JSON, nullable=True)
-    source_type = Column(String(20), nullable=True)
-    source_query = Column(Text, nullable=True)
-    source_expression = Column(Text, nullable=True)
     created_at = Column(UTCDateTime, default=utcnow)
 
     user_id = Column(Integer, ForeignKey("users.user_id"), index=True)

@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request, status, Query
 from fastapi.responses import StreamingResponse
 from typing import List, Optional
@@ -59,13 +60,11 @@ async def change_company_plan(
     if not company:
         raise HTTPException(status_code=404, detail="Company not found.")
     CompanyCRUD.update(db, company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
-    # If the change leaves the company over quota, start the 5-day grace clock
-    # and bell-notify right away; the block notification only fires once the
-    # grace period expires and chat is blocked.
-    CompanyCRUD.sync_plan_grace(db, company)
-    SystemNotificationCRUD.notify_plan_grace_warning(
-        db, company, CompanyCRUD.get_managers_ids(db, company_id)
-    )
+    # If the change leaves the company over quota, refresh the plan gate so the
+    # 5-day grace clock starts and managers get bell-notified right away; the
+    # block notification only fires once the grace period expires and chat is
+    # blocked.
+    CompanyCRUD.plan_gate(db, company)
     SystemNotificationCRUD.notify_plan_over_limit(
         db, company, CompanyCRUD.get_managers_ids(db, company_id)
     )
@@ -114,7 +113,7 @@ async def offboard_company(
     if current_user.company_id == company_id:
         raise HTTPException(status_code=400, detail="Cannot delete your own test company.")
 
-    success = CompanyCRUD.delete(db, company_id, current_user.user_id)
+    success = await CompanyCRUD.delete(db, company_id, current_user.user_id)
     
     if not success:
         raise HTTPException(status_code=404, detail=f"Company {company_id} not found.")
@@ -127,6 +126,16 @@ async def offboard_company(
 
 # ── Usage stats ───────────────────────────────────────────────────────────────
 
+def _validate_usage_date(value: str, label: str) -> None:
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid {label}. Expected format YYYY-MM-DD.",
+        )
+
+
 @router.get("/usage/llm")
 async def get_llm_usage_stats(
     current_user: SuperAdminUser,
@@ -134,6 +143,10 @@ async def get_llm_usage_stats(
     start: Optional[str] = Query(None, alias="from", description="YYYY-MM-DD (inclusive)"),
     end: Optional[str] = Query(None, alias="to", description="YYYY-MM-DD (inclusive)"),
 ):
+    if start:
+        _validate_usage_date(start, "from")
+    if end:
+        _validate_usage_date(end, "to")
     return ModelUsageDailyCRUD.get_llm_usage_breakdown(db, start_date=start, end_date=end)
 
 @router.get("/dashboard/stats", response_model=DashboardOut)
@@ -244,9 +257,9 @@ async def set_intent_model(
     current_user: SuperAdminUser,
     db: DbSession,
 ):
-    model, error = ModelConfigCRUD.set_intent_model(db, config_id)
-    if error:
-        raise HTTPException(status_code=400, detail=error)
+    model = ModelConfigCRUD.set_intent_model(db, config_id)
+    if not model:
+        raise HTTPException(status_code=400, detail="Model not found.")
     return model
 
 

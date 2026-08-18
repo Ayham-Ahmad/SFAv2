@@ -1,36 +1,21 @@
-"""Materialize the admin-configured pinned graphs into ChartConfig payloads.
-
-The dashboard pins two company-level graphs (company.settings.graph_config_1/2).
-Each config names a tent, a table, and the x/y (plus optional y2/x2) columns.
-This module turns that config into a chart payload on demand, and is shared by
-the REST endpoint (GET /api/graphs/pinned) and the live SSE feed
-(GET /api/graphs/live) so both render exactly the same thing.
-
-Payload contract per graph (stable ids "pinned-1" / "pinned-2"):
-  state: "ok" | "not configured" | "error"
-  message: present only when state != "ok"
-  chart_type / title / description / labels / datasets / axis_labels / options:
-    present in every state (empty for non-ok) so the client can always render
-    the card shell and only swap the body.
-"""
 import json
-import logging
-from typing import Dict, List, Optional
 
 from sqlalchemy.orm import Session
 
-from api.config import settings
-from api.constants import DatabaseType
-from api.database.models import Company, TentDatabase
 from backend.services.tenant_manager import MultiTenantDBManager
 from backend.sfa_agent.tools.graph import execute_graph
+from backend.utils.logger import logging
 
-logger = logging.getLogger("sfa.pinned_graphs")
+from ..config import settings
+from ..constants import DatabaseType
+from ..database.models import Company, TentDatabase
+
+logger = logging.getLogger("sfa.pinned_graph_helpers")
 
 PINNED_CONFIG_KEYS = ("graph_config_1", "graph_config_2")
 
 
-def _quote_ident(db_type: str, ident: str) -> str:
+def quote_ident(db_type: str, ident: str) -> str:
     """Quote an identifier for its dialect. Backticks/double-quotes inside the
     identifier are stripped so a crafted column name cannot break the query."""
     if not ident:
@@ -40,7 +25,7 @@ def _quote_ident(db_type: str, ident: str) -> str:
     return f'"{ident.replace(chr(34), "")}"'
 
 
-def _real_column_name(display_name: object) -> str:
+def real_column_name(display_name: object) -> str:
     """Return the actual DB column name for a schema display name.
 
     Schema UIs expose columns as ``name: TYPE`` (e.g. ``net_income: REAL``);
@@ -55,12 +40,49 @@ def _real_column_name(display_name: object) -> str:
     return name.split(":")[0].strip()
 
 
+def normalize_list(value: object) -> list[str]:
+    """Accept either a list (new saves) or a comma-separated string (legacy)."""
+    if not value:
+        return []
+    if isinstance(value, list):
+        return [str(c).strip() for c in value if str(c).strip()]
+    if isinstance(value, str):
+        return [c.strip() for c in value.split(",") if c.strip()]
+    return []
+
+
+def dedupe(values: list[str]) -> list[str]:
+    seen = set()
+    out = []
+    for v in values:
+        if v not in seen:
+            seen.add(v)
+            out.append(v)
+    return out
+
+
+def base_payload(graph_id: str, state: str, title: str, message: str = "") -> dict:
+    return {
+        "graph_id": graph_id,
+        "state": state,
+        "message": message,
+        "chart_type": "bar",
+        "title": title,
+        "description": "",
+        "labels": [],
+        "datasets": [],
+        "axis_labels": {},
+        "options": {},
+        "provenance": {},
+    }
+
+
 def build_pinned_query(
     db_type: str,
     table: str,
-    columns: List[str],
+    columns: list[str],
     x_column: str,
-    limit: Optional[int],
+    limit: int | None,
     x2_column: str = "",
 ) -> str:
     """Build a read-only query for the pinned graph.
@@ -82,7 +104,7 @@ def build_pinned_query(
         raise ValueError("pinned graph needs a table and at least one column")
 
     if (db_type or "").lower() == DatabaseType.MONGODB.value:
-        query: Dict[str, object] = {
+        query: dict[str, object] = {
             "collection": table,
             "operation": "find",
             "filter": {},
@@ -93,76 +115,39 @@ def build_pinned_query(
             query["limit"] = settings.ROW_LIMIT
         return json.dumps(query)
 
-    quoted_cols = ", ".join(_quote_ident(db_type, c) for c in columns)
-    quoted_table = _quote_ident(db_type, table)
+    quoted_cols = ", ".join(quote_ident(db_type, c) for c in columns)
+    quoted_table = quote_ident(db_type, table)
     order_cols = [x2_column, x_column] if x2_column else [x_column]
-    quoted_order_asc = ", ".join(f"{_quote_ident(db_type, c)} ASC" for c in order_cols)
+    quoted_order_asc = ", ".join(f"{quote_ident(db_type, c)} ASC" for c in order_cols)
     if limit is not None:
         n = max(1, int(limit))
-        quoted_order_desc = ", ".join(f"{_quote_ident(db_type, c)} DESC" for c in order_cols)
+        quoted_order_desc = ", ".join(f"{quote_ident(db_type, c)} DESC" for c in order_cols)
         sql = (
             f"SELECT {quoted_cols} FROM ("
             f"SELECT {quoted_cols} FROM {quoted_table} "
             f"ORDER BY {quoted_order_desc} LIMIT {n}"
-            f") ORDER BY {quoted_order_asc}"
+            f") AS _t ORDER BY {quoted_order_asc}"
         )
     else:
         sql = f"SELECT {quoted_cols} FROM {quoted_table} ORDER BY {quoted_order_asc}"
     return sql
 
 
-def _normalize_list(value: object) -> List[str]:
-    """Accept either a list (new saves) or a comma-separated string (legacy)."""
-    if not value:
-        return []
-    if isinstance(value, list):
-        return [str(c).strip() for c in value if str(c).strip()]
-    if isinstance(value, str):
-        return [c.strip() for c in value.split(",") if c.strip()]
-    return []
-
-
-def _dedupe(values: List[str]) -> List[str]:
-    seen = set()
-    out = []
-    for v in values:
-        if v not in seen:
-            seen.add(v)
-            out.append(v)
-    return out
-
-
-def _base_payload(graph_id: str, state: str, title: str, message: str = "") -> Dict:
-    return {
-        "graph_id": graph_id,
-        "state": state,
-        "message": message,
-        "chart_type": "bar",
-        "title": title,
-        "description": "",
-        "labels": [],
-        "datasets": [],
-        "axis_labels": {},
-        "options": {},
-        "provenance": {},
-    }
-
-
 async def materialize_pinned_graph(
-    tent: TentDatabase, config: Dict, graph_id: str, title: str
-) -> Dict:
+    tent: TentDatabase, config: dict, graph_id: str, title: str
+) -> dict:
     """Run the query for one graph config and shape it into a chart payload."""
     graph_type = config.get("graph_type") or "bar"
 
     # Resolve real column names (schema UIs expose "name: TYPE").
-    x_column = _real_column_name(config.get("x_column"))
-    y_column = _real_column_name(config.get("y_column"))
-    label_column = _real_column_name(config.get("label_column"))
-    size_column = _real_column_name(config.get("size_column"))
-    y2_columns = [_real_column_name(c) for c in _normalize_list(config.get("y2_columns"))]
-    value_columns = [_real_column_name(c) for c in _normalize_list(config.get("value_columns"))]
-    ohlc_columns = [_real_column_name(c) for c in _normalize_list(config.get("ohlc_columns"))]
-    x2_column = _real_column_name(config.get("x2_column"))
+    x_column = real_column_name(config.get("x_column"))
+    y_column = real_column_name(config.get("y_column"))
+    label_column = real_column_name(config.get("label_column"))
+    size_column = real_column_name(config.get("size_column"))
+    y2_columns = [real_column_name(c) for c in normalize_list(config.get("y2_columns"))]
+    value_columns = [real_column_name(c) for c in normalize_list(config.get("value_columns"))]
+    ohlc_columns = [real_column_name(c) for c in normalize_list(config.get("ohlc_columns"))]
+    x2_column = real_column_name(config.get("x2_column"))
 
     # Chart-type families drive which columns a config may use and how the
     # chart is built (see backend/sfa_agent/tools/graph.py execute_graph).
@@ -174,38 +159,38 @@ async def materialize_pinned_graph(
 
     # Which columns must be selected + a column to order the rows by.
     if pie_like:
-        needed = _dedupe([x_column, y_column])
+        needed = dedupe([x_column, y_column])
         sort_col = x_column
         x2_column = ""
     elif graph_type == "candlestick":
-        needed = _dedupe([x_column] + ohlc_columns + ([volume_col] if volume_col else []))
+        needed = dedupe([x_column] + ohlc_columns + ([volume_col] if volume_col else []))
         sort_col = x_column
         x2_column = ""
     elif graph_type == "bubble":
-        needed = _dedupe([x_column, y_column, size_column])
+        needed = dedupe([x_column, y_column, size_column])
         sort_col = x_column
         x2_column = ""
     elif graph_type == "histogram":
-        needed = _dedupe([y_column])
+        needed = dedupe([y_column])
         sort_col = y_column
         x2_column = ""
     elif graph_type == "box":
-        needed = _dedupe([box_label, y_column])
+        needed = dedupe([box_label, y_column])
         sort_col = box_label
         x2_column = ""
     elif graph_type == "heatmap":
-        needed = _dedupe([x_column] + value_columns)
+        needed = dedupe([x_column] + value_columns)
         sort_col = x_column
         x2_column = ""
     elif graph_type == "waterfall":
-        needed = _dedupe([x_column, y_column])
+        needed = dedupe([x_column, y_column])
         sort_col = x_column
         x2_column = ""
     else:
         cols = [x_column, y_column] + y2_columns
         if supports_x2 and x2_column:
             cols.append(x2_column)
-        needed = _dedupe(cols)
+        needed = dedupe(cols)
         sort_col = x_column
 
     # Per-type completeness check → "not configured" until the admin fills it in.
@@ -227,7 +212,7 @@ async def materialize_pinned_graph(
         complete = bool(x_column and y_column)
 
     if not complete or not sort_col or not (config.get("table") or "").strip():
-        return _base_payload(
+        return base_payload(
             graph_id, "not configured", title,
             "Not configured — set it up in Admin Settings.",
         )
@@ -247,7 +232,7 @@ async def materialize_pinned_graph(
     )
     result = await MultiTenantDBManager.execute_query_for_tent(tent, query)
     if not result.get("success"):
-        return _base_payload(
+        return base_payload(
             graph_id, "error", title,
             result.get("message") or "Could not load this graph.",
         )
@@ -255,7 +240,7 @@ async def materialize_pinned_graph(
     data = result.get("data") or {}
     rows = data.get("rows") or []
     if not rows:
-        return _base_payload(
+        return base_payload(
             graph_id, "error", title, "No data returned for this graph.",
         )
 
@@ -316,7 +301,7 @@ async def materialize_pinned_graph(
         )
 
     if "error" in chart:
-        return _base_payload(
+        return base_payload(
             graph_id, "error", title, str(chart["error"]),
         )
 
@@ -331,20 +316,24 @@ async def materialize_pinned_graph(
         "datasets": chart.get("datasets", []),
         "axis_labels": chart.get("axis_labels", {}),
         "options": chart.get("options", {}),
-        "provenance": {"tables": [table], "columns": needed},
+        "provenance": {
+            "tables": [table],
+            "columns": needed,
+            "sources": [{"label": tent.db_name, "tables": [table], "columns": needed}],
+        },
     }
 
 
-async def materialize_pinned_graphs(db: Session, company: Company) -> List[Dict]:
+async def materialize_pinned_graphs(db: Session, company: Company) -> list[dict]:
     """Materialize both pinned graph configs for a company, in stable order."""
     raw = company.settings if isinstance(company.settings, dict) else {}
-    results: List[Dict] = []
+    results: list[dict] = []
 
     for idx, key in enumerate(PINNED_CONFIG_KEYS, start=1):
         graph_id = f"pinned-{idx}"
         config = raw.get(key)
         if not isinstance(config, dict):
-            results.append(_base_payload(
+            results.append(base_payload(
                 graph_id, "not configured", f"Graph {idx}",
                 "Not configured — set it up in Admin Settings.",
             ))
@@ -355,7 +344,7 @@ async def materialize_pinned_graphs(db: Session, company: Company) -> List[Dict]
         table = (config.get("table") or "").strip()
 
         if not tent_id or not table:
-            results.append(_base_payload(
+            results.append(base_payload(
                 graph_id, "not configured", title,
                 "Not configured — set it up in Admin Settings.",
             ))
@@ -370,7 +359,7 @@ async def materialize_pinned_graphs(db: Session, company: Company) -> List[Dict]
             .first()
         )
         if tent is None:
-            results.append(_base_payload(
+            results.append(base_payload(
                 graph_id, "error", title,
                 "Configured database is no longer available.",
             ))
@@ -380,7 +369,7 @@ async def materialize_pinned_graphs(db: Session, company: Company) -> List[Dict]
             payload = await materialize_pinned_graph(tent, config, graph_id, title)
         except Exception as e:
             logger.exception("pinned_graph.materialize | %s", graph_id)
-            results.append(_base_payload(
+            results.append(base_payload(
                 graph_id, "error", title,
                 f"Could not load this graph: {e}",
             ))
@@ -389,24 +378,3 @@ async def materialize_pinned_graphs(db: Session, company: Company) -> List[Dict]
         results.append(payload)
 
     return results
-
-
-def graph_signature(payload: Dict) -> str:
-    """Stable identity of a pinned graph's rendered content, for SSE diffing."""
-    try:
-        return json.dumps(
-            {
-                "state": payload.get("state", ""),
-                "message": payload.get("message", ""),
-                "chart_type": payload.get("chart_type", ""),
-                "title": payload.get("title", ""),
-                "labels": payload.get("labels", []),
-                "datasets": payload.get("datasets", []),
-                "axis_labels": payload.get("axis_labels", {}),
-                "options": payload.get("options", {}),
-            },
-            sort_keys=True,
-            default=str,
-        )
-    except (TypeError, ValueError):
-        return str(payload)

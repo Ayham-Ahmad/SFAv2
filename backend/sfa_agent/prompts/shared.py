@@ -71,6 +71,8 @@ LOOP_RULES = """## Rules
   is unclear, run one MIN/MAX date query to establish it instead of assuming.
 - Every make_chart call MUST include a `description`: a 1-2 sentence caption a
   non-technical reader can understand (what the chart shows and the takeaway).
+- Chart derived metrics (ratio, margin, %, YoY) as columns computed in the SQL
+  query — never chart a raw column while describing a ratio/percentage.
 - Do not call search_knowledge for simple numeric lookups.
 - If a tool result contains an "error" field, read it and adjust your next
   call — do not repeat the exact same call.

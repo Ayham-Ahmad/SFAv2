@@ -52,6 +52,9 @@ class PostgreSQLManager(BaseDataManager):
                     self.is_connected = False
 
             self.conn = psycopg2.connect(**self._get_connection_params())
+            # autocommit is not a libpq/DSN option — it must be set on the
+            # connection object after connecting.
+            self.conn.autocommit = True
             self.is_connected = True
             return True
         except Exception as e:

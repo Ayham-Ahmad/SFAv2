@@ -1,5 +1,5 @@
 import { showToast, escapeHtml, confirmDoubleAction, sanitizeHtml, fetchJSON, getCsrfToken } from "./base.js";
-import { applyPlanBlockOverlay, buildChartJsConfig } from "./graphs.js";
+import { applyPlanBlockOverlay, buildChartJsConfig, stopLiveGraph, stopAllLiveGraphs } from "./graphs.js";
 import type { ChartConfig, TrackingTag, ChatStreamEvent, HistoryEntry, MetaFooter, StepCounts, ChartInstance, SchemaSelection, SchemaTent, SchemaTable } from "./types.js";
 
 declare const Chart: any;
@@ -22,6 +22,11 @@ let generationSeq = 0;
 let schemaTree: SchemaTent[] = [];
 let schemaSelection: SchemaSelection | null = null;
 let schemaDrawerOpen = false;
+
+// ── Live session graphs ─────────────────────────────────────────────────────
+// Shared with the dashboard via graphs.ts: a saved agent graph built from a
+// re-runnable query can be refreshed by the LIVE toggle, which polls the
+// materialize endpoint and re-renders the card in place.
 
 function refreshGraphsCount() {
     const container = document.getElementById("graphs_container");
@@ -289,7 +294,9 @@ function renderUserMessage(text: string, target?: HTMLElement) {
     if (!container) return;
     hideEmpty();
     const div = document.createElement("div");
-    div.className = "msg msg-user";
+    const rtl = isRtlText(text);
+    div.className = rtl ? "msg msg-user msg-user-rtl" : "msg msg-user";
+    if (rtl) div.setAttribute("dir", "rtl");
     div.innerHTML = `<span class="msg-prefix">&gt;</span> user: ${escapeHtml(text)}`;
     container.appendChild(div);
     scrollToBottom();
@@ -405,6 +412,29 @@ function asciiTablesToMarkdown(text: string): string {
     return output.join("\n");
 }
 
+function isRtlText(text: string): boolean {
+    const stripped = text
+        .replace(/\$\$[\s\S]*?\$\$/g, "")
+        .replace(/\\\[[\s\S]*?\\\]/g, "")
+        .replace(/\\\([\s\S]*?\\\)/g, "")
+        .replace(/\$[^$\n]+?\$/g, "")
+        .replace(/[#*_`~|>\-\[\](){}]/g, "")
+        .replace(/\s+/g, "");
+    let rtl = 0;
+    let ltr = 0;
+    for (const ch of stripped) {
+        const code = ch.codePointAt(0)!;
+        if ((code >= 0x0600 && code <= 0x06FF) || (code >= 0x0750 && code <= 0x077F) ||
+            (code >= 0xFB50 && code <= 0xFDFF) || (code >= 0xFE70 && code <= 0xFEFF)) {
+            rtl++;
+        } else if ((code >= 0x0041 && code <= 0x005A) || (code >= 0x0061 && code <= 0x007A) ||
+                   (code >= 0x00C0 && code <= 0x024F)) {
+            ltr++;
+        }
+    }
+    return rtl > ltr;
+}
+
 function formatAgentAnswer(text: string): string {
     mathPlaceholders = [];
     let out = text;
@@ -448,7 +478,9 @@ function renderAnswer(text: string, interactionId?: number, target?: HTMLElement
     const container = target || document.getElementById("chat_messages");
     if (!container) return;
     const div = document.createElement("div");
-    div.className = "answer-block";
+    const rtl = isRtlText(text);
+    div.className = rtl ? "answer-block answer-block-rtl" : "answer-block";
+    if (rtl) div.setAttribute("dir", "rtl");
     let rendered: string;
     if (typeof marked !== "undefined" && marked.parse) {
         const formatted = formatAgentAnswer(text);
@@ -527,7 +559,9 @@ function renderHistoryEntry(entry: HistoryEntry) {
         for (const event of eventLog) {
             if (event.type === "user_message") {
                 const msgDiv = document.createElement("div");
-                msgDiv.className = "msg msg-user";
+                const userRtl = isRtlText(event.message || "");
+                msgDiv.className = userRtl ? "msg msg-user msg-user-rtl" : "msg msg-user";
+                if (userRtl) msgDiv.setAttribute("dir", "rtl");
                 msgDiv.innerHTML = `<span class="msg-prefix">&gt;</span> user: ${escapeHtml(event.message || "")}`;
                 wrapper.appendChild(msgDiv);
             } else if (event.type === "answer") {
@@ -657,8 +691,11 @@ function clearGraphs() {
     for (const c of charts) c.destroy();
     charts = [];
     renderedGraphIds.clear();
+    stopAllLiveGraphs();
     const container = document.getElementById("graphs_container");
-    if (container) container.innerHTML = "";
+    if (container) {
+        container.querySelectorAll(".graph-card").forEach((card) => card.remove());
+    }
     const count = document.getElementById("graphs_count");
     if (count) count.textContent = "";
 }
@@ -669,14 +706,54 @@ function buildGraphSourceCaption(g: ChartConfig): HTMLElement | null {
     const cap = document.createElement("div");
     cap.className = "graph-card-source";
 
-    const parts: string[] = [];
-    if (prov.tables?.length) parts.push(prov.tables.join(", "));
-    if (prov.columns?.length) parts.push(prov.columns.join(", "));
+    const sources = prov.sources && prov.sources.length ? prov.sources : null;
 
-    if (parts.length) {
+    if (sources) {
         const line1 = document.createElement("div");
-        line1.textContent = "Source: " + parts.join(" · ");
+        line1.className = "graph-card-source-labels";
+        line1.textContent = "Source: " +
+            sources.map((s) => s.label || (s.tables || []).join(", ") || "source").join(" · ");
         cap.appendChild(line1);
+
+        // Hover tooltip: a table of database | tables per source.
+        const tip = document.createElement("div");
+        tip.className = "graph-card-source-tooltip";
+        const table = document.createElement("table");
+        table.className = "graph-card-source-tooltip-table";
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        const thDb = document.createElement("th");
+        thDb.textContent = "Database";
+        const thTabs = document.createElement("th");
+        thTabs.textContent = "Tables";
+        headRow.appendChild(thDb);
+        headRow.appendChild(thTabs);
+        thead.appendChild(headRow);
+        table.appendChild(thead);
+        const tbody = document.createElement("tbody");
+        for (const s of sources) {
+            const tr = document.createElement("tr");
+            const tdDb = document.createElement("td");
+            tdDb.textContent = s.label || "Source";
+            const tdTabs = document.createElement("td");
+            tdTabs.textContent = (s.tables || []).join(", ") || "—";
+            tr.appendChild(tdDb);
+            tr.appendChild(tdTabs);
+            tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tip.appendChild(table);
+        cap.appendChild(tip);
+    } else {
+        const parts: string[] = [];
+        if (prov.tables?.length) parts.push(prov.tables.join(", "));
+        if (prov.columns?.length) parts.push(prov.columns.join(", "));
+
+        if (parts.length) {
+            const line1 = document.createElement("div");
+            line1.textContent = "Source: " + parts.join(" · ");
+            cap.appendChild(line1);
+        }
     }
 
     const desc = g.description || "";
@@ -733,13 +810,40 @@ function renderGraphs(graphs: ChartConfig[], opts: { prepend?: boolean; isNew?: 
         delBtn.textContent = "\u00d7";
         titleRow.appendChild(titleEl);
         if (opts.isNew) titleRow.appendChild(buildNewGraphBadge(card));
-        titleRow.appendChild(delBtn);
         card.appendChild(titleRow);
+        const controlsRow = document.createElement("div");
+        controlsRow.className = "graph-card-controls";
+        controlsRow.appendChild(delBtn);
+        card.insertBefore(controlsRow, titleRow);
 
         const canvas = document.createElement("canvas");
         card.appendChild(canvas);
-        const caption = buildGraphSourceCaption(g);
-        if (caption) card.appendChild(caption);
+        const captionEl = buildGraphSourceCaption(g);
+        if (captionEl) card.appendChild(captionEl);
+
+        // A materialization failure (or an unconfigured graph) renders a message
+        // block over the canvas area, mirroring the pinned graphs' error state.
+        if (g.state === "error" || g.state === "not configured") {
+            const err = document.createElement("div");
+            err.className = "graph-card-error";
+            err.textContent = g.message
+                || (g.state === "error" ? "Could not load this graph." : "Not configured — set it up in Admin Settings.");
+            card.insertBefore(err, canvas);
+            canvas.style.display = "none";
+            delBtn.addEventListener("click", () => deleteGraphCard(g, card, { destroy() {} }));
+        } else {
+            try {
+                const chart = new Chart(canvas, buildChartJsConfig(g));
+                charts.push(chart);
+                delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
+                if (g.graph_id != null) renderedGraphIds.add(String(g.graph_id));
+            } catch (err) {
+                // One bad payload must never take down the other (already saved)
+                // graphs — drop just this card and move on.
+                console.error("renderGraphs: skipping graph card", err, g);
+                card.remove();
+            }
+        }
 
         // Live graphs (prepend) go to the TOP of the panel, matching where the
         // newest saved graph sits after a reload; saved-graph loads keep the
@@ -748,18 +852,6 @@ function renderGraphs(graphs: ChartConfig[], opts: { prepend?: boolean; isNew?: 
             container.insertBefore(card, container.firstChild);
         } else {
             container.appendChild(card);
-        }
-
-        try {
-            const chart = new Chart(canvas, buildChartJsConfig(g));
-            charts.push(chart);
-            delBtn.addEventListener("click", () => deleteGraphCard(g, card, chart));
-            if (g.graph_id != null) renderedGraphIds.add(String(g.graph_id));
-        } catch (err) {
-            // One bad payload must never take down the other (already saved)
-            // graphs — drop just this card and move on.
-            console.error("renderGraphs: skipping graph card", err, g);
-            card.remove();
         }
 
         applyPlanBlockOverlay(card, g.plan_notice);
@@ -785,11 +877,6 @@ async function renderMissingSavedGraphs() {
     } catch { /* ignore */ }
 }
 
-function updateGraphsDeleteBtn() {
-    const btn = document.getElementById("graphs_delete_all");
-    if (btn) btn.classList.toggle("show", charts.length > 0 || savedGraphCount > 0);
-}
-
 async function loadSavedGraphs() {
     const seq = generationSeq;
     try {
@@ -804,7 +891,6 @@ async function loadSavedGraphs() {
             const empty = document.getElementById("graphs_empty");
             if (empty) empty.style.display = "flex";
         }
-        updateGraphsDeleteBtn();
     } catch { /* ignore */ }
 }
 
@@ -814,31 +900,17 @@ async function refreshSavedGraphCount() {
         const data = await fetchJSON<{ data: { graphs: ChartConfig[] } }>("/api/graphs/session");
         if (seq !== generationSeq || isProcessing) return;
         savedGraphCount = data?.data?.graphs?.length ?? 0;
-        updateGraphsDeleteBtn();
     } catch { /* ignore */ }
-}
-
-function deleteAllGraphs() {
-    confirmDoubleAction("Delete all saved graphs? This cannot be undone.", async () => {
-        try {
-            const res = await fetch("/api/graphs/session/all", { method: "DELETE", credentials: "include", headers: { "X-CSRF-Token": getCsrfToken() } });
-            if (!res.ok) return;
-            clearGraphs();
-            savedGraphCount = 0;
-            updateGraphsDeleteBtn();
-            const empty = document.getElementById("graphs_empty");
-            if (empty) empty.style.display = "flex";
-        } catch { /* ignore */ }
-    }, "Delete", false);
 }
 
 function graphSignature(g: ChartConfig): string {
     const labels = g.labels || [];
-    const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).length}`).join("|");
-    return [g.title || "", g.chart_type, (g.description || "").slice(0, 80), labels.length, dss].join("::");
+    const dss = (g.datasets || []).map((d) => `${d.label || ""}:${(d.values || []).join(",")}`).join("|");
+    return [g.title || "", g.chart_type, (g.description || "").slice(0, 80), labels.join("|"), dss].join("::");
 }
 
 function deleteGraphCard(g: ChartConfig, card: HTMLElement, chart: ChartInstance) {
+    if (g.graph_id != null) stopLiveGraph(String(g.graph_id));
     confirmDoubleAction("Delete this graph? This cannot be undone.", async () => {
         try {
             let graphId = g.graph_id;
@@ -860,7 +932,6 @@ function deleteGraphCard(g: ChartConfig, card: HTMLElement, chart: ChartInstance
             chart.destroy();
             charts = charts.filter((c) => c !== chart);
             card.remove();
-            updateGraphsDeleteBtn();
             refreshGraphsCount();
         } catch { /* ignore */ }
     }, "Delete", false);
@@ -1477,25 +1548,49 @@ function buildSelectionPayload(): SchemaSelection | null {
 
 const SPLITTER_KEY = "sfa-chat-panel-pct";
 const SPLITTER_MIN_PCT = 25;
-const SPLITTER_MAX_PCT = 75;function initPanelSplitter(): void {
+const SPLITTER_MAX_PCT = 75;
+// Dragging must exceed the max limit by this many %-points before the graphs
+// panel collapses fully — a normal drag to the limit stops at 75%.
+const SPLITTER_COLLAPSE_EXTRA_PCT = 8;function initPanelSplitter(): void {
     const splitter = document.getElementById("panel_splitter");
     const layout = document.querySelector<HTMLElement>(".analytics-layout");
     if (!splitter || !layout) return;
 
-    // Restore the user's last ratio (default 60% chat / 40% graphs).
+    // Restore the user's last ratio (default 60% chat / 40% graphs). A stored
+    // value of 100 means the graphs panel is fully collapsed.
     let chatPct = parseFloat(localStorage.getItem(SPLITTER_KEY) || "");
     if (!isFinite(chatPct)) chatPct = 60;
-    chatPct = Math.min(SPLITTER_MAX_PCT, Math.max(SPLITTER_MIN_PCT, chatPct));
+    if (chatPct !== 100) {
+        chatPct = Math.min(SPLITTER_MAX_PCT, Math.max(SPLITTER_MIN_PCT, chatPct));
+    } else {
+        layout.classList.add("graphs-collapsed");
+    }
     layout.style.setProperty("--chat-panel-pct", `${chatPct}%`);
+
+    const applyPct = (pct: number, collapsed: boolean): void => {
+        layout.style.setProperty("--chat-panel-pct", `${pct}%`);
+        layout.classList.toggle("graphs-collapsed", collapsed);
+    };
 
     const drag = (clientX: number): void => {
         const rect = layout.getBoundingClientRect();
         if (rect.width <= 0) return;
-        const pct = Math.min(
-            SPLITTER_MAX_PCT,
-            Math.max(SPLITTER_MIN_PCT, ((clientX - rect.left) / rect.width) * 100),
-        );
-        layout.style.setProperty("--chat-panel-pct", `${pct}%`);
+        const pct = ((clientX - rect.left) / rect.width) * 100;
+        if (layout.classList.contains("graphs-collapsed")) {
+            // Expanding back: only when the cursor moves back past the limit —
+            // between 75% and 100% the panel stays collapsed.
+            if (pct < SPLITTER_MAX_PCT) {
+                applyPct(Math.max(SPLITTER_MIN_PCT, pct), false);
+            }
+            return;
+        }
+        // Not collapsed: clamp to [min, max]. Collapse only kicks in when the
+        // user drags noticeably PAST the max limit (not at the limit itself).
+        if (pct >= SPLITTER_MAX_PCT + SPLITTER_COLLAPSE_EXTRA_PCT) {
+            applyPct(100, true);
+        } else {
+            applyPct(Math.max(SPLITTER_MIN_PCT, Math.min(SPLITTER_MAX_PCT, pct)), false);
+        }
     };
 
     const stopDrag = (): void => {
@@ -1569,9 +1664,6 @@ function init() {
             thinkingToggle.setAttribute("aria-pressed", pressed ? "false" : "true");
         });
     }
-
-    const deleteAllBtn = document.getElementById("graphs_delete_all");
-    if (deleteAllBtn) deleteAllBtn.addEventListener("click", deleteAllGraphs);
 
     checkDatabases();
     populateModelSelector();

@@ -32,7 +32,7 @@ from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
 from backend.utils.encryption import decrypt_local_llm_config
 from api.config import settings
-from api.plans import plan_status
+from api.utils.graph_signature import CHART_SIGNATURE_KEYS, graph_signature
 from api.utils.rate_limit import rate_limit_exceeded
 
 logger = logging.getLogger("sfa.chat")
@@ -195,24 +195,6 @@ def _build_graph_payload(chart_data: dict) -> dict:
     }
 
 
-def _graph_signature(chart_data: dict) -> str:
-    """Stable identity of a chart's visual content, used to drop duplicate
-    graphs the agent emits in one interaction (B-L20)."""
-    try:
-        return json.dumps(
-            {
-                "chart_type": chart_data.get("chart_type", ""),
-                "title": chart_data.get("title", ""),
-                "labels": chart_data.get("labels", []),
-                "datasets": chart_data.get("datasets", []),
-            },
-            sort_keys=True,
-            default=str,
-        )
-    except (TypeError, ValueError):
-        return str(chart_data)
-
-
 def _graph_is_empty(chart_data: dict) -> bool:
     """A chart with no datasets renders as a blank card — drop it before it
     reaches the client or the saved-graphs table (B-L20)."""
@@ -297,11 +279,7 @@ async def chat_status(
     if current_user.company_id:
         company = CompanyCRUD.get_by_id(db, current_user.company_id)
         if company:
-            CompanyCRUD.sync_plan_grace(db, company)
-            SystemNotificationCRUD.notify_plan_grace_warning(
-                db, company, CompanyCRUD.get_managers_ids(db, company.company_id)
-            )
-            plan_state = plan_status(company)
+            plan_state = CompanyCRUD.plan_gate(db, company)
 
     return {
         "total_count": total_count,
@@ -392,11 +370,7 @@ async def chat_endpoint(
     # (no bell, no overlay). Once it expires without the company fixing usage,
     # chat is blocked for the whole company until they upgrade or get within
     # limits. Same HTTP-400 shape as the no-databases guard below.
-    CompanyCRUD.sync_plan_grace(db, current_company)
-    SystemNotificationCRUD.notify_plan_grace_warning(
-        db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
-    )
-    plan_state = plan_status(current_company)
+    plan_state = CompanyCRUD.plan_gate(db, current_company)
     if plan_state["blocked"]:
         SystemNotificationCRUD.notify_plan_over_limit(
             db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
@@ -622,7 +596,7 @@ async def chat_endpoint(
                 if ev == "graph":
                     if _graph_is_empty(data):
                         continue
-                    signature = _graph_signature(data)
+                    signature = graph_signature(data, CHART_SIGNATURE_KEYS)
                     if signature in seen_graph_signatures:
                         continue
                     seen_graph_signatures.add(signature)
@@ -763,7 +737,7 @@ async def chat_endpoint(
         for graph_config in (graph_data or []):
             if _graph_is_empty(graph_config):
                 continue
-            signature = _graph_signature(graph_config)
+            signature = graph_signature(graph_config, CHART_SIGNATURE_KEYS)
             if signature in seen_graph_signatures or signature in saved_graph_signatures:
                 continue
             saved_graph_signatures.add(signature)

@@ -1,34 +1,43 @@
-import hashlib
-from pydantic import BaseModel, Field, model_validator, EmailStr, computed_field, field_serializer
-from datetime import datetime
-from typing import Optional, List, Any, Dict
 import copy
+import hashlib
+from datetime import datetime
+from typing import Any
+
+from pydantic import (
+    BaseModel,
+    EmailStr,
+    Field,
+    computed_field,
+    field_serializer,
+    model_validator,
+)
 
 from ...constants import CompanyPlan, GraphType, MetricFormat
 from ...plans import get_plan_limits
 from .base import BaseSchema
 from .tents import TentStatusSchema
 
+
 class GraphConfig(BaseModel):
     graph_type: GraphType = GraphType.BAR
-    title: Optional[str] = "Performance Overview"
+    title: str | None = "Performance Overview"
 
     # Source: the tent + table the pinned graph is materialized from.
-    tent_id: Optional[int] = None
-    table: Optional[str] = None
+    tent_id: int | None = None
+    table: str | None = None
 
-    x_column: Optional[str] = None
+    x_column: str | None = None
     x_format: MetricFormat = MetricFormat.TEXT
     # Blank the main x-axis label except every Nth point (e.g. a year only
     # once per group of 4 quarters). Applied client-side so tooltips keep the
     # real label.
-    x_every_n: Optional[int] = None
+    x_every_n: int | None = None
 
-    y_column: Optional[str] = None
+    y_column: str | None = None
     y_format: MetricFormat = MetricFormat.CURRENCY
 
     # Secondary series on a right-hand axis; comma-separated in the form.
-    y2_columns: Optional[List[str]] = None
+    y2_columns: list[str] | None = None
     y2_format: MetricFormat = MetricFormat.PERCENT
 
     # Chart-type-specific inputs for the newer chart types.
@@ -39,36 +48,42 @@ class GraphConfig(BaseModel):
     # box: label_column + value_column (y_column).
     # heatmap: x_column + value_columns (one row per value column).
     # waterfall: x_column + value_column (y_column), cumulative running total.
-    ohlc_columns: Optional[List[str]] = None
-    size_column: Optional[str] = None
-    bins: Optional[int] = None
-    label_column: Optional[str] = None
-    value_columns: Optional[List[str]] = None
+    ohlc_columns: list[str] | None = None
+    size_column: str | None = None
+    bins: int | None = None
+    label_column: str | None = None
+    value_columns: list[str] | None = None
 
     # Secondary x column on a top twin axis. x2_every_n blanks out the top-axis
     # labels except every Nth point (e.g. quarters on x, a year every 4 points).
-    x2_column: Optional[str] = None
+    x2_column: str | None = None
     x2_format: MetricFormat = MetricFormat.TEXT
-    x2_every_n: Optional[int] = None
+    x2_every_n: int | None = None
 
     # Presentation toggles (bar horizontal / area+bar stacked).
-    horizontal: Optional[bool] = False
-    stacked: Optional[bool] = False
+    horizontal: bool | None = False
+    stacked: bool | None = False
 
-    data_range_mode: Optional[str] = "all"
-    data_range_limit: Optional[int] = 12
+    data_range_mode: str | None = "all"
+    data_range_limit: int | None = 12
+
+    # Live refresh interval override for this pinned graph (seconds). Blank/null
+    # falls back to the company-wide live_poll_seconds default. Generated (agent)
+    # graphs keep their own per-graph override in the same key of their
+    # graph_config JSON, editable from the LIVE control on each card.
+    live_poll_seconds: int | None = Field(default=None, ge=1, le=3600)
 
 class LocalLLMConfig(BaseModel):
     enabled: bool = False
     base_url: str = "http://localhost:11434"
     model_name: str = "llama3"
-    api_key: Optional[str] = None
+    api_key: str | None = None
     context_window: int = 8192
 
 class CompanyTentSettings(BaseModel):
     total_allowed: int = 1
     current_count: int = 0
-    tents_inventory: List[TentStatusSchema] = []
+    tents_inventory: list[TentStatusSchema] = []
 
 class CompanyManagerSettings(BaseModel):
     total_allowed: int = 2
@@ -80,7 +95,12 @@ class CompanySettings(BaseModel):
     local_llm_config: LocalLLMConfig = Field(default_factory=LocalLLMConfig)
     tent_config: CompanyTentSettings = Field(default_factory=CompanyTentSettings)
     manager_config: CompanyManagerSettings = Field(default_factory=CompanyManagerSettings)
-    
+
+    # Company-wide live refresh interval (seconds) for graphs. Used as the
+    # fallback for both pinned graphs (dashboard SSE stream) and generated
+    # graphs that have no per-graph override.
+    live_poll_seconds: int | None = Field(default=None, ge=1, le=3600)
+
 class CompanyBase(BaseSchema):
     company_name: str
     plan: CompanyPlan
@@ -106,8 +126,8 @@ class OnboardRequest(BaseModel):
     admin_password: str = Field(min_length=8)
 
 class CompanyUpdate(BaseSchema):
-    company_name: Optional[str] = None
-    settings: Optional[CompanySettings] = None
+    company_name: str | None = None
+    settings: CompanySettings | None = None
 
 class PlanLimits(BaseModel):
     dbs: int
@@ -125,10 +145,10 @@ class CompanyOut(CompanyBase):
     total_tables_count: int = 0
     total_storage_mb: float = 0.0
     company_created_at: datetime
-    logo: Optional[bytes] = None
+    logo: bytes | None = None
 
     @field_serializer("logo")
-    def _logo_url(self, value: Optional[bytes]) -> Optional[str]:
+    def _logo_url(self, value: bytes | None) -> str | None:
         if not value:
             return None
         version = hashlib.sha1(value).hexdigest()[:8]

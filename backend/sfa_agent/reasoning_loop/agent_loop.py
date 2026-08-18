@@ -621,7 +621,7 @@ def _make_tools(ctx: RunContext) -> list:
         horizontal: bool = False,
         show_donut: bool = False,
     ) -> str:
-        """Generate a chart from a previous run_sql result. Charts are built from the FULL source result set even when the run_sql preview was capped at 100 rows — the preview cap never limits the chart. The tool result reports source_row_counts (source index -> number of rows the chart was built from) — use it to state exact totals in your answer. Supported chart_type values: bar, line, area, scatter, pie, doughnut, candlestick, bubble, histogram, box, heatmap, waterfall. Per-type required inputs: bar/line/area/scatter require x_column + y_column (use value_columns[] instead of y_column for multi-series); pie and doughnut require label_column + value_column; candlestick requires x_column + ohlc_columns=[open, high, low, close] (optional value_columns[0] plots as volume on a right y-axis); bubble requires x_column + y_column + size_column (size_column drives the bubble radius); histogram requires a numeric value_column (rows are grouped into numeric bins; optional bins overrides the count, default ~10); box requires label_column + value_column (one box plot per label group, outliers shown); heatmap requires x_column + value_columns (cell color intensity = value, rows = one per value column); waterfall requires x_column + value_column (a single cumulative increase/decrease/total series). All types require description: a 1-2 sentence non-technical caption (what the chart shows and the takeaway) shown under the title. All types accept title (chart heading), x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut. Multi-axis: y2_columns[] lists columns to plot on a secondary right y-axis (bar/line/area/scatter); x2_column names a second x column plotted on a top twin x-axis (bar/line/area only). x_column must match the requested granularity — for "by quarter" use x_column="quarter", not the year. For multi-year periods pass x_columns=["year", "quarter"] (bar/line/area only) to get composite labels like "2022 / Q1". Money columns (revenue/profit/cost/sales/price/amount/...) are formatted as currency automatically — do NOT pass y_format for them; only pass y_format to deliberately override (percent, compact, number, date, text). FORMAT MODIFIERS: signed=True prefixes a "+" on positive values (e.g. change %); currency_code (ISO code like "EUR") and unit (e.g. "per share") refine the automatic currency formatting. COMPARISONS: to overlay two or more sources on ONE chart (e.g. AAPL vs GOOGL close), pass source_query_indices (a list of the source_query_index values to compare) INSTEAD of source_query_index. Each source needs the same x_column/x_columns and value_columns/y_columns; a line/bar/area chart is emitted with one series per source. Every number in source_query_indices is the position of a prior tool result in THIS conversation — ALL results count (failed ones and other tools too), in the order they were returned. Each index must point at a DISTINCT result that actually contains the x and y columns; two indices that hit the same result (or a result lacking those columns) cannot be charted. Confirm the indices against the tool results you actually received — count the positions yourself — before calling make_chart. Both compared sources MUST be restricted to the SAME date window (filter each query with the same WHERE range) so the overlay actually overlaps. When the two series' values differ by orders of magnitude (e.g. AAPL ~$250 vs GOOGL ~$3,000 pre-split, or adjusted vs unadjusted prices), do NOT mix them on one raw axis — index both to a common base (100 at window start) via calculate, or chart a percentage change; never plot split-adjusted against unadjusted prices together. Keep the raw-price caveat in the description if you show raw prices."""
+        """Generate a chart from a previous run_sql result. Compute derived metrics (ratio, margin, %, YoY change) in the SQL query and chart that column — never chart a raw column (e.g. net_income) while the title/description claim a derived metric. No calculate for chart inputs. Charts are built from the FULL source result set even when the run_sql preview was capped at 100 rows — the preview cap never limits the chart. The tool result reports source_row_counts (source index -> number of rows the chart was built from) — use it to state exact totals in your answer. Supported chart_type values: bar, line, area, scatter, pie, doughnut, candlestick, bubble, histogram, box, heatmap, waterfall. Per-type required inputs: bar/line/area/scatter require x_column + y_column (use value_columns[] instead of y_column for multi-series); pie and doughnut require label_column + value_column; candlestick requires x_column + ohlc_columns=[open, high, low, close] (optional value_columns[0] plots as volume on a right y-axis); bubble requires x_column + y_column + size_column (size_column drives the bubble radius); histogram requires a numeric value_column (rows are grouped into numeric bins; optional bins overrides the count, default ~10); box requires label_column + value_column (one box plot per label group, outliers shown); heatmap requires x_column + value_columns (cell color intensity = value, rows = one per value column); waterfall requires x_column + value_column (a single cumulative increase/decrease/total series). All types require description: a 1-2 sentence non-technical caption (what the chart shows and the takeaway) shown under the title. All types accept title (chart heading), x_label, y_label. Line extras: show_points, smooth, fill_area. Area extras: stacked. Bar extras: horizontal. Pie extras: show_donut. Multi-axis: y2_columns[] lists columns to plot on a secondary right y-axis (bar/line/area/scatter); x2_column names a second x column plotted on a top twin x-axis (bar/line/area only). x_column must match the requested granularity — for "by quarter" use x_column="quarter", not the year. For multi-year periods pass x_columns=["year", "quarter"] (bar/line/area only) to get composite labels like "2022 / Q1". Money columns (revenue/profit/cost/sales/price/amount/...) are formatted as currency automatically — do NOT pass y_format for them; only pass y_format to deliberately override (percent, compact, number, date, text). FORMAT MODIFIERS: signed=True prefixes a "+" on positive values (e.g. change %); currency_code (ISO code like "EUR") and unit (e.g. "per share") refine the automatic currency formatting. COMPARISONS: to overlay two or more sources on ONE chart (e.g. AAPL vs GOOGL close), pass source_query_indices (a list of the source_query_index values to compare) INSTEAD of source_query_index. Each source needs the same x_column/x_columns and value_columns/y_columns; a line/bar/area chart is emitted with one series per source. Every number in source_query_indices is the position of a prior tool result in THIS conversation — ALL results count (failed ones and other tools too), in the order they were returned. Each index must point at a DISTINCT result that actually contains the x and y columns; two indices that hit the same result (or a result lacking those columns) cannot be charted. Confirm the indices against the tool results you actually received — count the positions yourself — before calling make_chart. Both compared sources MUST be restricted to the SAME date window (filter each query with the same WHERE range) so the overlay actually overlaps. When the two series' values differ by orders of magnitude (e.g. AAPL ~$250 vs GOOGL ~$3,000 pre-split, or adjusted vs unadjusted prices), do NOT mix them on one raw axis — index both to a common base (100 at window start) via calculate, or chart a percentage change; never plot split-adjusted against unadjusted prices together. Keep the raw-price caveat in the description if you show raw prices."""
         arguments = {
             "source_query_index": source_query_index,
             "source_query_indices": source_query_indices,
@@ -666,14 +666,19 @@ def _make_tools(ctx: RunContext) -> list:
                     # built from. execute_graph may fall back from the model's
                     # source_query_index to a later result whose columns match,
                     # so trust its resolved_source_index over the raw argument.
-                    resolved = payload.get("resolved_source_index")
-                    source_index = resolved if isinstance(resolved, int) else source_query_index
-                    source = (
-                        ctx.prior_tool_results[source_index]
-                        if 0 <= source_index < len(ctx.prior_tool_results)
-                        else None
+                    resolved = payload.get("resolved_source_indices")
+                    if not isinstance(resolved, list) or not resolved:
+                        single = payload.get("resolved_source_index")
+                        resolved = [single] if isinstance(single, int) else [source_query_index]
+                    payload["provenance"] = _graph_sources_provenance(
+                        ctx.prior_tool_results, resolved
                     )
-                    payload["provenance"] = _graph_provenance(source)
+                    config, chart_source = _build_chart_template(
+                        arguments, payload, ctx.prior_tool_results
+                    )
+                    if chart_source:
+                        payload["config"] = config
+                        payload["source"] = chart_source
                     await _emit(ctx.event_bus, "graph", payload)
             except (json.JSONDecodeError, TypeError):
                 pass
@@ -874,15 +879,15 @@ def _build_chat_model(
     model_id: str, *, api_key: str, reasoning_effort: str, max_tokens: int, local_llm_config: dict | None = None, model_specs: dict[str, ModelSpec] | None = None
 ) -> BaseChatModel:
     if model_id == LOCAL_MODEL_ID:
-        cfg = local_llm_config or {}
-        if not cfg.get("enabled") or not cfg.get("base_url"):
+        config = local_llm_config or {}
+        if not config.get("enabled") or not config.get("base_url"):
             raise LocalLLMError(
                 "local-llm is not enabled; enable it via company settings to route to the local endpoint."
             )
-        base_url = str(cfg.get("base_url", "http://localhost:11434")).rstrip("/") + "/v1"
+        base_url = str(config.get("base_url", "http://localhost:11434")).rstrip("/") + "/v1"
         return ChatOpenAI(
-            api_key=cfg.get("api_key") or "local",
-            model=cfg.get("model_name") or "llama3",
+            api_key=config.get("api_key") or "local",
+            model=config.get("model_name") or "llama3",
             base_url=base_url,
             temperature=0.3,
             timeout=60.0,
@@ -1182,6 +1187,10 @@ def _graph_provenance(source: dict | None) -> dict | None:
     base = _deepest_sql(prov)
     expression = prov.get("expression")
 
+    tables = prov.get("tables") or (base or {}).get("tables") or []
+    if not tables and (base or {}).get("collection"):
+        tables = [base["collection"]]
+
     if expression is not None and base is not None:
         source_type = "sql+math"
     elif expression is not None:
@@ -1197,9 +1206,91 @@ def _graph_provenance(source: dict | None) -> dict | None:
 
     return {
         "tent_id": (prov.get("tent_id") or (base or {}).get("tent_id")),
-        "tables": (prov.get("tables") or (base or {}).get("tables") or []),
+        "tables": tables,
         "columns": prov.get("columns") or [],
         "source_type": source_type,
         "source_query": (base or {}).get("sql"),
         "source_expression": expression,
     }
+
+
+def _graph_sources_provenance(prior_results: list[dict], indices: list[int]) -> dict | None:
+    """Per-source provenance for a chart emitted to the frontend.
+
+    One entry per resolved source: the connected tent's display name (label)
+    and the tables/collection + columns the chart was built from. Always uses
+    the ``sources`` shape so the frontend caption labels every source the same
+    way (single- or multi-tent charts).
+    """
+    entries: list[dict] = []
+    for idx in indices:
+        prior = prior_results[idx] if 0 <= idx < len(prior_results) else None
+        info = _graph_provenance(prior)
+        if not info:
+            continue
+        prov = (prior or {}).get("provenance") or {}
+        entries.append({
+            "label": prov.get("source_label"),
+            "tables": info.get("tables") or [],
+            "columns": info.get("columns") or [],
+        })
+    if not entries:
+        return None
+    return {"sources": entries}
+
+
+def _build_chart_template(arguments: dict, payload: dict, prior_results: list[dict]):
+    """Build the re-materialization template for an emitted chart payload.
+
+    Returns (config, source):
+      config — the execute_graph kwargs used to build the chart (minus the
+               source-index args, which are stored as ``source_indices`` relative
+               to the flattened ``source``), plus the as-built axis_labels and
+               options.
+      source — order-preserving grouped list ``[{tent_id, queries: [...]}]`` of
+                every source the chart was actually built from (resolved_source_*,
+                NOT the model's raw index — execute_graph may fall back to a
+                later columns-matching result). Empty when any source is not a
+                re-runnable query result (derived/live data), in which case the
+                chart is not persisted.
+
+    On materialize, ``source`` is flattened group→query order and the queries
+    re-run; ``source_indices`` stays valid because the flatten order is the
+    same order the sources were resolved in here.
+    """
+    resolved = payload.get("resolved_source_indices")
+    if not isinstance(resolved, list) or not resolved:
+        single = payload.get("resolved_source_index")
+        resolved = [single] if isinstance(single, int) else []
+
+    entries: list[dict] = []
+    for idx in resolved:
+        prior = prior_results[idx] if 0 <= idx < len(prior_results) else None
+        info = _graph_provenance(prior)
+        if not info or info.get("source_type") not in ("sql", "mongo"):
+            return None, []
+        tent_id = info.get("tent_id")
+        query = info.get("source_query")
+        if tent_id is None or not query:
+            return None, []
+        entries.append({"tent_id": tent_id, "query": query})
+
+    if not entries:
+        return None, []
+
+    grouped: list[dict] = []
+    for entry in entries:
+        if grouped and grouped[-1]["tent_id"] == entry["tent_id"]:
+            grouped[-1]["queries"].append(entry["query"])
+        else:
+            grouped.append({"tent_id": entry["tent_id"], "queries": [entry["query"]]})
+
+    config = {
+        k: v
+        for k, v in arguments.items()
+        if k not in ("source_query_index", "source_query_indices")
+    }
+    config["source_indices"] = list(range(len(entries)))
+    config["axis_labels"] = payload.get("axis_labels") or {}
+    config["options"] = payload.get("options") or {}
+    return config, grouped

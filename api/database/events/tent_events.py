@@ -1,24 +1,25 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import desc, func
-from typing import Union, Optional, List, Dict
-from pydantic import BaseModel
-from datetime import datetime, timezone
 import os
-import sentry_sdk
+from datetime import datetime, timezone
 
-from ..models import TentDatabase, Company
-from ...utils.modify_helpers import get_current_snapshot
-from .modify_events import ModificationCRUD
-from ...constants import TableName, ActionType, DatabaseType, UserRole, TentStatus
+import sentry_sdk
+from pydantic import BaseModel
+from sqlalchemy import desc, func
+from sqlalchemy.orm import Session
+
+from backend.data_mining.path_guard import db_path_error
+from backend.services.tenant_manager import MultiTenantDBManager
+from backend.utils.encryption import decrypt_config, encrypt_config
+from backend.utils.logger import logging
+
+from ...config import get_tent_root
+from ...constants import ActionType, DatabaseType, TableName, TentStatus, UserRole
 from ...plans import get_plan_limits
+from ...tasks.tent_conversion import sanitize_identifier
 from ...utils import to_dict
 from ...utils.data_upload import UPLOAD_DB_TYPES
-from ...config import settings, get_tent_root
-from ...tasks.tent_conversion import sanitize_identifier
-from backend.utils.encryption import encrypt_config, decrypt_config
-from backend.services.tenant_manager import MultiTenantDBManager
-from backend.data_mining.path_guard import db_path_error
-from backend.utils.logger import logging
+from ...utils.modify_helpers import get_current_snapshot
+from ..models import TentDatabase
+from .modify_events import ModificationCRUD
 
 logger = logging.getLogger("sfa.tent_events")
 
@@ -26,7 +27,7 @@ logger = logging.getLogger("sfa.tent_events")
 class TentCRUD:
     @staticmethod
     async def create(
-        db: Session, tent_data: Union[dict, BaseModel], actor_id
+        db: Session, tent_data: dict | BaseModel, actor_id
     ) -> TentDatabase:
         from .company_events import CompanyCRUD  # Lazy Import
         from .user_events import UserCRUD  # Lazy Import
@@ -67,7 +68,7 @@ class TentCRUD:
                     "Unauthorized access attempt in TentCRUD (actor=%s, company=%s)",
                     actor_id, company_id,
                 )
-                return 0
+                raise PermissionError("Unauthorized: user is not an admin of this company.")
 
         # CSV uploads are converted into a durable SQLite database named after
         # the CSV. The tent row is created immediately with db_status
@@ -135,6 +136,9 @@ class TentCRUD:
 
             new_tent.cached_schema = res_data
             new_tent.is_connected = True
+            # A database with no tables is added but stays inactive — it cannot
+            # be used (activation is blocked) until it has data.
+            new_tent.is_active = incoming_table_count > 0
             new_tent.last_synced = datetime.now(timezone.utc)
 
         if company:
@@ -163,57 +167,34 @@ class TentCRUD:
         return new_tent
 
     @staticmethod
-    def get_by_id(db: Session, db_id: int) -> Optional[TentDatabase]:
+    def get_by_id(db: Session, db_id: int) -> TentDatabase | None:
         return db.query(TentDatabase).filter(TentDatabase.db_id == db_id).first()
+
+    @staticmethod
+    def table_count(tent: TentDatabase | None) -> int:
+        """Number of tables in a tent's cached schema (0 if unknown/empty)."""
+        if tent is None:
+            return 0
+        raw = tent.cached_schema or {}
+        data = raw.get("data") if isinstance(raw, dict) and "data" in raw else raw
+        if not isinstance(data, dict):
+            return 0
+        try:
+            return max(0, int(data.get("total_tables") or 0))
+        except (TypeError, ValueError):
+            return 0
 
     @staticmethod
     def get_tents_by_company(
         db: Session,
         company_id: int,
-    ) -> List[TentDatabase]:
+    ) -> list[TentDatabase]:
         return (
             db.query(TentDatabase)
             .filter(TentDatabase.company_id == company_id)
             .order_by(desc(TentDatabase.db_created_at))
             .all()
         )
-
-    @staticmethod
-    def get_tables_schema(
-        db: Session, company_id: int, selected_tent_ids: List[int]
-    ) -> Dict[int, Dict[str, List[str]]]:
-
-        if isinstance(selected_tent_ids, int):
-            selected_tent_ids = [selected_tent_ids]
-
-        tables_dict = {}
-
-        tent_data = (
-            db.query(TentDatabase)
-            .filter(
-                TentDatabase.company_id == company_id,
-                TentDatabase.db_id.in_(selected_tent_ids),
-                TentDatabase.is_active == True,
-            )
-            .all()
-        )
-
-        for tent in tent_data:
-            schema_data = tent.cached_schema or {}
-            tables_metadata = schema_data.get("tables", {})
-
-            simplified_tables = {
-                table_name: meta.get("columns", [])
-                for table_name, meta in tables_metadata.items()
-            }
-
-            tables_dict[tent.db_id] = simplified_tables
-
-        return tables_dict
-
-    @staticmethod
-    def get_by_name(db: Session, db_name: str):
-        return db.query(TentDatabase).filter(TentDatabase.db_name == db_name).first()
 
     @staticmethod
     def get_by_name_and_company(db: Session, db_name: str, company_id: int):
@@ -233,8 +214,8 @@ class TentCRUD:
 
     @staticmethod
     def update(
-        db: Session, db_id: int, updated_data: Union[dict, BaseModel], actor_id
-    ) -> Optional[TentDatabase]:
+        db: Session, db_id: int, updated_data: dict | BaseModel, actor_id
+    ) -> TentDatabase | None:
         tent_record = TentCRUD.get_by_id(db, db_id)
         if tent_record:
             snapshot_before_update = get_current_snapshot(tent_record)
@@ -254,8 +235,14 @@ class TentCRUD:
                 actor_id,
                 snapshot_before_update,
             )
-            db.commit()
-            db.refresh(tent_record)
+            try:
+                db.commit()
+                db.refresh(tent_record)
+            except Exception as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("TentCRUD.update failed (db_id=%s): %s", db_id, e)
+                raise
         return tent_record
 
     @staticmethod
@@ -263,7 +250,10 @@ class TentCRUD:
         from .company_events import CompanyCRUD  # Lazy Import
 
         tent_record = TentCRUD.get_by_id(db, db_id)
-        if tent_record:
+        if not tent_record:
+            return False
+
+        try:
             if tent_record.company_id:
                 company = CompanyCRUD.get_by_id(db, tent_record.company_id)
                 if company:
@@ -277,6 +267,16 @@ class TentCRUD:
                     if tent_record.db_type in UPLOAD_DB_TYPES:
                         size_to_remove = old_schema_data.get("total_size_mb", 0.0)
                         company.total_storage_mb = max(0.0, company.total_storage_mb - size_to_remove)
+
+                    settings = company.settings if isinstance(company.settings, dict) else {}
+                    changed = False
+                    for key in ("graph_config_1", "graph_config_2"):
+                        cfg = settings.get(key)
+                        if isinstance(cfg, dict) and cfg.get("tent_id") == db_id:
+                            settings[key] = {}
+                            changed = True
+                    if changed:
+                        company.settings = settings
 
                     ModificationCRUD.record_modification(
                         db,
@@ -303,7 +303,11 @@ class TentCRUD:
             db.delete(tent_record)
             db.commit()
             return True
-        return False
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("TentCRUD.delete failed (db_id=%s): %s", db_id, e)
+            raise
 
     @staticmethod
     def _delete_uploaded_file(tent_record: TentDatabase) -> None:
@@ -337,7 +341,7 @@ class TentCRUD:
                 )
 
     @staticmethod
-    def _get_encrypt_config(data: dict, company_id: Optional[int] = None):
+    def _get_encrypt_config(data: dict, company_id: int | None = None):
         if data.get("connection_config"):
             db_type = data.get("db_type")
             path = data["connection_config"].get("PATH") or data["connection_config"].get("path")

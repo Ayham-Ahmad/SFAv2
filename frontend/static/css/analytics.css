@@ -494,6 +494,16 @@
     overflow: hidden;
 }
 
+/* Fully collapsed graphs panel: keep the splitter (6px) at the right edge so
+   the user can always drag it back open. */
+.analytics-layout.graphs-collapsed .chat-panel {
+    flex-basis: calc(100% - 6px);
+}
+
+.analytics-layout.graphs-collapsed .graphs-panel {
+    flex-basis: 0;
+}
+
 .chat-header,
 .graphs-header {
     display: flex;
@@ -897,6 +907,45 @@
     color: var(--negative);
 }
 
+/* ── RTL support ──────────────────────────────────────────────────────── */
+
+.answer-block-rtl {
+    border-left: 1px solid var(--border-default);
+    border-right: 3px solid var(--accent-primary);
+    text-align: right;
+}
+
+.answer-block-rtl table {
+    direction: rtl;
+}
+
+.answer-block-rtl th,
+.answer-block-rtl td {
+    text-align: right;
+}
+
+.answer-block-rtl ul,
+.answer-block-rtl ol {
+    direction: rtl;
+    padding-right: 20px;
+    padding-left: 0;
+}
+
+.answer-block-rtl .citation-item {
+    border-left: none;
+    border-right: 2px solid var(--negative);
+}
+
+.msg-user-rtl {
+    text-align: right;
+    direction: rtl;
+}
+
+.msg-user-rtl .msg-prefix {
+    margin-left: 4px;
+    margin-right: 0;
+}
+
 .meta-footer {
     font-size: 11px;
     color: var(--text-muted);
@@ -1010,6 +1059,8 @@
     resize: none;
     max-height: 120px;
     padding: 2px 0;
+    direction: auto;
+    unicode-bidi: plaintext;
 }
 
 .chat-input-wrapper textarea::placeholder {
@@ -1155,9 +1206,17 @@
 .graph-card-title-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 6px;
     margin-bottom: 12px;
+}
+
+.graph-card-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 8px;
 }
 
 .graph-card-title {
@@ -1170,42 +1229,166 @@
     white-space: nowrap;
 }
 
+/* Graph card action buttons — icon-only, matching the tables' action buttons. */
+.graph-card-live-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.graph-card-live,
+.graph-card-refresh,
 .graph-card-delete {
     flex-shrink: 0;
-    width: 20px;
-    height: 20px;
-    line-height: 18px;
-    text-align: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
     padding: 0;
-    border: 1px solid var(--border-default);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    line-height: 1;
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
     cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+}
+
+.graph-card-live {
+    color: var(--accent-primary);
+}
+
+.graph-card-live:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+    background-color: var(--accent-subtle);
+}
+
+.graph-card-live.active {
+    background: var(--accent-primary);
+    color: var(--bg-surface);
+    border-color: var(--accent-primary);
+}
+
+.graph-card-refresh {
+    color: var(--text-primary);
+}
+
+.graph-card-refresh:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+}
+
+.graph-card-refresh.refreshing {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.graph-card-refresh.refreshing .graph-card-refresh-icon {
+    display: inline-block;
+    animation: graphCardRefreshSpin 0.8s linear infinite;
+}
+
+.graph-card-delete {
+    color: var(--text-muted);
 }
 
 .graph-card-delete:hover {
-    color: var(--negative);
     border-color: var(--negative);
+    color: var(--bg-surface);
+    background-color: var(--negative);
 }
 
 .graph-card-new {
     flex-shrink: 0;
     font-size: 10px;
     font-weight: 700;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     line-height: 1;
-    color: #fff;
-    background: var(--accent-primary);
-    border: none;
-    border-radius: 999px;
-    padding: 4px 8px;
+    color: var(--text-primary);
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 3px 6px;
     cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background-color 0.2s;
 }
 
 .graph-card-new:hover {
-    filter: brightness(1.15);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+}
+
+.graph-card-live-interval-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 84px;
+    height: 28px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 0 6px;
+    background: none;
+    transition: border-color 0.2s;
+}
+
+.graph-card-live-interval-wrap:focus-within {
+    border-color: var(--accent-primary);
+}
+
+.graph-card-live-interval {
+    flex: none;
+    width: 44px !important;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 28px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    line-height: 28px !important;
+    text-align: center;
+    color: var(--text-primary) !important;
+    background: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    outline: none;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.graph-card-live-interval:focus {
+    background: none !important;
+    color: var(--text-primary) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    outline: none;
+}
+
+.graph-card-live-interval::-webkit-outer-spin-button,
+.graph-card-live-interval::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.graph-card-live-interval-unit {
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--text-muted);
+}
+
+@keyframes graphCardRefreshSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
 }
 
 .graph-card-flash {
@@ -1221,18 +1404,80 @@
     }
 }
 
+.graph-card-error {
+    font-size: 12px;
+    color: var(--negative);
+    padding: 8px 0;
+}
+
 .graph-card canvas {
     width: 100% !important;
     max-height: 280px;
 }
 
 .graph-card-source {
+    position: relative;
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px dashed var(--border-default);
     font-size: 11px;
     line-height: 1.5;
     color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.graph-card-source-labels {
+    cursor: default;
+}
+
+.graph-card-source-tooltip {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 60;
+    max-width: 320px;
+    min-width: 180px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--tooltip-border);
+    background: var(--tooltip-bg);
+    color: var(--tooltip-color);
+    box-shadow: 0 4px 12px var(--tooltip-shadow);
+    font-size: 10px;
+    line-height: 1.35;
+    text-align: left;
+    word-break: break-word;
+    pointer-events: none;
+}
+
+.graph-card-source:hover .graph-card-source-tooltip {
+    display: block;
+}
+
+.graph-card-source-tooltip-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+}
+
+.graph-card-source-tooltip-table th {
+    font-weight: 600;
+    text-align: left;
+    padding: 1px 8px 3px 0;
+    font-size: 10px;
+    opacity: 0.75;
+}
+
+.graph-card-source-tooltip-table td {
+    padding: 1px 8px 1px 0;
+    font-size: 10px;
+    vertical-align: top;
+}
+
+.graph-card-source-tooltip-table td:last-child,
+.graph-card-source-tooltip-table th:last-child {
+    padding-right: 0;
     word-break: break-word;
 }
 

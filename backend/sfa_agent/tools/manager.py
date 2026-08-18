@@ -155,6 +155,7 @@ class ToolsManager:
                 "tent_id": tent_id,
                 "sql": sql,
                 "columns": r.get("columns", []),
+                "source_label": tent_schema.get("db_name") if isinstance(tent_schema, dict) else None,
             }
             if "collection" in r:
                 # MongoDB result: provenance carries the collection instead of

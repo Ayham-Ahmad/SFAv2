@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from backend.utils.logger import logging
 
 from ...constants import ActionType, TableName, UserRole
-from ...plans import company_over_limits
+from ...plans import company_over_limits, plan_status
 from ...utils import to_dict
 from ...utils.data_upload import UPLOAD_DB_TYPES
 from ...utils.db_types import utcnow
@@ -15,6 +15,7 @@ from ...utils.modify_helpers import get_current_snapshot
 from ...utils.settings_helpers import _merge_settings
 from ..models import Company, TentDatabase, User
 from .modify_events import ModificationCRUD
+from .system_notification_events import SystemNotificationCRUD
 
 logger = logging.getLogger("sfa.company_events")
 
@@ -83,8 +84,8 @@ class CompanyCRUD:
         )
 
     @staticmethod
-    def sync_plan_grace(db: Session, company) -> bool:
-        """just a function to check the it the company exceeded the limit so it can start the grace counter"""
+    def sync_plan_grace(db: Session, company):
+        """just a function to check if the company exceeded the limit so it can start the grace counter"""
         before = company.plan_grace_started_at
         if company_over_limits(company):
             if company.plan_grace_started_at is None:
@@ -96,13 +97,20 @@ class CompanyCRUD:
             try:
                 db.commit()
                 db.refresh(company)
-                return True
             except SQLAlchemyError as e:
                 db.rollback()
                 sentry_sdk.capture_exception(e)
                 logger.error("Error completing interaction: %s", e)
-                return False
-        return False
+
+    @staticmethod
+    def plan_gate(db: Session, company: Company) -> dict:
+        "just a function which run when the plan change to check the limit exceeded, get the message, and notify the user"
+        CompanyCRUD.sync_plan_grace(db, company)
+        status = plan_status(company)
+        SystemNotificationCRUD.notify_plan_grace_warning(
+            db, company, CompanyCRUD.get_managers_ids(db, company.company_id), status
+        )
+        return status
 
     @staticmethod
     def update(
@@ -194,20 +202,20 @@ class CompanyCRUD:
             UserCRUD.delete(db, user.user_id, actor_id)
 
     @staticmethod
-    def _delete_all_company_tents(db: Session, company_id: int, actor_id: int):
+    async def _delete_all_company_tents(db: Session, company_id: int, actor_id: int):
         from .tent_events import TentCRUD  # Lazy Import
 
         tents = db.query(TentDatabase).filter(TentDatabase.company_id == company_id).all()
         for tent in tents:
-            TentCRUD.delete(db, tent.db_id, actor_id)
+            await TentCRUD.delete(db, tent.db_id, actor_id)
 
     @staticmethod
-    def delete(db: Session, company_id: int, actor_id) -> bool:
+    async def delete(db: Session, company_id: int, actor_id) -> bool:
         company_record = CompanyCRUD.get_by_id(db, company_id)
         if company_record:
             try:
                 CompanyCRUD._delete_all_company_managers(db, company_id, actor_id)
-                CompanyCRUD._delete_all_company_tents(db, company_id, actor_id)
+                await CompanyCRUD._delete_all_company_tents(db, company_id, actor_id)
 
                 ModificationCRUD.record_modification(
                     db,

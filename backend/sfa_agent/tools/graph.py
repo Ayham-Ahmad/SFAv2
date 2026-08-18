@@ -34,12 +34,92 @@ _COMPARISON_RE = re.compile(
 )
 
 
+def _is_query_source(prov) -> bool:
+    """True if a prior result's provenance points at a directly chartable,
+    re-runnable query result (run_sql against a connected database).
+
+    Pinned-graph priors carry no provenance at all and stay allowed. Derived
+    results (calculate / financial_ratios / live market & financials data)
+    carry provenance without tent_id+sql, so they are not re-runnable and are
+    rejected — a chart built from them could never be re-materialized from the
+    source query.
+    """
+    if not prov:
+        return True
+    if isinstance(prov, list):
+        prov = prov[0] if prov else None
+    if not isinstance(prov, dict):
+        return True
+    return prov.get("tent_id") is not None and prov.get("sql") is not None
+
+
+def _derived_source_error() -> dict:
+    """The corrective error for make_chart called on a derived (non-query) result."""
+    return {
+        "error": (
+            "Cannot chart this result: make_chart builds charts from raw "
+            "run_sql query results only, and this source is a derived result "
+            "(calculate / financial_ratios / live market or financials data). "
+            "Re-call make_chart with source_query_index pointing at the run_sql "
+            "result directly, or re-run the query first."
+        )
+    }
+
+
+def _flatten_mongo_rows(prior_results: list[dict]) -> list[dict]:
+    """Promote nested ``_id`` group keys (Mongo aggregates) to top-level fields.
+
+    A Mongo ``$group`` pipeline returns rows shaped like ``{"_id": {"year":
+    2023, "month": 12}, "revenue": ...}`` — the grouped keys are buried under
+    ``_id``, so the result exposes columns ``['_id', 'revenue']`` instead of
+    ``['year', 'month', 'revenue']``. Charts that name those keys via
+    x_columns/y_column can never resolve them (the "cannot resolve to distinct
+    prior results with columns [...]" error). Flatten each row's ``_id`` dict
+    into the row itself so chart engines see the grouped keys as real columns.
+    Returns a new list; rows without a dict ``_id`` pass through untouched.
+    """
+    flattened: list[dict] = []
+    for prior in prior_results:
+        if not prior or "error" in prior:
+            flattened.append(prior)
+            continue
+        raw = prior.get("data") or []
+        changed = False
+        rows: list[dict] = []
+        for row in raw:
+            if isinstance(row, dict) and isinstance(row.get("_id"), dict):
+                merged = dict(row)
+                nested = merged.pop("_id")
+                for key, value in nested.items():
+                    if key not in merged:
+                        merged[key] = value
+                rows.append(merged)
+                changed = True
+            else:
+                rows.append(row)
+        if not changed:
+            flattened.append(prior)
+            continue
+        columns = list(prior.get("columns") or [])
+        if "_id" in columns:
+            columns = [c for c in columns if c != "_id"]
+        for key in raw[0]["_id"].keys():
+            if key not in columns:
+                columns.append(key)
+        entry = dict(prior)
+        entry["data"] = rows
+        entry["columns"] = columns
+        flattened.append(entry)
+    return flattened
+
+
 def _source_identity(prior: dict | None) -> str | None:
     """Human-readable identity of a source result (e.g. "AAPL") when it has one.
 
     Market/financials results carry ticker/source at the top level and inside
-    their provenance dict; plain SQL results have neither. Returns None when the
-    source is anonymous (the caller falls back to "source <index>").
+    their provenance dict; plain SQL results carry the connected tent's display
+    name as ``source_label`` in their provenance. Returns None when the source
+    is anonymous (the caller falls back to "source <index>").
     """
     if not prior:
         return None
@@ -48,7 +128,8 @@ def _source_identity(prior: dict | None) -> str | None:
         value = prior.get(key) or prov.get(key)
         if value:
             return str(value)
-    return None
+    label = prov.get("source_label")
+    return str(label) if label else None
 
 
 def _series_label(identity: str | None, column: str) -> str:
@@ -118,7 +199,13 @@ def _merge_sources(
     result with the chart's columns, an actionable error lists the available
     indices instead of silently charting.
 
-    Returns (None, error) when any source is unresolvable or empty.
+    Returns ((labels, datasets, axis_labels), resolved_indices, None) on success
+    where resolved_indices lists the ACTUAL prior-result positions each requested
+    index resolved to (after _resolve_prior's column-match fallback), or
+    (None, None, error) when any source is unresolvable or empty. Callers must
+    report resolved_indices (not the raw ``indices``) so persisted provenance /
+    re-materialization source queries point at the results the chart was really
+    built from.
     """
     sources: list[tuple[int, dict]] = []
     claimed: set[int] = set()
@@ -130,7 +217,7 @@ def _merge_sources(
                 for j, p2 in enumerate(prior_results)
                 if "error" not in p2 and j not in claimed
             ) or "none"
-            return None, (
+            return None, None, (
                 f"Cannot chart: source_query_indices {indices} could not be resolved to "
                 f"distinct prior results with columns {required_columns}. Index {i} "
                 f"points at a failed or empty result, a result missing those columns, or "
@@ -181,7 +268,7 @@ def _merge_sources(
     if y2_set:
         axis_labels["y2"] = " | ".join(sorted(y2_set))
 
-    return (all_labels, datasets, axis_labels), None
+    return (all_labels, datasets, axis_labels), [resolved for resolved, _ in sources], None
 
 
 def _infer_value_format(column: str) -> str | None:
@@ -674,6 +761,12 @@ def execute_graph(
     if not prior_results:
         return {"error": "No prior results to chart from."}
 
+    # Mongo aggregation pipelines group into a nested ``_id`` dict. Promote its
+    # keys to real columns (e.g. year/month) so the column resolution below —
+    # _resolve_prior for single-source charts and _merge_sources for overlays —
+    # can match x_columns/y_column against them.
+    prior_results = _flatten_mongo_rows(prior_results)
+
     # Resolve the source result by column match: prefer the requested index,
     # but fall back to any earlier result that has the chart's columns (mirror
     # of execute_math's _resolve_prior). Without this, a model that passes the
@@ -725,6 +818,17 @@ def execute_graph(
                 "source_query_indices=[0, 1]."
             )
         }
+
+    # Charts must be built from raw query results only. Derived results
+    # (calculate / financial_ratios / live market & financials data) carry no
+    # re-runnable SQL, so a chart from them could never be re-materialized from
+    # the source query. Gate every resolved source — the primary (after the
+    # column-match fallback above) plus any comparison sources.
+    for idx in (multi or [prior_index]):
+        if 0 <= idx < len(prior_results) and not _is_query_source(
+            prior_results[idx].get("provenance")
+        ):
+            return _derived_source_error()
 
     # A chart whose title/description says "X vs Y" must show every side of the
     # comparison — never silently ship a single series (charts 118/119).
@@ -814,8 +918,9 @@ def execute_graph(
             }
         merge_out = None
         merge_err = None
+        merge_resolved: list[int] | None = None
         if len(multi) > 1 and chart_type in COMPARISON:
-            merge_out, merge_err = _merge_sources(
+            merge_out, merge_resolved, merge_err = _merge_sources(
                 prior_results,
                 multi,
                 required_columns,
@@ -828,7 +933,7 @@ def execute_graph(
             )
         if merge_out is not None:
             labels, datasets, axis_labels = merge_out
-            prior_index = multi[0]
+            prior_index = (merge_resolved or multi)[0]
         elif merge_err is not None:
             return {"error": merge_err}
         else:
@@ -1078,10 +1183,12 @@ def execute_graph(
         description = " · ".join(caption_parts) or f"{chart_type} chart"
 
     if merge_out is not None:
+        resolved_indices = merge_resolved or multi
         resolved_source_names = [
-            _source_identity(prior_results[r]) or f"source {r}" for r in multi
+            _source_identity(prior_results[r]) or f"source {r}" for r in resolved_indices
         ]
     else:
+        resolved_indices = [prior_index]
         resolved_source_names = [source_identity or f"source {prior_index}"]
 
     return {
@@ -1092,7 +1199,7 @@ def execute_graph(
         "datasets": datasets,
         "axis_labels": axis_labels,
         "options": options,
-        "resolved_source_index": prior_index,
-        "resolved_source_indices": (multi if merge_out is not None else [prior_index]),
+        "resolved_source_index": resolved_indices[0],
+        "resolved_source_indices": resolved_indices,
         "resolved_source_names": resolved_source_names,
     }

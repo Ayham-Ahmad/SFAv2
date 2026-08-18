@@ -56,6 +56,8 @@ function populateAll(data) {
     const llmCard = document.getElementById("local_llm_card");
     if (llmCard)
         llmCard.style.display = data.plan === "ultra" ? "" : "none";
+    const liveDefault = data.settings?.live_poll_seconds;
+    setInputValue("graph_live_poll_seconds", liveDefault ?? 15);
     const llm = data.settings?.local_llm_config;
     if (llm) {
         const cb = document.getElementById("llm_enabled");
@@ -131,6 +133,7 @@ function loadGraphForm(idx) {
     setInputValue("graph_bins", source.bins ?? "");
     setCheckValue("graph_horizontal", !!source.horizontal);
     setCheckValue("graph_stacked", !!source.stacked);
+    setInputValue("graph_live_interval", source.live_poll_seconds ?? "");
     populateGraphPickers(source);
     applyGraphFieldVisibility();
 }
@@ -233,6 +236,7 @@ function saveGraphDraft() {
         value_columns: getMultiSelectVals("graph_value_columns"),
         data_range_mode: getSelectVal("graph_range_mode"),
         data_range_limit: getNum("graph_range_limit"),
+        live_poll_seconds: getNum("graph_live_interval") || null,
     };
 }
 // ── Graph conditional fields ──────────────────────────────────────────────────
@@ -363,14 +367,18 @@ async function saveGraph() {
     }
     saveGraphDraft();
     const key = `graph_config_${activeGraphIndex}`;
+    const liveDefault = getNum("graph_live_poll_seconds") || null;
     const body = {
         settings: {
+            live_poll_seconds: liveDefault,
             [key]: graphDrafts[activeGraphIndex],
         },
     };
     const ok = await patchSettings(body);
     if (ok && companyData) {
-        companyData.settings[key] = { ...graphDrafts[activeGraphIndex] };
+        const settings = companyData.settings;
+        settings[key] = { ...graphDrafts[activeGraphIndex] };
+        settings.live_poll_seconds = liveDefault;
     }
 }
 async function saveLocalLLM() {

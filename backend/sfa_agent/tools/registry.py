@@ -221,6 +221,10 @@ GRAPH_TOOL = {
         "name": "make_chart",
         "description": (
             "Generate a chart from a previous run_sql result. "
+            "Derived metrics (ratio, margin, %, YoY change) must be computed in the "
+            "SQL query and the derived column charted — never chart a raw column "
+            "(e.g. net_income) while claiming a ratio/percentage. No calculate for "
+            "chart inputs.\n"
             "Always include a `description`: a 1-2 sentence non-technical caption "
             "a reader without SQL knowledge can understand (e.g. what the chart "
             "shows and the takeaway).\n"

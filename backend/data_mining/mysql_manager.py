@@ -36,6 +36,7 @@ class MySQLManager(BaseDataManager):
             "charset": self.charset,
             "connect_timeout": self.connect_timeout,
             "consume_results": True,
+            "autocommit": True,
         }
 
     def connect(self) -> bool:
@@ -71,10 +72,36 @@ class MySQLManager(BaseDataManager):
                 )
 
             db_info = self.conn.get_server_info()
+
+            total_tables = None
+            if self.database:
+                cursor = self.conn.cursor(dictionary=True, buffered=True)
+                cursor.execute(
+                    "SELECT COUNT(*) AS cnt FROM information_schema.tables "
+                    "WHERE table_schema = %s",
+                    (self.database,),
+                )
+                row = cursor.fetchone()
+                cursor.close()
+                total_tables = int(row["cnt"]) if row else 0
+                message = (
+                    f"Connected to MySQL Server version {db_info} — "
+                    f"{total_tables} table(s) in database '{self.database}'"
+                )
+            else:
+                message = (
+                    f"Connected to MySQL Server version {db_info} — "
+                    "no database selected"
+                )
+
             return create_response(
                 success=True,
-                message=f"Connected to MySQL Server version {db_info}",
-                data={"version": db_info},
+                message=message,
+                data={
+                    "version": db_info,
+                    "database": self.database or None,
+                    "total_tables": total_tables,
+                },
             )
         except Error as e:
             return create_response(

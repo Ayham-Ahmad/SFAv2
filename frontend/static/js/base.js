@@ -75,18 +75,28 @@ document.getElementById("logout_btn")?.addEventListener("click", async (e) => {
     sessionStorage.removeItem("sfa_plan_warning_dismissed_dashboard");
     window.location.href = "/login";
 });
+const TOAST_VISIBLE_MS = 5000;
+const TOAST_FADE_MS = 1600;
 export function showToast(message, type) {
-    const toast = document.getElementById("toast_notification");
-    const toastMessage = document.getElementById("toast_message");
-    if (toast && toastMessage) {
-        toastMessage.textContent = message;
-        toast.className = "toast";
-        toast.classList.add(type);
-        toast.classList.add("show");
-        setTimeout(() => {
-            toast.classList.remove("show");
-        }, 3000);
-    }
+    const container = document.getElementById("toast_container");
+    if (!container)
+        return;
+    // Each toast is its own element inside a bottom-right column: a new toast is
+    // appended at the bottom and the older ones sit above it.
+    const toast = document.createElement("div");
+    toast.className = `toast ${type}`;
+    const toastMessage = document.createElement("span");
+    toastMessage.textContent = message;
+    toast.appendChild(toastMessage);
+    container.appendChild(toast);
+    // Force a reflow so the entry fade transition actually runs.
+    toast.getBoundingClientRect();
+    toast.classList.add("show");
+    setTimeout(() => {
+        toast.classList.remove("show");
+        // Let the slow fade-out finish before removing the element.
+        setTimeout(() => toast.remove(), TOAST_FADE_MS + 50);
+    }, TOAST_VISIBLE_MS);
 }
 export function confirmDoubleAction(message, onConfirm, label = "Delete", doubleConfirm = true) {
     const modal = document.getElementById("global_confirm_modal");

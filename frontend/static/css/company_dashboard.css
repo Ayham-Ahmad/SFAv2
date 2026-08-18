@@ -51,6 +51,33 @@
     opacity: 1;
 }
 
+.dashboard-disconnect-warning {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--border-default);
+    border-left: 4px solid var(--negative);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--negative) 10%, var(--bg-surface));
+    color: var(--negative);
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.dashboard-disconnect-warning[hidden] {
+    display: none;
+}
+
+.dashboard-disconnect-warning-icon {
+    font-size: 14px;
+    flex-shrink: 0;
+}
+
+.dashboard-disconnect-warning-text {
+    flex: 1;
+}
+
 .dashboard-section {
     display: flex;
     flex-direction: column;
@@ -177,9 +204,17 @@
 .graph-card-title-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 6px;
     margin-bottom: 12px;
+}
+
+.graph-card-controls {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-bottom: 8px;
 }
 
 .graph-card-title {
@@ -192,24 +227,145 @@
     white-space: nowrap;
 }
 
+.graph-card-live-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.graph-card-live,
+.graph-card-refresh,
 .graph-card-delete {
     flex-shrink: 0;
-    width: 20px;
-    height: 20px;
-    line-height: 18px;
-    text-align: center;
+    box-sizing: border-box;
+    width: 28px;
+    height: 28px;
     padding: 0;
-    border: 1px solid var(--border-default);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    line-height: 1;
+    background: none;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
     cursor: pointer;
+    transition: border-color 0.2s, color 0.2s, background-color 0.2s;
+}
+
+.graph-card-live {
+    color: var(--accent-primary);
+}
+
+.graph-card-live:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+    background-color: var(--accent-subtle);
+}
+
+.graph-card-live.active {
+    background: var(--accent-primary);
+    color: var(--bg-surface);
+    border-color: var(--accent-primary);
+}
+
+.graph-card-refresh {
+    color: var(--text-primary);
+}
+
+.graph-card-refresh:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+}
+
+.graph-card-refresh.refreshing {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.graph-card-refresh.refreshing .graph-card-refresh-icon {
+    display: inline-block;
+    animation: graphCardRefreshSpin 0.8s linear infinite;
+}
+
+.graph-card-delete {
+    color: var(--text-muted);
 }
 
 .graph-card-delete:hover {
-    color: var(--negative);
     border-color: var(--negative);
+    color: var(--bg-surface);
+    background-color: var(--negative);
+}
+
+.graph-card-live-interval-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 84px;
+    height: 28px;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    padding: 0 6px;
+    background: none;
+    transition: border-color 0.2s;
+}
+
+.graph-card-live-interval-wrap:focus-within {
+    border-color: var(--accent-primary);
+}
+
+.graph-card-live-interval {
+    flex: none;
+    width: 44px !important;
+    min-width: 0;
+    box-sizing: border-box;
+    height: 28px !important;
+    font-size: 12px !important;
+    font-weight: 600;
+    line-height: 28px !important;
+    text-align: center;
+    color: var(--text-primary) !important;
+    background: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    outline: none;
+    padding: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.graph-card-live-interval:focus {
+    background: none !important;
+    color: var(--text-primary) !important;
+    border-color: transparent !important;
+    box-shadow: none !important;
+    outline: none;
+}
+
+.graph-card-live-interval::-webkit-outer-spin-button,
+.graph-card-live-interval::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.graph-card-live-interval-unit {
+    font-size: 8px;
+    font-weight: 600;
+    line-height: 1;
+    color: var(--text-muted);
+}
+
+@keyframes graphCardRefreshSpin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
 }
 
 .graph-card canvas {
@@ -218,12 +374,68 @@
 }
 
 .graph-card-source {
+    position: relative;
     margin-top: 10px;
     padding-top: 8px;
     border-top: 1px dashed var(--border-default);
     font-size: 11px;
     line-height: 1.5;
     color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.graph-card-source-labels {
+    cursor: default;
+}
+
+.graph-card-source-tooltip {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 0;
+    z-index: 60;
+    max-width: 320px;
+    min-width: 180px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--tooltip-border);
+    background: var(--tooltip-bg);
+    color: var(--tooltip-color);
+    box-shadow: 0 4px 12px var(--tooltip-shadow);
+    font-size: 10px;
+    line-height: 1.35;
+    text-align: left;
+    word-break: break-word;
+    pointer-events: none;
+}
+
+.graph-card-source:hover .graph-card-source-tooltip {
+    display: block;
+}
+
+.graph-card-source-tooltip-table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: auto;
+}
+
+.graph-card-source-tooltip-table th {
+    font-weight: 600;
+    text-align: left;
+    padding: 1px 8px 3px 0;
+    font-size: 10px;
+    opacity: 0.75;
+}
+
+.graph-card-source-tooltip-table td {
+    padding: 1px 8px 1px 0;
+    font-size: 10px;
+    vertical-align: top;
+}
+
+.graph-card-source-tooltip-table td:last-child,
+.graph-card-source-tooltip-table th:last-child {
+    padding-right: 0;
     word-break: break-word;
 }
 
@@ -242,6 +454,33 @@
     grid-template-columns: repeat(var(--graph-cols, 1), minmax(0, 1fr));
     gap: 16px;
     align-content: start;
+}
+
+/* Dense mode (4+ graphs per row): keep cards square by shrinking height with
+   width, and let the chart canvas fill the card instead of capping at 280px. */
+.graphs-container.graph-cols-dense {
+    gap: 8px;
+}
+
+.graphs-container.graph-cols-dense .graph-card {
+    display: flex;
+    flex-direction: column;
+    aspect-ratio: 1 / 1;
+    padding: 8px;
+}
+
+.graphs-container.graph-cols-dense .graph-card canvas {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+}
+
+/* Mini mode (6+ graphs per row): hide reading text so many live charts can be
+   watched at once — only the small control icons stay visible. */
+.graphs-container.graph-cols-mini .graph-card-title-row,
+.graphs-container.graph-cols-mini .graph-card-source,
+.graphs-container.graph-cols-mini .graph-card-live-interval-wrap {
+    display: none;
 }
 
 .graphs-empty {
@@ -319,6 +558,12 @@
 .graphs-col-btn.active {
     background: var(--accent-primary);
     color: var(--bg-surface);
+}
+
+.graph-card-error {
+    font-size: 12px;
+    color: var(--negative);
+    padding: 8px 0;
 }
 
 @media (max-width: 900px) {

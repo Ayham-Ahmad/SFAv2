@@ -11,7 +11,7 @@ from .companies import (
 
 from .tents import TentOut, TentCreate, TentUpdate
 
-from .interactions import ChatRequest, InteractionCreate, Performance, get_usage_metrics_dict, DashboardOut, ModelUsageOut, UsageBreakdownOut
+from .interactions import ChatRequest, InteractionCreate, Performance, DashboardOut, ModelUsageOut, UsageBreakdownOut
 
 from .model_configs import ModelConfigCreate, ModelConfigUpdate, ModelConfigOut
 
@@ -22,7 +22,7 @@ __all__ = [
     "CompanySettings", "CompanyTentSettings", "PlanLimits", "CompanyPlanUpdate", "OnboardRequest",
     "RegisterRequest", "RegisterResponse",
     "TentOut", "TentCreate", "TentUpdate",
-    "ChatRequest", "InteractionCreate", "Performance", "get_usage_metrics_dict",
+    "ChatRequest", "InteractionCreate", "Performance",
     "DashboardOut", "ModelUsageOut", "UsageBreakdownOut",
     "ModelConfigCreate", "ModelConfigUpdate", "ModelConfigOut",
 ]

@@ -634,11 +634,20 @@ function renderTents(tents: TentOut[]): void {
         btn.textContent = "⟳";
         btn.disabled = true;
         try {
-          await fetchJSON(`/api/tents/${id}/refresh-schema`, {
+          const res = await fetchJSON<{
+            data?: { empty?: boolean; message?: string };
+          }>(`/api/tents/${id}/refresh-schema`, {
             method: "POST",
             toastErrors: false,
           });
-          showToast("Schema refreshed successfully.", "success");
+          if (res?.data?.empty) {
+            showToast(
+              res.data.message || "Database is empty. Please add data and refresh the schema again.",
+              "error",
+            );
+          } else {
+            showToast("Schema refreshed successfully.", "success");
+          }
         } catch (e) {
           showToast((e as Error).message, "error");
         } finally {

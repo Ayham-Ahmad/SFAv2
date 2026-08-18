@@ -81,13 +81,10 @@ async def change_my_company_plan(
     """Self-service plan change from the admin billing page."""
     updated = CompanyCRUD.update(db, current_company.company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
     # A downgrade can leave the company over quota (usage was fine on the old
-    # plan). Start the 5-day grace clock and bell-notify right away; the block
-    # notification only fires once the grace period expires without the
-    # company fixing usage.
-    CompanyCRUD.sync_plan_grace(db, current_company)
-    SystemNotificationCRUD.notify_plan_grace_warning(
-        db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
-    )
+    # plan). Refresh the plan gate so the 5-day grace clock starts and managers
+    # get bell-notified right away; the block notification only fires once the
+    # grace period expires without the company fixing usage.
+    CompanyCRUD.plan_gate(db, current_company)
     SystemNotificationCRUD.notify_plan_over_limit(
         db, current_company, CompanyCRUD.get_managers_ids(db, current_company.company_id)
     )

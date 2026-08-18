@@ -1,7 +1,4 @@
-from datetime import datetime
-
 import sentry_sdk
-from fastapi import HTTPException
 from sqlalchemy import func
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -16,7 +13,7 @@ from ...utils.usage_helpers import (
     get_avg_positive_feedback,
     get_avg_response_time,
 )
-from ..models import ModelConfig, ModelUsageDaily
+from ..models import ModelUsageDaily
 from ..schemas.interactions import ModelUsageOut, UsageBreakdownOut
 from .model_events import ModelConfigCRUD
 
@@ -24,12 +21,6 @@ logger = logging.getLogger("sfa.model_usage_events")
 
 
 class ModelUsageDailyCRUD:
-
-    @staticmethod
-    def _resolve_config_record(db: Session, model_id: str) -> ModelConfig | None:
-        """Return the model configuration for ``model_id`` or ``None`` when the
-        model is not configured."""
-        return ModelConfigCRUD.get_by_model_id(db, model_id)
 
     @staticmethod
     def _upsert_row(db: Session, usage_date: str, model_id: str, **deltas) -> None:
@@ -72,8 +63,9 @@ class ModelUsageDailyCRUD:
             for raw_model_id, counts in model_usage.items():
                 if not isinstance(counts, dict):
                     continue
-                config = ModelUsageDailyCRUD._resolve_config_record(db, raw_model_id)
+                config = ModelConfigCRUD.get_by_model_id(db, raw_model_id)
                 if config is None:
+                    logger.warning("record_usage | no ModelConfig for model_id=%s", raw_model_id)
                     continue
                 prompt_tokens = int(counts.get("p_tokens", 0) or 0)
                 completion_tokens = int(counts.get("c_tokens", 0) or 0)
@@ -122,8 +114,9 @@ class ModelUsageDailyCRUD:
         usage_date = interaction.created_at.strftime("%Y-%m-%d")
         try:
             for raw_model_id in model_usage:
-                config = ModelUsageDailyCRUD._resolve_config_record(db, raw_model_id)
+                config = ModelConfigCRUD.get_by_model_id(db, raw_model_id)
                 if config is None:
+                    logger.warning("record_feedback | no ModelConfig for model_id=%s", raw_model_id)
                     continue
                 ModelUsageDailyCRUD._upsert_row(
                     db,
@@ -139,16 +132,6 @@ class ModelUsageDailyCRUD:
             logger.error("Error recording model feedback: %s", e)
 
     @staticmethod
-    def _validate_date(value: str, label: str) -> None:
-        try:
-            datetime.strptime(value, "%Y-%m-%d")  # noqa: DTZ007
-        except ValueError:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid {label}. Expected format YYYY-MM-DD.",
-            )
-
-    @staticmethod
     def _filtered_query(
         db: Session,
         model_id: str | None = None,
@@ -159,10 +142,8 @@ class ModelUsageDailyCRUD:
         if model_id:
             query = query.filter(ModelUsageDaily.model_id == model_id)
         if start_date:
-            ModelUsageDailyCRUD._validate_date(start_date, "start_date")
             query = query.filter(ModelUsageDaily.usage_date >= start_date)
         if end_date:
-            ModelUsageDailyCRUD._validate_date(end_date, "end_date")
             query = query.filter(ModelUsageDaily.usage_date <= end_date)
         return query
 
@@ -330,8 +311,6 @@ class ModelUsageDailyCRUD:
                 daily=usage_graph,
                 by_model=models_table,
             )
-        except HTTPException:
-            raise
         except Exception as e:
             sentry_sdk.capture_exception(e)
             raise

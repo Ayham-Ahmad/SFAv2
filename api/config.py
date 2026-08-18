@@ -23,7 +23,6 @@ class Settings(BaseSettings):
     CHART_ROW_LIMIT:            int   = 100000
     AGGREGATE_ROW_LIMIT:        int   = 500
     MAX_GRAPHS:                 int   = 1000
-    MIN_INTENT_CONTEXT:         int   = 512
     CONNECTION_TTL_MINUTES:     int   = 30
     MAX_CACHED_CONNECTIONS:     int   = 100
     CHAT_MESSAGE_MAX_LENGTH:    int   = 2000

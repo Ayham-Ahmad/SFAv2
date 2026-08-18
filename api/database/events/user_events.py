@@ -1,21 +1,25 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+import logging
 from datetime import datetime, timezone
-from typing import Union, Optional, List
-from pydantic import BaseModel
 
-from ..models import User
-from ...utils.modify_helpers import get_current_snapshot
-from .modify_events import ModificationCRUD
-from ...constants import TableName, ActionType, UserRole
+import sentry_sdk
+from pydantic import BaseModel
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from ...constants import ActionType, TableName, UserRole
 from ...plans import get_plan_limits
-from ...utils import to_dict
 from ...security import get_password_hash
+from ...utils import to_dict
+from ...utils.modify_helpers import get_current_snapshot
+from ..models import User
+from .modify_events import ModificationCRUD
+
+logger = logging.getLogger("sfa.user_events")
 
 
 class UserCRUD:
     @staticmethod
-    def create(db: Session, user_data: Union[dict, BaseModel], actor_id) -> User:
+    def create(db: Session, user_data: dict | BaseModel, actor_id) -> User:
         from .company_events import CompanyCRUD  # Lazy Import
 
         data = to_dict(user_data)
@@ -29,6 +33,7 @@ class UserCRUD:
             plain_password = data.pop("password")
             data["hashed_password"] = get_password_hash(plain_password)
 
+        company = None
         if data.get("company_id"):
             company = CompanyCRUD.get_by_id(db, data["company_id"])
             if company:
@@ -42,42 +47,46 @@ class UserCRUD:
         db.add(new_user)
         db.flush()
 
-        if new_user.company_id:
-            company = CompanyCRUD.get_by_id(db, new_user.company_id)
-            if company:
-                company_old_snapshot = get_current_snapshot(company)
-                company.managers_count += 1
-                ModificationCRUD.record_modification(
-                    db, TableName.COMPANIES, company.company_id,
-                    ActionType.UPDATE, actor_id, company_old_snapshot,
-                )
+        if company:
+            company_old_snapshot = get_current_snapshot(company)
+            company.managers_count += 1
+            ModificationCRUD.record_modification(
+                db, TableName.COMPANIES, company.company_id,
+                ActionType.UPDATE, actor_id, company_old_snapshot,
+            )
 
         ModificationCRUD.record_modification(
             db, TableName.USERS, new_user.user_id, ActionType.CREATE, actor_id, None
         )
 
-        db.commit()
-        db.refresh(new_user)
+        try:
+            db.commit()
+            db.refresh(new_user)
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("UserCRUD.create failed: %s", e)
+            raise
         return new_user
 
     @staticmethod
-    def get_by_id(db: Session, user_id: int) -> Optional[User]:
+    def get_by_id(db: Session, user_id: int) -> User | None:
         return db.query(User).filter(User.user_id == user_id).first()
 
     @staticmethod
-    def get_by_username(db: Session, username: str) -> Optional[User]:
+    def get_by_username(db: Session, username: str) -> User | None:
         return db.query(User).filter(User.username == username).first()
 
     @staticmethod
-    def get_by_email(db: Session, email: str) -> Optional[User]:
+    def get_by_email(db: Session, email: str) -> User | None:
         return db.query(User).filter(User.email == email).first()
 
     @staticmethod
-    def get_by_reset_token(db: Session, token: str) -> Optional[User]:
+    def get_by_reset_token(db: Session, token: str) -> User | None:
         return db.query(User).filter(User.reset_token == token).first()
 
     @staticmethod
-    def get_all(db: Session) -> List[User]:
+    def get_all(db: Session) -> list[User]:
         return (
             db.query(User)
             .order_by(User.user_id)
@@ -93,7 +102,7 @@ class UserCRUD:
         )
     
     @staticmethod
-    def get_all_by_company(db: Session, company_id: int) -> List[User]:
+    def get_all_by_company(db: Session, company_id: int) -> list[User]:
         return (
             db.query(User)
             .filter(User.company_id == company_id)
@@ -102,46 +111,57 @@ class UserCRUD:
         )
 
     @staticmethod
-    def get_admins(db: Session) -> List[User]:
-        return (
-            db.query(User)
-            .filter(User.role == UserRole.ADMIN)
-            .order_by(User.user_id)
-            .all()
-        )
-
-    @staticmethod
-    def get_admin_by_company_id(db: Session, company_id: int) -> User:
-        return db.query(User).filter(User.company_id == company_id).first()
-
-    @staticmethod
     def update_last_login(db: Session, user: User):
         user.last_login = datetime.now(timezone.utc)
-        db.commit()
-        db.refresh(user)
+        try:
+            db.commit()
+            db.refresh(user)
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("UserCRUD.update_last_login failed (user_id=%s): %s", user.user_id, e)
+            raise
 
     @staticmethod
-    def mark_chat_cleared(db: Session, user_id: int) -> Optional[User]:
+    def mark_chat_cleared(db: Session, user_id: int) -> User | None:
         user = UserCRUD.get_by_id(db, user_id)
         if user:
             user.chat_cleared_at = datetime.now(timezone.utc)
-            db.commit()
-            db.refresh(user)
+            try:
+                db.commit()
+                db.refresh(user)
+            except Exception as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("UserCRUD.mark_chat_cleared failed (user_id=%s): %s", user_id, e)
+                raise
         return user
 
     @staticmethod
     def set_password_reset_token(db: Session, user: User, token: str, expire: datetime):
         user.reset_token = token
         user.reset_token_expires = expire
-        db.commit()
-        db.refresh(user)
+        try:
+            db.commit()
+            db.refresh(user)
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("UserCRUD.set_password_reset_token failed (user_id=%s): %s", user.user_id, e)
+            raise
         return user
 
     @staticmethod
     def clear_reset_token(db: Session, user: User):
         user.reset_token         = None
         user.reset_token_expires = None
-        db.commit()
+        try:
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("UserCRUD.clear_reset_token failed (user_id=%s): %s", user.user_id, e)
+            raise
 
     @staticmethod
     def is_reset_token_valid(user: User, token: str) -> bool:
@@ -154,7 +174,7 @@ class UserCRUD:
         return True
 
     @staticmethod
-    def update(db: Session, user_id: int, updated_data: Union[dict, BaseModel], actor_id) -> Optional[User]:
+    def update(db: Session, user_id: int, updated_data: dict | BaseModel, actor_id) -> User | None:
         user_record = UserCRUD.get_by_id(db, user_id)
         if user_record:
             snapshot_before_update = get_current_snapshot(user_record)
@@ -172,8 +192,14 @@ class UserCRUD:
                 ActionType.UPDATE, actor_id, snapshot_before_update,
             )
 
-            db.commit()
-            db.refresh(user_record)
+            try:
+                db.commit()
+                db.refresh(user_record)
+            except Exception as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("UserCRUD.update failed (user_id=%s): %s", user_id, e)
+                raise
         return user_record
 
     @staticmethod
@@ -182,7 +208,10 @@ class UserCRUD:
         from .graphs_events import GraphsCRUD  # Lazy Import
 
         user_record = UserCRUD.get_by_id(db, user_id)
-        if user_record:
+        if not user_record:
+            return False
+
+        try:
             last_snapshot_before_delete = get_current_snapshot(user_record)
 
             if user_record.company_id:
@@ -204,4 +233,8 @@ class UserCRUD:
             db.delete(user_record)
             db.commit()
             return True
-        return False
+        except Exception as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("UserCRUD.delete failed (user_id=%s): %s", user_id, e)
+            raise

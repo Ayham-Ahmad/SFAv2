@@ -1,6 +1,6 @@
 from datetime import datetime
-from typing import Optional
-from pydantic import BaseModel, Field
+
+from pydantic import Field
 
 from .base import BaseSchema
 
@@ -15,7 +15,7 @@ class ModelConfigCreate(BaseSchema):
     provider: str = Field(default="groq", max_length=50)
     input_price: float = Field(default=0.0, ge=0, le=MAX_INPUT_PRICE)
     output_price: float = Field(default=0.0, ge=0, le=MAX_OUTPUT_PRICE)
-    input_price_cache_hit: Optional[float] = Field(default=None, ge=0, le=MAX_INPUT_PRICE)
+    input_price_cache_hit: float | None = Field(default=None, ge=0, le=MAX_INPUT_PRICE)
     context_window: int = Field(default=0, ge=0, le=MAX_CONTEXT_WINDOW)
     plans: list = Field(default_factory=lambda: ["free", "pro", "ultra"])
     active: bool = True
@@ -24,16 +24,16 @@ class ModelConfigCreate(BaseSchema):
 
 
 class ModelConfigUpdate(BaseSchema):
-    display_name: Optional[str] = Field(None, min_length=1, max_length=200)
-    provider: Optional[str] = Field(None, max_length=50)
-    input_price: Optional[float] = Field(None, ge=0, le=MAX_INPUT_PRICE)
-    output_price: Optional[float] = Field(None, ge=0, le=MAX_OUTPUT_PRICE)
-    input_price_cache_hit: Optional[float] = Field(None, ge=0, le=MAX_INPUT_PRICE)
-    context_window: Optional[int] = Field(None, ge=0, le=MAX_CONTEXT_WINDOW)
-    plans: Optional[list] = None
-    active: Optional[bool] = None
-    role: Optional[str] = None
-    thinking_enabled: Optional[bool] = None
+    display_name: str | None = Field(None, min_length=1, max_length=200)
+    provider: str | None = Field(None, max_length=50)
+    input_price: float | None = Field(None, ge=0, le=MAX_INPUT_PRICE)
+    output_price: float | None = Field(None, ge=0, le=MAX_OUTPUT_PRICE)
+    input_price_cache_hit: float | None = Field(None, ge=0, le=MAX_INPUT_PRICE)
+    context_window: int | None = Field(None, ge=0, le=MAX_CONTEXT_WINDOW)
+    plans: list | None = None
+    active: bool | None = None
+    role: str | None = None
+    thinking_enabled: bool | None = None
 
 
 class ModelConfigOut(BaseSchema):
@@ -43,7 +43,7 @@ class ModelConfigOut(BaseSchema):
     provider: str
     input_price: float
     output_price: float
-    input_price_cache_hit: Optional[float] = None
+    input_price_cache_hit: float | None = None
     context_window: int
     plans: list
     active: bool

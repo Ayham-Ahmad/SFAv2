@@ -15,6 +15,11 @@
             data-tooltip="Dismiss this warning for this session" aria-label="Dismiss plan warning">&#x2715;</button>
     </div>
 
+    <div class="dashboard-disconnect-warning" id="dashboard_disconnect_warning" hidden>
+        <span class="dashboard-disconnect-warning-icon" aria-hidden="true">&#9888;</span>
+        <span class="dashboard-disconnect-warning-text" id="dashboard_disconnect_warning_text"></span>
+    </div>
+
     <section class="dashboard-section">
         <div class="dashboard-section-header">
             <span class="dashboard-section-title">Pinned Graphs</span>
@@ -37,7 +42,10 @@
                     <button class="graphs-col-btn" data-cols="2" title="2 per row">2</button>
                     <button class="graphs-col-btn" data-cols="3" title="3 per row">3</button>
                     <button class="graphs-col-btn" data-cols="4" title="4 per row">4</button>
+                    <button class="graphs-col-btn" id="graphs-col-custom" data-cols="custom" title="5-10 per row (click to cycle)">n</button>
                 </div>
+                <button class="graphs-delete-all" id="graphs_refresh_all" data-tooltip="Refresh all graphs">Refresh all</button>
+                <button class="graphs-delete-all" id="graphs_live_all" data-tooltip="Toggle live refresh for all graphs">Live all</button>
                 <button class="graphs-delete-all" id="graphs_delete_all" data-tooltip="Delete all graphs">Delete all</button>
             </div>
         </div>

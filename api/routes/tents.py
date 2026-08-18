@@ -204,7 +204,7 @@ async def replace_tent_file(
         tent.cached_schema = new_schema
         tent.is_connected = True
         tent.db_status = TentStatus.READY
-        if was_pending:
+        if was_pending and new_tables > 0:
             tent.is_active = True
         tent.last_synced = datetime.now(timezone.utc)
     current_company.total_tables_count = max(0, int(current_company.total_tables_count or 0) - old_tables + new_tables)
@@ -334,16 +334,58 @@ async def refresh_tent_schema(
     new_schema = schema_response.get("data", {})
     tent.is_connected = True
     tent.last_synced = datetime.now(timezone.utc)
-    print(old_schema)
     if new_schema != old_schema:
-        print(True)
         CompanyCRUD.update_company_tents_count_and_size(
             db, tent, new_schema, current_user.user_id
         )
         tent.cached_schema = new_schema
+    # A database that has (or still has) no tables cannot be used — deactivate
+    # it and flag the empty state so the caller can warn the admin.
+    if TentCRUD.table_count(tent) == 0:
+        tent.is_active = False
+        db.commit()
+        return create_response(
+            True,
+            data={
+                "schema": tent.cached_schema,
+                "empty": True,
+                "message": "Database is empty. Please add data and refresh the schema again.",
+            },
+        )
     db.commit()
 
     return create_response(True, data={"schema": tent.cached_schema})
+
+
+async def _verify_tent_emptiness(tent, db) -> bool:
+    """Best-effort fresh-schema check that deactivates a tent whose database
+    has no tables.
+
+    Runs automatically during connection checks (no manual schema refresh), so
+    an emptied database is never left active and unusable. Company table/size
+    counters are left for the explicit refresh/activate flows to reconcile.
+    Returns True when a fresh schema was fetched.
+    """
+    try:
+        schema_response = await MultiTenantDBManager.get_schema_for_tent(tent)
+    except Exception:
+        return False
+    if not schema_response.get("success"):
+        return False
+    new_schema = schema_response.get("data", {}) or {}
+    tables = 0
+    if isinstance(new_schema, dict):
+        try:
+            tables = int(new_schema.get("total_tables") or 0)
+        except (TypeError, ValueError):
+            tables = 0
+    if new_schema and new_schema != (tent.cached_schema or {}):
+        tent.cached_schema = new_schema
+    if tables == 0:
+        tent.is_active = False
+    tent.last_synced = datetime.now(timezone.utc)
+    db.commit()
+    return True
 
 
 @router.get("/{db_id}/check")
@@ -359,6 +401,7 @@ async def check_tent_connection(
     if tent.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="Access denied.")
 
+    await MultiTenantDBManager.disconnect_tent(tent.db_id)
     manager = await MultiTenantDBManager.get_manager_for_tent(tent)
     is_connected = bool(manager and manager.is_connected)
 
@@ -368,6 +411,11 @@ async def check_tent_connection(
     if not is_connected and tent.is_active:
         tent.is_active = False
         db.commit()
+
+    # Reachable sources are verified immediately (without a manual refresh) so
+    # an emptied database is deactivated as soon as it is checked.
+    if is_connected and tent.is_active:
+        await _verify_tent_emptiness(tent, db)
 
     return {"db_id": db_id, "is_connected": is_connected}
 
@@ -384,6 +432,7 @@ async def check_all_connections(
 
     async def check_one(tent):
         try:
+            await MultiTenantDBManager.disconnect_tent(tent.db_id)
             manager = await MultiTenantDBManager.get_manager_for_tent(tent)
             is_connected = bool(manager and manager.is_connected)
             if tent.is_connected != is_connected:
@@ -405,6 +454,15 @@ async def check_all_connections(
         if isinstance(r, dict):
             final.append(r)
 
+    # Verify reachable active tents sequentially — deactivates any whose
+    # database is now empty without requiring a manual schema refresh. (Run
+    # after the parallel connection check to avoid concurrent commits on one
+    # session.)
+    connected_ids = {r.get("db_id") for r in final if r.get("is_connected")}
+    for tent in tents:
+        if tent.db_id in connected_ids and tent.is_active:
+            await _verify_tent_emptiness(tent, db)
+
     connected = sum(1 for r in final if r.get("is_connected"))
     return {"results": final, "summary": f"{connected}/{len(tents)} databases connected"}
 
@@ -424,6 +482,8 @@ async def update_tent(
         raise HTTPException(status_code=403, detail="Access denied.")
     if request.is_active is True and not tent.is_connected:
         raise HTTPException(status_code=400, detail="Cannot activate a database that is not connected. Fix the connection first.")
+    if request.is_active is True and TentCRUD.table_count(tent) == 0:
+        raise HTTPException(status_code=400, detail="Cannot activate a database with no tables. Add tables and refresh the schema first.")
     if request.db_name is not None and request.db_name != tent.db_name:
         existing = TentCRUD.get_by_name_and_company(db, request.db_name, current_company.company_id)
         if existing:

@@ -46,6 +46,7 @@ def build_schema_cache(
         entry = dict(tables)
         entry["db_type"] = tent.db_type
         entry["dialect"] = _DB_TYPE_DIALECT.get(tent.db_type, "sqlite")
+        entry["db_name"] = tent.db_name
         cache[tent.db_id] = entry
     return cache
 
