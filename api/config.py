@@ -52,6 +52,11 @@ class Settings(BaseSettings):
     DEDUP_COOLDOWN_MINUTES:     int   = 30
     NOTIFICATION_CLEANUP_DAYS:  int   = 30
     PLAN_GRACE_DAYS:            int   = 5
+    DEEPSEEK_MAX_OUTPUT_TOKENS: int   = 384000
+    AGENT_LOOP_MAX_TOKENS:      int   = 16384
+    STRUCTURED_MAX_TOKENS:      int   = 8192
+    VERIFIER_MAX_TOKENS:        int   = 8192
+    FORMATTER_MAX_TOKENS:       int   = 16384
 
 
 settings = Settings()

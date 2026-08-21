@@ -59,7 +59,17 @@ class DatabaseType(str, Enum):
     POSTGRESQL = "postgresql"
     MYSQL = "mysql"
     CSV = "csv"
+    EXCEL = "excel"
     MONGODB = "mongodb"
+
+# Accepted file extensions per file-backed database type.
+DATA_EXTENSIONS = {
+    DatabaseType.SQLITE: (".db", ".sqlite", ".sqlite3"),
+    DatabaseType.CSV: (".csv", ".txt"),
+    DatabaseType.EXCEL: (".xlsx", ".xls", ".xlsm"),
+}
+
+UPLOAD_DB_TYPES = (DatabaseType.SQLITE, DatabaseType.CSV, DatabaseType.EXCEL)
 
 class InteractionStatus(str, Enum):
     PENDING = "pending"

@@ -4,11 +4,17 @@ import io
 import os
 import sqlite3
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
-from api.config import settings, get_tent_root
+import pandas as pd
+
+from api.config import get_tent_root
 from api.constants import DatabaseType
 from api.plans import get_plan_limits
+from backend.services.excel_parser import (
+    build_schema_card,
+    parse_excel_sheet,
+)
 from backend.utils.logger import logging
 from backend.utils.responses import create_response
 
@@ -24,7 +30,7 @@ def sanitize_identifier(name: str) -> str:
     return (name or "").strip().replace(" ", "_").replace("-", "_").replace(".", "_")
 
 
-def detect_encoding(path: str) -> str:
+def _detect_encoding(path: str) -> str:
     """Sniff a byte-order mark and return the matching Python codec (or "").
 
     Excel exports are commonly UTF-16 LE/BE or UTF-8-with-BOM; those files
@@ -46,7 +52,7 @@ def detect_encoding(path: str) -> str:
     return ""
 
 
-def _csv_limits_ok(company, res_data: dict) -> Tuple[bool, Optional[str]]:
+def _check_plan_limits(company, res_data: dict) -> tuple[bool, str | None]:
     """Plan-limit checks for a converted CSV. ``res_data`` carries the sqlite
     schema dict with ``total_tables`` and ``total_size_mb``. Returns
     (ok, error_message)."""
@@ -77,7 +83,7 @@ def csv_to_sqlite(
     delimiter: str = ",",
     encoding: str = "utf-8",
     has_header: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Import a CSV into a durable SQLite database at ``db_path`` (in-request).
 
     The table is named after the CSV file (sanitized), so ``my data.csv``
@@ -99,7 +105,7 @@ def csv_to_sqlite(
 
     # A BOM wins over the configured encoding so Excel UTF-16/UTF-8 exports
     # import correctly even when the form still says "utf-8".
-    detected = detect_encoding(csv_path)
+    detected = _detect_encoding(csv_path)
     if detected:
         encoding = detected
 
@@ -180,6 +186,106 @@ def csv_to_sqlite(
         return create_response(False, f"CSV import failed: {e}")
 
 
+def excel_to_sqlite(
+    excel_path: str,
+    db_path: str,
+    *,
+    sheet_name: str | None = None,
+) -> dict[str, Any]:
+    """Import an Excel workbook into a durable SQLite database at ``db_path``.
+
+    Uses header-row detection, metadata extraction, category-row handling,
+    and type coercion instead of the naive 'row 0 = headers' approach.
+    Each visible sheet becomes a separate table with real column names
+    and proper types.
+
+    Returns the same sqlite schema dict shape as ``csv_to_sqlite`` so callers
+    can use it as cached_schema: ``{"total_tables", "tables": {name:
+    {"row_count", "columns", "schema_card"}}, "total_size_mb"}``.
+
+    On failure the partial ``db_path`` is removed and a ``success=False``
+    response is returned.
+    """
+    if not excel_path or not os.path.isfile(excel_path):
+        return create_response(False, "Excel file not found.")
+
+    try:
+        xls = pd.ExcelFile(excel_path)
+        sheet_names = xls.sheet_names
+        if sheet_name:
+            sheet_names = [s for s in sheet_names if s == sheet_name]
+        if not sheet_names:
+            return create_response(False, "Excel file contains no data sheets.")
+
+        if os.path.exists(db_path):
+            os.remove(db_path)
+
+        conn = sqlite3.connect(db_path)
+        total_rows = 0
+        tables_info: dict[str, dict[str, Any]] = {}
+
+        try:
+            existing_names: set[str] = set()
+            for raw_sheet in sheet_names:
+                parsed = parse_excel_sheet(excel_path, raw_sheet)
+                if parsed.dataframe.empty:
+                    continue
+
+                df = parsed.dataframe
+
+                table_name = sanitize_identifier(raw_sheet)
+                if not table_name:
+                    table_name = "sheet"
+                safe_table = table_name
+                counter = 1
+                while safe_table in existing_names:
+                    safe_table = f"{table_name}_{counter}"
+                    counter += 1
+                existing_names.add(safe_table)
+
+                df.to_sql(safe_table, conn, if_exists="replace", index=False)
+
+                schema_card = build_schema_card(safe_table, df, parsed.metadata)
+
+                row_count = len(df)
+                total_rows += row_count
+
+                col_type_map = {}
+                for col_info in schema_card["columns"]:
+                    col_type_map[col_info["name"]] = col_info["dtype"]
+                column_strings = []
+                for c in df.columns:
+                    dtype_str = col_type_map.get(c, "object")
+                    column_strings.append(f"{c}: {dtype_str}")
+
+                tables_info[safe_table] = {
+                    "row_count": row_count,
+                    "columns": column_strings,
+                    "schema_card": schema_card,
+                }
+            conn.commit()
+        finally:
+            conn.close()
+
+        total_tables = len(tables_info)
+        return create_response(
+            True,
+            data={
+                "total_tables": total_tables,
+                "tables": tables_info,
+                "total_size_mb": round(os.path.getsize(db_path) / (1024 * 1024), 2),
+            },
+        )
+    except Exception as e:
+        logger.error("tent_conversion.excel_to_sqlite error: %s", e)
+        try:
+            if os.path.exists(db_path):
+                os.remove(db_path)
+        except OSError:
+            pass
+        return create_response(False, f"Excel import failed: {e}")
+
+
 def _delete_upload_if_rooted(path: str) -> None:
     """Best-effort delete of a source file, only when inside TENT_FILE_ROOT."""
     try:
@@ -207,12 +313,64 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
     A session created by the worker itself is always closed; an injected
     session is left open because the caller owns it.
     """
+
+    def _convert(config, db_path):
+        return csv_to_sqlite(
+            config.get("PATH") or "",
+            db_path,
+            delimiter=str(config.get("DELIMITER") or ","),
+            encoding=str(config.get("ENCODING") or "utf-8"),
+            has_header=bool(config.get("HEADER", True)),
+        )
+
+    _convert_in_background(db_id, "CSV", "csv_import", _convert, db_factory)
+
+
+def convert_excel_in_background(db_id: int, db_factory=None) -> None:
+    """Finish a pending 'converting' Excel tent after the HTTP request returns.
+
+    Mirrors ``convert_csv_in_background`` but for Excel uploads. Each sheet
+    becomes a table in the resulting SQLite database.
+
+    ``db_factory`` is injectable for tests; the default is the app SessionLocal.
+    """
+
+    def _convert(config, db_path):
+        return excel_to_sqlite(config.get("PATH") or "", db_path)
+
+    _convert_in_background(db_id, "Excel", "excel_import", _convert, db_factory)
+
+
+def _convert_in_background(
+    db_id: int,
+    label: str,
+    source: str,
+    convert_fn,
+    db_factory=None,
+) -> None:
+    """Shared implementation for CSV/Excel background conversion.
+
+    ``label`` is used in user-facing messages (e.g. "CSV", "Excel").
+    ``source`` is the notification source key (e.g. "csv_import").
+    ``convert_fn(config, db_path) -> dict`` runs the format-specific conversion.
+    ``db_factory`` is injectable for tests; the default is the app SessionLocal.
+    A session created by the worker itself is always closed; an injected
+    session is left open because the caller owns it.
+    """
+    import sentry_sdk
+
+    from api.constants import (
+        ActionType,
+        NotificationLevel,
+        NotificationScope,
+        TableName,
+        TentStatus,
+    )
     from api.database.database import SessionLocal
-    from api.database.events import CompanyCRUD, SystemNotificationCRUD, TentCRUD
+    from api.database.events import CompanyCRUD, SystemNotificationCRUD
     from api.database.events.modify_events import ModificationCRUD
-    from api.utils.modify_helpers import get_current_snapshot
     from api.database.models import TentDatabase
-    from api.constants import TableName, ActionType, NotificationScope, NotificationLevel, TentStatus
+    from api.utils.modify_helpers import get_current_snapshot
     from backend.utils.encryption import decrypt_config, encrypt_config
 
     own_session = db_factory is None
@@ -229,29 +387,23 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
         except Exception:
             pass
 
-        csv_path = config.get("PATH") or ""
+        src_path = config.get("PATH") or ""
         db_path = config.get("TARGET_PATH") or ""
         actor_id = config.get("ACTOR_ID")
-        if not csv_path or not os.path.isfile(csv_path) or not db_path:
+        if not src_path or not os.path.isfile(src_path) or not db_path:
             tent.db_status = TentStatus.ERROR
             session.commit()
             return
 
-        result = csv_to_sqlite(
-            csv_path,
-            db_path,
-            delimiter=str(config.get("DELIMITER") or ","),
-            encoding=str(config.get("ENCODING") or "utf-8"),
-            has_header=bool(config.get("HEADER", True)),
-        )
+        result = convert_fn(config, db_path)
         if not result.get("success"):
             tent.db_status = TentStatus.ERROR
             session.commit()
             SystemNotificationCRUD.create(
                 session,
-                message=f"CSV '{tent.db_name}' failed to import: {result.get('message')}",
+                message=f"{label} '{tent.db_name}' failed to import: {result.get('message')}",
                 level=NotificationLevel.ERROR,
-                source="csv_import",
+                source=source,
                 details=result.get("message") or "Import failed.",
                 entity_id=tent.db_id,
                 scope=NotificationScope.USER if actor_id else NotificationScope.ALL,
@@ -265,7 +417,7 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
             company = CompanyCRUD.get_by_id(session, tent.company_id)
 
         if company:
-            ok, err = _csv_limits_ok(company, res_data)
+            ok, err = _check_plan_limits(company, res_data)
             if not ok:
                 try:
                     if os.path.exists(db_path):
@@ -276,9 +428,9 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
                 session.commit()
                 SystemNotificationCRUD.create(
                     session,
-                    message=f"CSV '{tent.db_name}' could not be added: {err}",
+                    message=f"{label} '{tent.db_name}' could not be added: {err}",
                     level=NotificationLevel.ERROR,
-                    source="csv_import",
+                    source=source,
                     details=err,
                     entity_id=tent.db_id,
                     scope=NotificationScope.USER if actor_id else NotificationScope.ALL,
@@ -315,9 +467,10 @@ def convert_csv_in_background(db_id: int, db_factory=None) -> None:
 
         session.commit()
 
-        _delete_upload_if_rooted(csv_path)
+        _delete_upload_if_rooted(src_path)
     except Exception as e:
-        logger.error("tent_conversion.convert_csv_in_background error: %s", e)
+        logger.error("tent_conversion._convert_in_background error: %s", e)
+        sentry_sdk.capture_exception(e)
         try:
             session.rollback()
         except Exception:

@@ -1,20 +1,37 @@
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Request
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, Field
-from fastapi import Response
 
-from ..deps import DbSession, CurrentUser
-from ..database.events import UserCRUD, SessionCRUD, CompanyCRUD
-from ..database.schemas import UserCreate, UserOut, CompanyCreate, RegisterRequest, RegisterResponse
-from ..security import (
-    verify_password,
-    create_access_token, get_access_token_expires,
-    generate_secure_token, get_reset_token_expires, is_secure_request,
-)
-from ..utils.rate_limit import rate_limit_exceeded, reset_rate_limit
-from ..utils.csrf import set_csrf_cookie, clear_csrf_cookie
 from backend.services.email_service import send_password_reset_email, send_welcome_email
+
+from ..database.events import CompanyCRUD, SessionCRUD, UserCRUD
+from ..database.schemas import (
+    CompanyCreate,
+    RegisterRequest,
+    RegisterResponse,
+    UserCreate,
+)
+from ..deps import CurrentUser, DbSession
+from ..security import (
+    create_access_token,
+    generate_secure_token,
+    get_access_token_expires,
+    get_reset_token_expires,
+    is_secure_request,
+    verify_password,
+)
+from ..utils.csrf import clear_csrf_cookie, set_csrf_cookie
+from ..utils.rate_limit import rate_limit_exceeded, reset_rate_limit
 
 router = APIRouter(tags=["Authentication"])
 
@@ -43,6 +60,8 @@ async def login(
     reset_rate_limit(f"login:user:{creds.username}")
     UserCRUD.update_last_login(db, user)
     session = SessionCRUD.create(db, user.user_id)
+    if not session:
+        raise HTTPException(status_code=500, detail="Failed to create session. Please try again.")
     expires = get_access_token_expires()
     token   = create_access_token(
         data={"sub": user.username, "company_id": user.company_id, "role": user.role,
@@ -82,7 +101,7 @@ async def logout(
     response.delete_cookie(
         key="access_token",
         path="/",
-        secure=(request.url.scheme == "https"),
+        secure=is_secure_request(request),
         samesite="lax",
     )
     clear_csrf_cookie(response, request)
@@ -91,7 +110,10 @@ async def logout(
 # ── Register ──────────────────────────────────────────────────────────────────
 
 @router.post("/api/auth/register", response_model=RegisterResponse, status_code=201)
-async def register(payload: RegisterRequest, background_tasks: BackgroundTasks, db: DbSession):
+async def register(payload: RegisterRequest, background_tasks: BackgroundTasks, db: DbSession, request: Request = None):
+    client_ip = request.client.host if request and request.client else "unknown"
+    if rate_limit_exceeded(f"register:ip:{client_ip}", max_attempts=5, window_seconds=3600):
+        raise HTTPException(status_code=429, detail="Too many registration attempts. Try again later.")
     if UserCRUD.get_by_username(db, payload.username):
         raise HTTPException(status_code=400, detail="Username already taken.")
     if UserCRUD.get_by_email(db, payload.email):

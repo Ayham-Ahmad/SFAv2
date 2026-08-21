@@ -730,6 +730,10 @@ def execute_graph(
     Per-type required inputs:
       bar/line/area/scatter   x_column + y_column (or value_columns[])
       pie/doughnut            label_column + value_column
+                             **LIMIT: ≤15 distinct labels only.**
+                             If label_column has more than 15 unique values,
+                             use a horizontal bar chart instead — pie/doughnut
+                             with many slices is unreadable and slow.
       candlestick             x_column + ohlc_columns=[open, high, low, close]
                               (value_columns[] optionally adds volume on y2)
       bubble                  x_column + y_column + size_column
@@ -1051,6 +1055,11 @@ def execute_graph(
         labels = [str(row.get(label_column, "")) for row in raw]
         datasets = [{"label": _series_label(source_identity, y_label or value_column), "values": [row.get(value_column, 0) for row in raw]}]
         axis_labels = {}
+
+        PIE_LABEL_LIMIT = 15
+        if len(labels) > PIE_LABEL_LIMIT:
+            chart_type = "bar"
+            horizontal = True
 
     else:
         return {"error": f"Unsupported chart type: {chart_type}"}

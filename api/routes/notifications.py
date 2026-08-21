@@ -1,17 +1,17 @@
 from fastapi import APIRouter, HTTPException
 
-from ..deps import CurrentUser, DbSession
-from ..database.events.system_notification_events import SystemNotificationCRUD
-from ..database.events.notification_read_events import NotificationReadCRUD
-from ..utils.notification_helpers import kind_of
 from backend.utils.responses import create_response
+
+from ..database.events.notification_read_events import NotificationReadCRUD
+from ..database.events.system_notification_events import SystemNotificationCRUD
+from ..deps import CurrentUser, DbSession
+from ..utils.notification_helpers import kind_of
 
 router = APIRouter(prefix="/api/notifications", tags=["Notifications"])
 
 
-def _serialize(db: DbSession, user_id: int, notification) -> dict:
+def _serialize(notification, unread_ids: set[int]) -> dict:
     """Bell payload: a notification is "read" when the user has a read row."""
-    unread_ids = {n.notification_id for n in SystemNotificationCRUD.get_for_user(db, user_id, unread_only=True)}
     return {
         "notification_id": notification.notification_id,
         "message": notification.message,
@@ -29,7 +29,8 @@ async def list_notifications(
     db: DbSession,
 ):
     rows = SystemNotificationCRUD.get_for_user(db, current_user.user_id)
-    return [_serialize(db, current_user.user_id, n) for n in rows]
+    unread_ids = {n.notification_id for n in SystemNotificationCRUD.get_for_user(db, current_user.user_id, unread_only=True)}
+    return [_serialize(n, unread_ids) for n in rows]
 
 
 @router.get("/count")

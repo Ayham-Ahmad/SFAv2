@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ...constants import ActionType, TableName, UserRole
+from ...constants import ActionType, TableName
 from ...plans import get_plan_limits
 from ...security import get_password_hash
 from ...utils import to_dict
@@ -169,9 +169,7 @@ class UserCRUD:
             return False
         if not user.reset_token_expires:
             return False
-        if datetime.now(timezone.utc) > user.reset_token_expires:
-            return False
-        return True
+        return not datetime.now(timezone.utc) > user.reset_token_expires
 
     @staticmethod
     def update(db: Session, user_id: int, updated_data: dict | BaseModel, actor_id) -> User | None:
@@ -238,3 +236,9 @@ class UserCRUD:
             sentry_sdk.capture_exception(e)
             logger.error("UserCRUD.delete failed (user_id=%s): %s", user_id, e)
             raise
+
+    @staticmethod
+    def get_by_ids(db: Session, ids: list[int]) -> list[User]:
+        if not ids:
+            return []
+        return db.query(User).filter(User.user_id.in_(ids)).all()

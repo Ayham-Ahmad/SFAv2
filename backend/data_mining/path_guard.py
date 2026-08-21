@@ -3,16 +3,11 @@ import os
 import sentry_sdk
 
 from api.config import settings, get_tent_root
+from api.constants import DATA_EXTENSIONS
 
 # Directory that holds the platform's own live SQLite DB and other runtime
 # data. Tent connections must never be allowed to point here.
 PLATFORM_DATA_DIR = os.path.realpath("api/database/data")
-
-# Accepted file extensions per file-backed database type.
-DATA_EXTENSIONS = {
-    "sqlite": (".db", ".sqlite", ".sqlite3"),
-    "csv": (".csv", ".txt"),
-}
 
 
 def db_path_error(path: str, db_type: str, company_id: int | None = None) -> str | None:

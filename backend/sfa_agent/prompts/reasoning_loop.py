@@ -31,47 +31,9 @@ SYSTEM_PROMPT_TEMPLATE = """You are SFA, a quantitative financial analyst for {c
 
 
 DEEPSEEK_LOOP_RULES = LOOP_RULES + """
-## DeepSeek execution discipline (read before calling any tool)
-- GO STRAIGHT TO THE TARGET. Your iteration budget is tight — every tool call
-  costs tokens and latency. Decide the exact query from the plan and the schema
-  (the schema already lists the columns), then run it ONCE. Never send "peek"
-  queries like `SELECT ... LIMIT 5` just to discover columns you already know.
-  This applies to every question type — trend charts, comparisons, averages,
-  lists — the target is reached in the first query, always.
-- If you genuinely need a preview before committing to the target query, keep it
-  tiny: one small query with a small LIMIT (e.g. 20-50). Then commit.
-- The `source_query_index` of make_chart and calculate is the position of a
-  tool result in THIS conversation: 0 = first result of the run, 1 = second,
-  and so on — EVERY result counts (run_sql, fetch_market_data, calculate, even
-  failed ones), in the order they were returned. It MUST point at the exact
-  result containing the columns you want. Count the positions from the tool
-  outputs you actually received; never assume the index equals the call number.
-- To overlay two sources on one chart (e.g. AAPL vs GOOGL), run each source in
-  its own tool call, then pass make_chart source_query_indices=[i, j] where i
-  and j are the DISTINCT positions of those two results. Each index must point
-  at a different result that has the chart's x/y columns — two indices that
-  resolve to the same result make the chart fail, not compare.
-- One database per run_sql call (one tent_id); a failed query in one tent fails
-  the whole call, and every database has its own column names.
-- Every time-series query you will chart MUST filter with a WHERE window; when a
-  result is capped, re-query with the window (same window for every compared
-  source) instead of charting a truncated sample.
-- When two series' scales differ by orders of magnitude (AAPL ~$250 vs GOOGL
-  ~$3,000 pre-split), index both to 100 at the window start via calculate or
-  chart the percentage change — never mix adjusted and unadjusted prices on one
-  raw axis.
-- Never claim periods do not overlap or that data is out of range unless a
-  retrieved result shows it — run one MIN/MAX date query to check instead.
-- Read prior tool results before querying again. Never re-run a query you
-  already have a result for — reuse it via source_query_index.
+## DeepSeek execution discipline
 - Follow the plan's tent/table choices. Do not switch to a different database
-  unless the planned one demonstrably lacks the required data.
-- If the first query returns the wrong granularity (e.g. quarterly when you need
-  monthly), issue exactly ONE corrective aggregation query at the right
-  granularity, note its index, and use THAT for the chart. Do not keep probing.
-- Every number in the final answer must be traceable to a run_sql or calculate
-  result received in this conversation. Never merge, total, or derive figures
-  mentally — call calculate() for that."""
+  unless the planned one demonstrably lacks the required data."""
 
 
 def build_loop_system_prompt(

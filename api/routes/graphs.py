@@ -133,9 +133,7 @@ async def delete_all_session_graphs(
     current_user: CurrentUser,
     db: DbSession,
 ):
-    success = GraphsCRUD.delete_all_by_user(db, current_user.user_id)
-    if not success:
-        raise HTTPException(status_code=404, detail="Graph not found or access denied.")
+    GraphsCRUD.delete_all_by_user(db, current_user.user_id)
     return create_response(True, "All graphs deleted.")
 
 

@@ -406,3 +406,19 @@ class SystemNotificationCRUD:
             .limit(settings.NOTIFICATION_FEED_LIMIT)
             .all()
         )
+
+    @staticmethod
+    def has_recent_by_user(db: Session, user_id: int, source: str, since: datetime) -> bool:
+        return db.query(SystemNotification).filter(
+            SystemNotification.source == source,
+            SystemNotification.recipient_id == user_id,
+            SystemNotification.created_at >= since,
+        ).first() is not None
+
+    @staticmethod
+    def count_by_user_since(db: Session, user_id: int, source: str, since: datetime) -> int:
+        return db.query(SystemNotification).filter(
+            SystemNotification.source == source,
+            SystemNotification.recipient_id == user_id,
+            SystemNotification.created_at >= since,
+        ).count()

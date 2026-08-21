@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import sentry_sdk
 from pydantic import BaseModel
 from sqlalchemy import desc, func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.data_mining.path_guard import db_path_error
@@ -70,12 +71,13 @@ class TentCRUD:
                 )
                 raise PermissionError("Unauthorized: user is not an admin of this company.")
 
-        # CSV uploads are converted into a durable SQLite database named after
-        # the CSV. The tent row is created immediately with db_status
-        # "converting" and the actual import runs in the background (see
-        # convert_csv_in_background) so the HTTP request returns instantly
-        # instead of blocking for minutes on a large file.
+        # CSV/Excel uploads are converted into a durable SQLite database named
+        # after the source file. The tent row is created immediately with
+        # db_status "converting" and the actual import runs in the background
+        # (see convert_csv_in_background / convert_excel_in_background) so the
+        # HTTP request returns instantly.
         is_csv = data.get("db_type") == DatabaseType.CSV.value
+        is_excel = data.get("db_type") == DatabaseType.EXCEL.value
 
         new_tent = TentDatabase(**data)
         db.add(new_tent)
@@ -101,6 +103,34 @@ class TentCRUD:
             new_tent.connection_config = encrypt_config(
                 {
                     "PATH": csv_path,
+                    "TARGET_PATH": db_path,
+                    "ACTOR_ID": actor_id,
+                    "TIMEOUT": 30,
+                }
+            )
+            new_tent.cached_schema = None
+            new_tent.is_connected = False
+            new_tent.is_active = False
+            new_tent.db_status = TentStatus.CONVERTING
+            new_tent.last_synced = None
+        elif is_excel:
+            excel_path = (raw_config.get("PATH") or raw_config.get("path") or "").strip()
+            if not excel_path or not os.path.isfile(excel_path):
+                raise ValueError("Uploaded Excel file was not found.")
+
+            excel_real = os.path.realpath(excel_path)
+            company_dir = os.path.dirname(excel_real)
+            excel_base = sanitize_identifier(os.path.splitext(os.path.basename(excel_real))[0])
+            db_path = os.path.join(company_dir, f"{excel_base or 'excel_table'}.db")
+            counter = 1
+            while os.path.exists(db_path):
+                db_path = os.path.join(company_dir, f"{excel_base}_{counter}.db")
+                counter += 1
+
+            new_tent.db_type = DatabaseType.SQLITE.value
+            new_tent.connection_config = encrypt_config(
+                {
+                    "PATH": excel_path,
                     "TARGET_PATH": db_path,
                     "ACTOR_ID": actor_id,
                     "TIMEOUT": 30,
@@ -161,7 +191,13 @@ class TentCRUD:
             db, TableName.TENTS, new_tent.db_id, ActionType.CREATE, actor_id, None
         )
 
-        db.commit()
+        try:
+            db.commit()
+        except SQLAlchemyError as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("TentCRUD.create commit failed: %s", e)
+            raise
         db.refresh(new_tent)
 
         return new_tent
@@ -237,12 +273,12 @@ class TentCRUD:
             )
             try:
                 db.commit()
-                db.refresh(tent_record)
-            except Exception as e:
+            except SQLAlchemyError as e:
                 db.rollback()
                 sentry_sdk.capture_exception(e)
-                logger.error("TentCRUD.update failed (db_id=%s): %s", db_id, e)
+                logger.error("TentCRUD.update commit failed (db_id=%s): %s", db_id, e)
                 raise
+            db.refresh(tent_record)
         return tent_record
 
     @staticmethod
@@ -301,17 +337,26 @@ class TentCRUD:
             TentCRUD._delete_uploaded_file(tent_record)
 
             db.delete(tent_record)
-            db.commit()
+            try:
+                db.commit()
+            except SQLAlchemyError as e:
+                db.rollback()
+                sentry_sdk.capture_exception(e)
+                logger.error("TentCRUD.delete commit failed (db_id=%s): %s", db_id, e)
+                raise
             return True
-        except Exception as e:
-            db.rollback()
+        except SQLAlchemyError as e:
+            try:
+                db.rollback()
+            except SQLAlchemyError:
+                pass
             sentry_sdk.capture_exception(e)
             logger.error("TentCRUD.delete failed (db_id=%s): %s", db_id, e)
             raise
 
     @staticmethod
     def _delete_uploaded_file(tent_record: TentDatabase) -> None:
-        """Best-effort removal of the uploaded SQLite/CSV file on tent delete.
+        """Best-effort removal of the uploaded SQLite/CSV/Excel file on tent delete.
 
         Only files inside TENT_FILE_ROOT are ever touched; legacy paths that
         predate the upload feature are left alone.
@@ -320,16 +365,17 @@ class TentCRUD:
             return
         try:
             config = decrypt_config(tent_record.connection_config)
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             sentry_sdk.capture_exception(e)
             return
         path = config.get("PATH") or config.get("path")
+        target_path = config.get("TARGET_PATH") or config.get("target_path")
         if not path:
             return
         try:
             root = get_tent_root()
             real = os.path.realpath(path)
-        except Exception as e:
+        except (TypeError, ValueError) as e:
             sentry_sdk.capture_exception(e)
             return
         if real.startswith(root + os.sep) and os.path.isfile(real):
@@ -339,6 +385,14 @@ class TentCRUD:
                 logger.warning(
                     "tent_events.delete_file_failed | path=%s error=%s", real, e
                 )
+        # Also remove the converted .db if the source was CSV/Excel
+        if target_path:
+            try:
+                real_db = os.path.realpath(target_path)
+                if real_db.startswith(root + os.sep) and os.path.isfile(real_db):
+                    os.remove(real_db)
+            except OSError:
+                pass
 
     @staticmethod
     def _get_encrypt_config(data: dict, company_id: int | None = None):
@@ -351,3 +405,115 @@ class TentCRUD:
                     raise ValueError(f"Invalid database PATH: {path_error}")
             data["connection_config"] = encrypt_config(data["connection_config"])
         return data
+
+    # ── Read helpers ──────────────────────────────────────────────────────────
+
+    @staticmethod
+    def get_by_id_and_company(db: Session, tent_id: int, company_id: int) -> TentDatabase | None:
+        return db.query(TentDatabase).filter(
+            TentDatabase.db_id == tent_id,
+            TentDatabase.company_id == company_id,
+        ).first()
+
+    @staticmethod
+    def get_active_by_company_and_ids(db: Session, company_id: int, tent_ids: list[int]) -> list[TentDatabase]:
+        if not tent_ids:
+            return []
+        return db.query(TentDatabase).filter(
+            TentDatabase.company_id == company_id,
+            TentDatabase.db_id.in_(tent_ids),
+            TentDatabase.is_active.is_(True),
+        ).all()
+
+    # ── Mutation helpers ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def set_connect_by_id(
+        db: Session, tent: TentDatabase, *, is_connected: bool, is_active: bool | None = None
+    ) -> None:
+        tent.is_connected = is_connected
+        if is_active is not None:
+            tent.is_active = is_active
+        try:
+            db.commit()
+        except SQLAlchemyError as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("TentCRUD.set_connect_by_id commit failed: %s", e)
+            raise
+
+    @staticmethod
+    def set_schema_by_id(
+        db: Session,
+        tent: TentDatabase,
+        new_schema: dict,
+        *,
+        empty: bool | None = None,
+    ) -> None:
+        tent.cached_schema = new_schema
+        tent.is_connected = True
+        tent.last_synced = datetime.now(timezone.utc)
+        if empty is None:
+            empty = TentCRUD.table_count(tent) == 0
+        if empty:
+            tent.is_active = False
+        try:
+            db.commit()
+        except SQLAlchemyError as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("TentCRUD.set_schema_by_id commit failed: %s", e)
+            raise
+
+    @staticmethod
+    def apply_upload_result(
+        db: Session,
+        tent: TentDatabase,
+        company,
+        *,
+        connection_config: dict,
+        new_schema: dict | None,
+        was_pending: bool,
+        actor_id: int,
+    ) -> None:
+        old_schema = tent.cached_schema or {}
+        old_tables = int(old_schema.get("total_tables", 0))
+        old_size_mb = float(old_schema.get("total_size_mb", 0.0))
+
+        tent.connection_config = TentCRUD._get_encrypt_config(
+            {"connection_config": connection_config},
+            company_id=company.company_id,
+        )["connection_config"]
+
+        if new_schema:
+            new_tables = int(new_schema.get("total_tables", 0))
+            new_size_mb = float(new_schema.get("total_size_mb", 0.0))
+            tent.cached_schema = new_schema
+            tent.is_connected = True
+            tent.db_status = TentStatus.READY
+            if was_pending and new_tables > 0:
+                tent.is_active = True
+            tent.last_synced = datetime.now(timezone.utc)
+        else:
+            new_tables = 0
+            new_size_mb = 0.0
+            tent.is_connected = False
+
+        company.total_tables_count = max(0, int(company.total_tables_count or 0) - old_tables + new_tables)
+        company.total_storage_mb = max(0.0, round(float(company.total_storage_mb or 0.0) - old_size_mb + new_size_mb, 2))
+
+        ModificationCRUD.record_modification(
+            db, TableName.TENTS, tent.db_id, ActionType.UPDATE, actor_id,
+            get_current_snapshot(tent),
+        )
+        ModificationCRUD.record_modification(
+            db, TableName.COMPANIES, company.company_id, ActionType.UPDATE, actor_id,
+            get_current_snapshot(company),
+        )
+        try:
+            db.commit()
+        except SQLAlchemyError as e:
+            db.rollback()
+            sentry_sdk.capture_exception(e)
+            logger.error("TentCRUD.apply_upload_result commit failed: %s", e)
+            raise

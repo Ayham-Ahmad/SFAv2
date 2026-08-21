@@ -11,13 +11,14 @@ from backend.services.tenant_manager import MultiTenantDBManager
 
 logger = logging.getLogger("sfa.adapter")
 
-# Tent db_type -> sqlglot dialect used for SQL validation/rewrite. CSV is
-# backed by a temp SQLite engine, so it inherits the sqlite dialect. MongoDB
-# does not speak SQL; run_sql auto-dispatches MongoDB tents to the Mongo path,
-# so this dialect only ever applies to real SQL sources.
+# Tent db_type -> sqlglot dialect used for SQL validation/rewrite. CSV and
+# Excel are converted to SQLite before runtime, so they inherit the sqlite
+# dialect. MongoDB does not speak SQL; run_sql auto-dispatches MongoDB tents
+# to the Mongo path, so this dialect only ever applies to real SQL sources.
 _DB_TYPE_DIALECT = {
     DatabaseType.SQLITE: "sqlite",
     DatabaseType.CSV: "sqlite",
+    DatabaseType.EXCEL: "sqlite",
     DatabaseType.MYSQL: "mysql",
     DatabaseType.POSTGRESQL: "postgres",
     DatabaseType.MONGODB: "mongo",
@@ -29,15 +30,8 @@ def build_schema_cache(
     company_id: int,
     tent_ids: list[int],
 ) -> dict[int, dict]:
-    tents = (
-        db.query(TentDatabase)
-        .filter(
-            TentDatabase.company_id == company_id,
-            TentDatabase.db_id.in_(tent_ids),
-            TentDatabase.is_active == True,
-        )
-        .all()
-    )
+    from api.database.events import TentCRUD
+    tents = TentCRUD.get_active_by_company_and_ids(db, company_id, tent_ids)
     cache = {}
     for tent in tents:
         raw = tent.cached_schema or {}

@@ -140,12 +140,15 @@ def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
     if isinstance(info, dict):
         cols = info.get("columns", [])
         row_count = info.get("row_count")
+        schema_card = info.get("schema_card")
     elif isinstance(info, list):
         cols = info
         row_count = None
+        schema_card = None
     else:
         cols = []
         row_count = None
+        schema_card = None
 
     lines = [f"Table: {name} (tent {tent_id}"]
     extras = []
@@ -155,10 +158,42 @@ def _render_table_block(tent_id: int, table: dict, db_label: str = "") -> str:
         extras.append(f"~{row_count} rows")
     if extras:
         lines[0] = lines[0] + ", " + ", ".join(extras) + ")"
-    if cols:
+
+    if schema_card and isinstance(schema_card, dict):
+        metadata = schema_card.get("metadata")
+        if metadata and isinstance(metadata, dict):
+            meta_parts = [f"{k}={v}" for k, v in metadata.items()]
+            lines.append("  Metadata: " + ", ".join(meta_parts))
+
+        card_cols = schema_card.get("columns", [])
+        if card_cols:
+            lines.append("  Columns:")
+            for c in card_cols:
+                if isinstance(c, dict):
+                    col_name = c.get("name", "?")
+                    dtype = c.get("dtype", "")
+                    null_pct = c.get("null_pct", 0.0)
+                    samples = c.get("sample_values", [])
+                    parts = [col_name]
+                    if dtype:
+                        parts.append(dtype)
+                    if null_pct is not None and null_pct > 0:
+                        parts.append(f"{null_pct}% null")
+                    sample_str = ", ".join(samples[:3])
+                    if sample_str:
+                        parts.append(f"samples: {sample_str}")
+                    lines.append(f"    - {parts[0]} ({', '.join(parts[1:])})")
+                else:
+                    lines.append(f"    - {_strip_samples(str(c))}")
+        elif cols:
+            lines.append("  Columns:")
+            for c in cols:
+                lines.append(f"    - {_strip_samples(c)}")
+    elif cols:
         lines.append("  Columns:")
         for c in cols:
             lines.append(f"    - {_strip_samples(c)}")
+
     return "\n".join(lines)
 
 

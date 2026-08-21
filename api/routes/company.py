@@ -1,8 +1,7 @@
 from fastapi import APIRouter, HTTPException
 
-from ..deps import CurrentUser, DbSession, RequiredCompany
 from ..database.schemas import CompanyOut
-from ..database.events import CompanyCRUD
+from ..deps import CurrentUser, DbSession, RequiredCompany
 from ..utils.image_store import image_response
 
 router = APIRouter(prefix="/api/company", tags=["Company"])

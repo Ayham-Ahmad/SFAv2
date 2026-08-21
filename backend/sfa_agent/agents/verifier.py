@@ -8,6 +8,8 @@ from ..contracts import AdjudicationResult, VerifierResult, VerifierVerdict, Com
 from .base import run_structured
 from ..metrics import metrics
 
+from api.config import settings
+
 logger = logging.getLogger("sfa.agents.verifier")
 
 NUMBER_PATTERN = re.compile(r"-?\$?\d[\d,]*\.?\d*%?")
@@ -761,7 +763,7 @@ async def adjudicate_claims(
         ),
         output_model=AdjudicationResult,
         reasoning_effort="high",
-        max_tokens=2048,
+        max_tokens=settings.STRUCTURED_MAX_TOKENS,
     )
     if result is None:
         return flagged
@@ -823,7 +825,7 @@ async def run_verifier(
         ),
         output_model=VerifierVerdict,
         reasoning_effort="medium",
-        max_tokens=8192,
+        max_tokens=settings.VERIFIER_MAX_TOKENS,
     )
 
     if llm_result is not None:

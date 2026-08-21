@@ -31,17 +31,22 @@ def convert_image(content: bytes, max_dim: int, by_width: bool = False) -> bytes
     except (UnidentifiedImageError, OSError):
         raise HTTPException(status_code=400, detail="Invalid image file.")
 
-    img = ImageOps.exif_transpose(img)
+    try:
+        img = ImageOps.exif_transpose(img)
 
-    if img.mode not in ("RGB", "RGBA"):
-        has_alpha = img.mode in ("P", "LA") or "transparency" in img.info
-        img = img.convert("RGBA" if has_alpha else "RGB")
+        if img.mode not in ("RGB", "RGBA"):
+            has_alpha = img.mode in ("P", "LA") or "transparency" in img.info
+            img = img.convert("RGBA" if has_alpha else "RGB")
 
-    img = _downscale(img, max_dim, by_width)
+        img = _downscale(img, max_dim, by_width)
 
-    out = BytesIO()
-    img.save(out, format="WEBP", quality=WEBP_QUALITY, method=6)
-    return out.getvalue()
+        out = BytesIO()
+        img.save(out, format="WEBP", quality=WEBP_QUALITY, method=6)
+        return out.getvalue()
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid image file.")
 
 
 async def process_upload(file: UploadFile, allowed_types: set[str], max_dim: int, by_width: bool = False) -> bytes:

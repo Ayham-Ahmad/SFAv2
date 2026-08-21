@@ -116,7 +116,8 @@ class Dashboard:
                 chart = await materialize_graph(db, company, g)
             except Exception:
                 logger.exception("session_graph.materialize | graph_id=%s", g.graph_id)
-                chart = error_chart(g, f"Could not load this graph: {g.graph_id}")
+                title = (g.graph_config or {}).get("title", "") if isinstance(g.graph_config, dict) else ""
+                chart = error_chart(g, f"Could not load graph: {title}" if title else "Could not load this graph — the source database may be disconnected.")
             if chart is not None:
                 flattened.append(serialize_fresh(g, chart, notice, company))
         return flattened

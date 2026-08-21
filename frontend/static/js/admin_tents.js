@@ -105,8 +105,9 @@ function bindFileUpload(inputId, statusId, hiddenId, dbType) {
 }
 bindFileUpload("tent_sqlite_file", "tent_sqlite_upload_status", "tent_sqlite_path", "sqlite");
 bindFileUpload("tent_csv_file", "tent_csv_upload_status", "tent_csv_path", "csv");
+bindFileUpload("tent_excel_file", "tent_excel_upload_status", "tent_excel_path", "excel");
 function uploadedPathFor(dbType) {
-    const id = dbType === "sqlite" ? "tent_sqlite_path" : "tent_csv_path";
+    const id = dbType === "sqlite" ? "tent_sqlite_path" : dbType === "csv" ? "tent_csv_path" : "tent_excel_path";
     return document.getElementById(id)?.value?.trim() || "";
 }
 function buildConnectionConfig() {
@@ -149,6 +150,11 @@ function buildConnectionConfig() {
             ENCODING: document.getElementById("tent_csv_encoding")?.value.trim() || "utf-8",
         };
     }
+    if (type === "excel") {
+        return {
+            PATH: uploadedPathFor("excel"),
+        };
+    }
     if (type === "mongodb") {
         return {
             URI: document.getElementById("tent_mongo_uri")?.value.trim() || "",
@@ -164,7 +170,7 @@ function getFormData() {
         showToast("Display name and database type are required.", "error");
         return null;
     }
-    if (dbType === "sqlite" || dbType === "csv") {
+    if (dbType === "sqlite" || dbType === "csv" || dbType === "excel") {
         if (!uploadedPathFor(dbType)) {
             showToast("Please upload your database file first.", "error");
             return null;
@@ -232,6 +238,7 @@ async function handleSubmit(e) {
     if (!data)
         return;
     const isCsv = data.db_type === "csv";
+    const isExcel = data.db_type === "excel";
     if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.textContent = "Adding...";
@@ -242,8 +249,8 @@ async function handleSubmit(e) {
             body: data,
             toastErrors: false,
         });
-        // CSV conversion runs in the background, so the modal closes right away
-        // and the new row shows "Converting..." until the import finishes.
+        // CSV/Excel conversion runs in the background, so the modal closes right
+        // away and the new row shows "Converting..." until the import finishes.
         closeModal();
         if (isCsv) {
             if (created?.db_status === "converting") {
@@ -251,6 +258,14 @@ async function handleSubmit(e) {
             }
             else {
                 showToast("CSV converted to SQLite and is ready to use.", "success");
+            }
+        }
+        else if (isExcel) {
+            if (created?.db_status === "converting") {
+                showToast(`Excel "${data.db_name}" is being imported in the background — you'll see it in the table when it's ready.`, "info");
+            }
+            else {
+                showToast("Excel imported and ready to use.", "success");
             }
         }
         else {
@@ -444,7 +459,7 @@ function renderTents(tents) {
         const connectedDot = `<span class="conn-dot ${dotClass}" data-db="${tent.db_id}" data-tip="${dotTip}"></span>`;
         const editBtn = `<button class="action-btn edit-name-btn" data-id="${tent.db_id}" data-name="${escapeHtml(tent.db_name)}" data-tooltip="Edit name" ${converting ? "disabled" : ""}>&#9998;</button>`;
         const refreshBtn = `<button class="action-btn refresh-schema-btn" data-id="${tent.db_id}" data-tooltip="Refresh schema" ${converting || failed ? "disabled" : ""}>↻</button>`;
-        const isFileTent = tent.db_type === "sqlite" || tent.db_type === "csv";
+        const isFileTent = tent.db_type === "sqlite" || tent.db_type === "csv" || tent.db_type === "excel";
         const updateBtn = isFileTent && !converting
             ? `<button class="action-btn update-file-btn" data-id="${tent.db_id}" data-type="${tent.db_type}" data-tooltip="Update file">&#11014;</button>`
             : "";
@@ -516,7 +531,7 @@ function renderTents(tents) {
             const tentId = Number(btn.dataset.id);
             const fileInput = document.createElement("input");
             fileInput.type = "file";
-            fileInput.accept = ".db,.sqlite,.sqlite3,.csv,.txt";
+            fileInput.accept = ".db,.sqlite,.sqlite3,.csv,.txt,.xlsx,.xls,.xlsm";
             fileInput.style.display = "none";
             document.body.appendChild(fileInput);
             fileInput.addEventListener("change", async () => {

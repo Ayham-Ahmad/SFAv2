@@ -1,9 +1,9 @@
+
 import httpx
 import sentry_sdk
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 
-from api.config import settings
 from backend.utils.encryption import decrypt_local_llm_config
 from backend.utils.responses import create_response
 
@@ -18,9 +18,9 @@ from ..database.schemas import (
     UserOut,
     UserUpdate,
 )
-from ..deps import AdminSuperAdminUser, DbSession, RequiredCompany, RequiredCompany
+from ..deps import AdminSuperAdminUser, DbSession, RequiredCompany
 from ..plans import plan_catalog
-from ..utils.file_upload import ALLOWED_LOGO_TYPES
+from ..utils.file_upload import ALLOWED_IMAGE_TYPES
 from ..utils.image_store import LOGO_MAX_WIDTH, process_upload
 from ..utils.net_safety import validate_local_llm_url
 
@@ -69,7 +69,10 @@ async def update_my_company(
     db: DbSession
 ):
     """Update company-wide settings."""
-    return CompanyCRUD.update(db, current_company.company_id, request, actor_id=current_user.user_id)
+    updated = CompanyCRUD.update(db, current_company.company_id, request, actor_id=current_user.user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update company.")
+    return updated
 
 @router.patch("/company/plan", response_model=CompanyOut)
 async def change_my_company_plan(
@@ -80,6 +83,8 @@ async def change_my_company_plan(
 ):
     """Self-service plan change from the admin billing page."""
     updated = CompanyCRUD.update(db, current_company.company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update plan.")
     # A downgrade can leave the company over quota (usage was fine on the old
     # plan). Refresh the plan gate so the 5-day grace clock starts and managers
     # get bell-notified right away; the block notification only fires once the
@@ -135,9 +140,9 @@ async def test_local_llm(
         return create_response(False, f"Cannot connect to {base_url}. Is the server running?")
     except httpx.TimeoutException:
         return create_response(False, f"Connection to {base_url} timed out.")
-    except Exception as e:
+    except httpx.HTTPError as e:
         sentry_sdk.capture_exception(e)
-        return create_response(False, f"Error: {e!s}")
+        return create_response(False, f"Request error: {e!s}")
 
 # --- USER MANAGEMENT ---
 
@@ -182,7 +187,10 @@ async def update_company_user(
             raise HTTPException(status_code=403, detail="Only a company admin or super admin can change active status.")
         if user_data.is_active is False and user_id == current_user.user_id:
             raise HTTPException(status_code=400, detail="You cannot deactivate your own account.")
-    return UserCRUD.update(db, user_id, user_data, actor_id=current_user.user_id)
+    updated = UserCRUD.update(db, user_id, user_data, actor_id=current_user.user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to update user.")
+    return updated
 
 @router.delete("/users/{user_id}")
 async def delete_company_user(
@@ -197,17 +205,23 @@ async def delete_company_user(
     if not target_user or target_user.company_id != current_company.company_id:
         raise HTTPException(status_code=403, detail="User not found or access denied.")  
     success = UserCRUD.delete(db, user_id, actor_id=current_user.user_id)
-    return create_response(success, "User removed")
+    if not success:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return create_response(True, "User removed")
 
 @router.post("/company/logo", response_model=CompanyOut)
 async def upload_company_logo(
     current_user: AdminSuperAdminUser,
     current_company: RequiredCompany,
     db: DbSession,
-    file: UploadFile = File(...),
+    file: UploadFile | None = None,
 ):
-    blob = await process_upload(file, ALLOWED_LOGO_TYPES, LOGO_MAX_WIDTH, by_width=True)
+    if file is None:
+        raise HTTPException(status_code=400, detail="No file uploaded.")
+    blob = await process_upload(file, ALLOWED_IMAGE_TYPES, LOGO_MAX_WIDTH, by_width=True)
     updated = CompanyCRUD.update(db, current_company.company_id, {"logo": blob}, actor_id=current_user.user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to save logo.")
     return updated
 
 
@@ -218,4 +232,6 @@ async def remove_company_logo(
     db: DbSession,
 ):
     updated = CompanyCRUD.update(db, current_company.company_id, {"logo": None}, actor_id=current_user.user_id)
+    if not updated:
+        raise HTTPException(status_code=500, detail="Failed to remove logo.")
     return updated

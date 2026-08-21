@@ -73,7 +73,7 @@ if settings.SENTRY_DSN:
         profiles_sample_rate=0.05,
     )
 
-app = FastAPI(title="SFA", version="0.8.2.3", lifespan=lifespan)
+app = FastAPI(title="SFA", version="0.8.2.4", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

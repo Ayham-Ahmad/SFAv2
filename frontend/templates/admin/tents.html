@@ -56,6 +56,7 @@
                 <option value="postgresql">PostgreSQL</option>
                 <option value="sqlite">SQLite</option>
                 <option value="csv">CSV</option>
+                <option value="excel">Excel</option>
                 <option value="mongodb">MongoDB</option>
             </select>
 
@@ -138,6 +139,14 @@
                 <label for="tent_csv_encoding">Encoding</label>
                 <span class="field-hint">File encoding. Most CSVs use utf-8.</span>
                 <input type="text" id="tent_csv_encoding" maxlength="32" placeholder="utf-8">
+            </div>
+
+            <div id="fields_excel" class="db-fields" style="display:none">
+                <label for="tent_excel_file">Excel File (.xlsx)</label>
+                <span class="field-hint">Upload your Excel workbook. Each sheet becomes a table. File size is limited by your plan's storage quota.</span>
+                <input type="file" id="tent_excel_file" accept=".xlsx,.xls,.xlsm">
+                <input type="hidden" id="tent_excel_path">
+                <div id="tent_excel_upload_status" class="upload-status"></div>
             </div>
 
             <div id="fields_mongodb" class="db-fields" style="display:none">

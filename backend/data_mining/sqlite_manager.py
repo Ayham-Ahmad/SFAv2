@@ -18,8 +18,18 @@ class SQLiteManager(BaseDataManager):
 
     def connect(self) -> bool:
         if self.conn:
-            return True
-        
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute("SELECT 1")
+                cursor.close()
+                return True
+            except Exception:
+                try:
+                    self.conn.close()
+                except Exception:
+                    pass
+                self.conn = None
+                self.is_connected = False
 
         if not self.db_path or not os.path.exists(self.db_path):
             self.is_connected = False

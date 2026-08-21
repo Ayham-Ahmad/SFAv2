@@ -1,10 +1,10 @@
-from fastapi import APIRouter, HTTPException, UploadFile, File, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
 from ..constants import UserRole
-from ..deps import CurrentUser, DbSession
-from ..database.schemas import UserOut, UserUpdate
 from ..database.events import UserCRUD
-from ..utils.file_upload import ALLOWED_AVATAR_TYPES
+from ..database.schemas import UserOut, UserUpdate
+from ..deps import CurrentUser, DbSession
+from ..utils.file_upload import ALLOWED_IMAGE_TYPES
 from ..utils.image_store import AVATAR_MAX_DIM, image_response, process_upload
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
@@ -51,7 +51,7 @@ async def upload_avatar(
     db: DbSession,
     file: UploadFile = File(...),
 ):
-    blob = await process_upload(file, ALLOWED_AVATAR_TYPES, AVATAR_MAX_DIM)
+    blob = await process_upload(file, ALLOWED_IMAGE_TYPES, AVATAR_MAX_DIM)
     updated = UserCRUD.update(db, current_user.user_id, {"avatar": blob}, actor_id=current_user.user_id)
     return updated
 

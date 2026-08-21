@@ -1,27 +1,42 @@
 import asyncio
 from datetime import datetime
-from fastapi import APIRouter, HTTPException, Request, status, Query
-from fastapi.responses import StreamingResponse
-from typing import List, Optional
 
-from ..deps import DbSession, SuperAdminUser
-from ..database.models import User
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
+
+from backend.utils.responses import create_response
+
+from ..constants import (
+    NotificationLevel,
+    NotificationScope,
+    NotificationSource,
+    UserRole,
+)
+from ..database.events import (
+    CompanyCRUD,
+    ModelConfigCRUD,
+    ModelUsageDailyCRUD,
+    NotificationReadCRUD,
+    SystemNotificationCRUD,
+    UserCRUD,
+)
+from ..database.events.dashboard_events import Dashboard
 from ..database.schemas import (
-    CompanyOut, UserOut, CompanyCreate as CC, OnboardRequest,
-    CompanyPlanUpdate, ModelConfigCreate, ModelConfigUpdate, ModelConfigOut,
+    CompanyOut,
+    ModelConfigCreate,
+    ModelConfigOut,
+    ModelConfigUpdate,
+    UserOut,
 )
 from ..database.schemas.interactions import DashboardOut
-from ..database.events import CompanyCRUD, UserCRUD, ModelConfigCRUD, SystemNotificationCRUD, NotificationReadCRUD, ModelUsageDailyCRUD
-from ..database.events.dashboard_events import Dashboard
-from backend.utils.responses import create_response
-from ..constants import UserRole, NotificationScope, NotificationLevel, NotificationSource
+from ..deps import DbSession, SuperAdminUser
 
 router = APIRouter(prefix="/api/super-admin", tags=["Platform Administration"])
 
 
 # ── Companies ─────────────────────────────────────────────────────────────────
 
-@router.get("/companies", response_model=List[CompanyOut])
+@router.get("/companies", response_model=list[CompanyOut])
 async def list_all_companies(
     current_user: SuperAdminUser,
     db: DbSession,
@@ -29,78 +44,13 @@ async def list_all_companies(
     return CompanyCRUD.get_all(db)
 
 
-@router.get("/all-users", response_model=List[UserOut])
+@router.get("/all-users", response_model=list[UserOut])
 async def list_all_users(
     current_user: SuperAdminUser,
     db: DbSession,
 ):
     return UserCRUD.get_all(db)
 
-
-@router.get("/companies/{company_id}", response_model=CompanyOut)
-async def get_company(
-    company_id: int,
-    current_user: SuperAdminUser,
-    db: DbSession,
-):
-    company = CompanyCRUD.get_by_id(db, company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found.")
-    return company
-
-
-@router.patch("/companies/{company_id}/plan", response_model=CompanyOut)
-async def change_company_plan(
-    company_id: int,
-    payload: CompanyPlanUpdate,
-    current_user: SuperAdminUser,
-    db: DbSession,
-):
-    company = CompanyCRUD.get_by_id(db, company_id)
-    if not company:
-        raise HTTPException(status_code=404, detail="Company not found.")
-    CompanyCRUD.update(db, company_id, {"plan": payload.plan}, actor_id=current_user.user_id)
-    # If the change leaves the company over quota, refresh the plan gate so the
-    # 5-day grace clock starts and managers get bell-notified right away; the
-    # block notification only fires once the grace period expires and chat is
-    # blocked.
-    CompanyCRUD.plan_gate(db, company)
-    SystemNotificationCRUD.notify_plan_over_limit(
-        db, company, CompanyCRUD.get_managers_ids(db, company_id)
-    )
-    return company
-
-
-@router.post("/companies", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
-async def onboard_company(
-    request: Request,
-    payload: OnboardRequest,
-    current_user: SuperAdminUser,
-    db: DbSession,
-):
-    if CompanyCRUD.get_by_name(db, payload.company_name):
-        raise HTTPException(status_code=400, detail="Company name already exists.")
-    if UserCRUD.get_by_username(db, payload.admin_username):
-        raise HTTPException(status_code=400, detail="Admin username already taken.")
-    if UserCRUD.get_by_email(db, payload.admin_email):
-        raise HTTPException(status_code=400, detail="Admin email already registered.")
-
-    company = CompanyCRUD.create(
-        db,
-        company_data=CC(company_name=payload.company_name, plan=payload.plan),
-        admin_data={
-            "username": payload.admin_username,
-            "email":    payload.admin_email,
-            "password": payload.admin_password,
-            "role":     UserRole.ADMIN,
-        },
-        actor_id=current_user.user_id,
-    )
-
-    event_bus = request.app.state.event_bus
-    await event_bus.publish("dashboard_update", {})
-
-    return company
 
 
 @router.delete("/companies/{company_id}")
@@ -140,8 +90,8 @@ def _validate_usage_date(value: str, label: str) -> None:
 async def get_llm_usage_stats(
     current_user: SuperAdminUser,
     db: DbSession,
-    start: Optional[str] = Query(None, alias="from", description="YYYY-MM-DD (inclusive)"),
-    end: Optional[str] = Query(None, alias="to", description="YYYY-MM-DD (inclusive)"),
+    start: str | None = Query(None, alias="from", description="YYYY-MM-DD (inclusive)"),
+    end: str | None = Query(None, alias="to", description="YYYY-MM-DD (inclusive)"),
 ):
     if start:
         _validate_usage_date(start, "from")
@@ -191,7 +141,7 @@ async def dashboard_stream(
 
 # ── Model Management ─────────────────────────────────────────────────────────
 
-@router.get("/models", response_model=List[ModelConfigOut])
+@router.get("/models", response_model=list[ModelConfigOut])
 async def list_models(
     current_user: SuperAdminUser,
     db: DbSession,
@@ -275,7 +225,7 @@ async def list_notifications(
     sender_ids = {r.entity_id for r in rows if r.source == NotificationSource.CONTACT and r.entity_id}
     sender_names: dict = {}
     if sender_ids:
-        users = db.query(User).filter(User.user_id.in_(sender_ids)).all()
+        users = UserCRUD.get_by_ids(db, list(sender_ids))
         sender_names = {u.user_id: u.username for u in users}
     return [
         {
@@ -301,18 +251,6 @@ async def notification_count(
     db: DbSession,
 ):
     return {"unread": SystemNotificationCRUD.get_unread_count(db, user_id=current_user.user_id)}
-
-
-@router.get("/notifications/{notification_id}")
-async def get_notification(
-    notification_id: int,
-    current_user: SuperAdminUser,
-    db: DbSession,
-):
-    notification = SystemNotificationCRUD.get(db, notification_id)
-    if not notification:
-        raise HTTPException(status_code=404, detail="Notification not found.")
-    return notification
 
 
 @router.post("/notifications/{notification_id}/read")

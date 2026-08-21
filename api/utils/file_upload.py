@@ -1,8 +1,7 @@
 from pathlib import Path
 from fastapi import UploadFile, HTTPException
 
-ALLOWED_AVATAR_TYPES = {"image/jpeg", "image/png", "image/webp"}
-ALLOWED_LOGO_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp"}
 MAX_FILE_SIZE = 5 * 1024 * 1024  # 5MB
 
 # Extension -> magic bytes the file must begin with. The declared

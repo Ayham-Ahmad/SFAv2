@@ -1,19 +1,26 @@
 import uuid
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from fastapi import APIRouter, Request, HTTPException
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
-from ..deps import CurrentUser, DbSession
-from ..database.models import SystemNotification
+from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
+from backend.utils.responses import create_response
+
+from ..constants import (
+    ModelRole,
+    NotificationLevel,
+    NotificationScope,
+    NotificationSource,
+    UserRole,
+)
 from ..database.events import CompanyCRUD, ModelConfigCRUD
 from ..database.events.system_notification_events import SystemNotificationCRUD
-from ..constants import UserRole, ModelRole, NotificationScope, NotificationLevel, NotificationSource
+from ..deps import CurrentUser, DbSession
 from ..utils.image_store import version_query
-from backend.utils.responses import create_response
-from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 
 router = APIRouter(tags=["UI Views"])
 
@@ -106,26 +113,13 @@ async def contact_us(
         raise HTTPException(status_code=400, detail="Invalid category.")
     # Anti-spam: at most one message every 5 minutes and 3 messages per day.
     now = datetime.now(timezone.utc)
-    recent = (
-        db.query(SystemNotification)
-        .filter(
-            SystemNotification.source == NotificationSource.CONTACT,
-            SystemNotification.recipient_id == current_user.user_id,
-            SystemNotification.created_at >= now - timedelta(minutes=5),
-        )
-        .first()
-    )
-    if recent:
+    if SystemNotificationCRUD.has_recent_by_user(
+        db, current_user.user_id, NotificationSource.CONTACT, now - timedelta(minutes=5)
+    ):
         raise HTTPException(status_code=429, detail="You can send one message every 5 minutes. Please wait before trying again.")
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    day_count = (
-        db.query(SystemNotification)
-        .filter(
-            SystemNotification.source == NotificationSource.CONTACT,
-            SystemNotification.recipient_id == current_user.user_id,
-            SystemNotification.created_at >= day_start,
-        )
-        .count()
+    day_count = SystemNotificationCRUD.count_by_user_since(
+        db, current_user.user_id, NotificationSource.CONTACT, day_start
     )
     if day_count >= 3:
         raise HTTPException(status_code=429, detail="Daily contact message limit reached (3 per day).")

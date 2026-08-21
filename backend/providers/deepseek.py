@@ -36,14 +36,11 @@ _JSON_FIELD_GUARD = (
     "others: {keys}. Missing, misspelled, or extra keys are rejected."
 )
 
-# DeepSeek's API rejects ``max_tokens`` above 8192. Formatter/verifier windows
-# are sized for Groq gpt-oss (up to 16K), and a DeepSeek model can become the
-# classification tier, so every DeepSeek request is clamped to this ceiling.
-DEEPSEEK_MAX_OUTPUT_TOKENS = 8192
-
-
+# DeepSeek V4 supports up to 384K output tokens (1M context shared input+output).
+# Formatter/verifier windows are sized for Groq gpt-oss (up to 16K), and a
+# DeepSeek model can become the classification tier, so clamp per-provider.
 def clamp_max_output_tokens(max_tokens: int) -> int:
-    return min(int(max_tokens), DEEPSEEK_MAX_OUTPUT_TOKENS)
+    return min(int(max_tokens), settings.DEEPSEEK_MAX_OUTPUT_TOKENS)
 
 
 def resolve_reasoning_effort(model_id: str, effort: str) -> str:

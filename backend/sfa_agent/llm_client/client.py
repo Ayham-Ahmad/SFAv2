@@ -17,6 +17,8 @@ from ..exceptions import (
     BudgetExhaustedError,
 )
 from .models import ModelTier
+
+from api.config import settings
 from .ratelimit import (
     RATE_LIMIT_SKIP_RETRY_SECONDS,
     budget_error_message,
@@ -323,7 +325,7 @@ class LLMClient:
         output_model: type[BaseModel],
         temperature: float = 0.0,
         reasoning_effort: str = "low",
-        max_tokens: int = 2048,
+        max_tokens: int = 0,
         json_schema_override: dict | None = None,
     ) -> BaseModel:
         if json_schema_override is not None:
@@ -336,6 +338,8 @@ class LLMClient:
                 "schema": schema,
                 "strict": True,
             }
+        if not max_tokens:
+            max_tokens = settings.STRUCTURED_MAX_TOKENS
 
         for model in tier.chain:
             if is_rate_limited(model):
@@ -561,9 +565,11 @@ class LLMClient:
         tool_choice: str | None = None,
         temperature: float = 0.3,
         reasoning_effort: str = "low",
-        max_tokens: int = 4096,
+        max_tokens: int = 0,
         include_reasoning: bool = True,
     ) -> ChatCompletion:
+        if not max_tokens:
+            max_tokens = settings.AGENT_LOOP_MAX_TOKENS
         for model in tier.chain:
             if is_rate_limited(model):
                 logger.info(

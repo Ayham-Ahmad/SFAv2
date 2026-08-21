@@ -4,6 +4,8 @@ from pydantic import BaseModel
 from ..llm_client import LLMClient
 from ..exceptions import LocalLLMError, HardAccountError
 
+from api.config import settings
+
 logger = logging.getLogger("sfa.agents")
 
 
@@ -15,10 +17,12 @@ async def run_structured[T: BaseModel](
     output_model: type[T],
     temperature: float = 0.0,
     reasoning_effort: str = "low",
-    max_tokens: int = 2048,
+    max_tokens: int = 0,
     schema_override: dict | None = None,
     tier=None,
 ) -> T | None:
+    if not max_tokens:
+        max_tokens = settings.STRUCTURED_MAX_TOKENS
     effective = tier or client.classification_tier
     try:
         if schema_override is not None:

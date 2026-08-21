@@ -1,39 +1,49 @@
-import json
-import time
 import asyncio
+import json
 import math
 import threading
+import time
 import tracemalloc
-from collections import Counter, deque
+from collections import deque
+
 import sentry_sdk
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from fastapi.templating import Jinja2Templates
-from fastapi.responses import HTMLResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
-from api.deps import CurrentUser, DbSession, RequiredCompany
-from api.constants import UserRole, ModelRole
+from api.config import settings
+from api.constants import ModelRole, UserRole
 from api.database.database import session_scope
+from api.database.events import (
+    CompanyCRUD,
+    GraphsCRUD,
+    InteractionCRUD,
+    ModelConfigCRUD,
+    ModelUsageDailyCRUD,
+    SessionCRUD,
+    SystemNotificationCRUD,
+    TentCRUD,
+    UserCRUD,
+)
 from api.database.schemas import ChatRequest, InteractionCreate, Performance
-from api.database.events import InteractionCRUD, SessionCRUD, CompanyCRUD, ModelConfigCRUD, TentCRUD, SystemNotificationCRUD, UserCRUD, ModelUsageDailyCRUD
-from api.database.events import GraphsCRUD
-from backend.utils.responses import create_response
-from backend.utils.logger import logging
+from api.deps import CurrentUser, DbSession, RequiredCompany
+from api.utils.graph_signature import CHART_SIGNATURE_KEYS, graph_signature
+from api.utils.rate_limit import rate_limit_exceeded
 from backend.agent_adapter import AgentDataMining, build_schema_cache
+from backend.providers import DEEPSEEK_PROVIDER, ModelSpec
+from backend.providers.deepseek import DEFAULT_TIMEOUT as DEEPSEEK_TIMEOUT
+from backend.providers.groq import QWN_MODELS
+from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.llm_client import LLMClient
 from backend.sfa_agent.llm_client.client import LOCAL_MODEL_ID
 from backend.sfa_agent.llm_client.models import ModelTier
-from backend.providers import DEEPSEEK_PROVIDER, ModelSpec
-from backend.providers.groq import QWN_MODELS
-from backend.providers.deepseek import DEFAULT_TIMEOUT as DEEPSEEK_TIMEOUT
 from backend.sfa_agent.pipeline import run_pipeline
 from backend.sfa_agent.schema_context import strip_sample_annotation
-from backend.sfa_agent.constants import STOPPED_ANSWER, STOPPED_EVENT
 from backend.sfa_agent.streaming import EventBus
 from backend.utils.encryption import decrypt_local_llm_config
-from api.config import settings
-from api.utils.graph_signature import CHART_SIGNATURE_KEYS, graph_signature
-from api.utils.rate_limit import rate_limit_exceeded
+from backend.utils.logger import logging
+from backend.utils.responses import create_response
 
 logger = logging.getLogger("sfa.chat")
 
@@ -683,7 +693,7 @@ async def chat_endpoint(
                 _handle_disconnect()
                 raise
             except Exception as e:
-                logger.exception("chat.pipeline | unexpected failure", exc_info=True)
+                logger.exception("chat.pipeline | unexpected failure")
                 sentry_sdk.capture_exception(e)
                 InteractionCRUD.mark_failed(db, interaction.interaction_id)
                 yield f"data: {json.dumps({'type': 'error', 'code': 'pipeline_error', 'message': 'The pipeline failed. Please try again.'})}\n\n"
@@ -703,19 +713,6 @@ async def chat_endpoint(
                 return
 
         model_used_dict, total_calls = client.get_usage_summary()
-
-        step_counts: dict[str, int] = Counter()
-        for entry in event_log:
-            if entry.get("type") == "tool_call":
-                tool = entry.get("tool", "")
-                if tool == "run_sql":
-                    step_counts["retrieval"] += 1
-                elif tool == "search_knowledge":
-                    step_counts["advisory"] += 1
-                elif tool == "calculate":
-                    step_counts["math"] += 1
-                elif tool == "make_chart":
-                    step_counts["graph"] += 1
 
         response_time = round(time.time() - start_time, 2)
         peak_mem = 0
@@ -747,7 +744,7 @@ async def chat_endpoint(
             db=db,
             interaction_id=interaction.interaction_id,
             content={"answer": answer_text, "event_log": event_log, "degraded": answer_degraded},
-            steps=dict(step_counts),
+            steps=dict(live_step_counts),
             model_used=model_used_dict,
             performance_data=Performance(
                 response_time=response_time,

@@ -975,8 +975,9 @@ export function createGraphCard(
     if (g.state === "error" || g.state === "not configured") {
         const err = document.createElement("div");
         err.className = "graph-card-error";
-        err.textContent = g.message
-            || (g.state === "error" ? "Could not load this graph." : "Not configured — set it up in Admin Settings.");
+        err.textContent = /connect|disconnected/i.test(g.message || "")
+            ? "Database not connected — check connection settings in Admin \u2192 Tents."
+            : (g.message || (g.state === "error" ? "Could not load this graph." : "Not configured — set it up in Admin Settings."));
         card.insertBefore(err, canvas);
         canvas.style.display = "none";
     } else {

@@ -9,6 +9,7 @@ from backend.utils.logger import logging
 from ..config import settings
 from ..constants import DatabaseType
 from ..database.models import Company, TentDatabase
+from ..database.events import TentCRUD
 
 logger = logging.getLogger("sfa.pinned_graph_helpers")
 
@@ -350,14 +351,7 @@ async def materialize_pinned_graphs(db: Session, company: Company) -> list[dict]
             ))
             continue
 
-        tent = (
-            db.query(TentDatabase)
-            .filter(
-                TentDatabase.db_id == tent_id,
-                TentDatabase.company_id == company.company_id,
-            )
-            .first()
-        )
+        tent = TentCRUD.get_by_id_and_company(db, tent_id, company.company_id)
         if tent is None:
             results.append(base_payload(
                 graph_id, "error", title,

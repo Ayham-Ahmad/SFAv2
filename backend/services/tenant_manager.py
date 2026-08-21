@@ -5,7 +5,6 @@ import weakref
 from typing import Dict, Any, Optional, Tuple
 from datetime import datetime, timezone, timedelta
 
-from sqlalchemy.orm import object_session
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +25,7 @@ from ..utils.responses import create_response
 DB_MANAGERS = {
     DatabaseType.SQLITE: SQLiteManager,
     DatabaseType.CSV: CSVManager,
+    DatabaseType.EXCEL: SQLiteManager,
     DatabaseType.MYSQL: MySQLManager,
     DatabaseType.MONGODB: MongoManager,
     DatabaseType.POSTGRESQL: PostgreSQLManager
@@ -179,7 +179,9 @@ class MultiTenantDBManager:
     @staticmethod
     async def _settle_and_disconnect(manager: Any, task: asyncio.Task) -> None:
         try:
-            await asyncio.shield(task)
+            await asyncio.wait_for(asyncio.shield(task), timeout=15.0)
+        except asyncio.TimeoutError:
+            task.cancel()
         except Exception as e:
             sentry_sdk.capture_exception(e)
         try:
@@ -242,10 +244,11 @@ class MultiTenantDBManager:
         if not manager:
             return MultiTenantDBManager._connection_failed(tent.db_type)
         try:
-            schema = await asyncio.wait_for(
-                asyncio.to_thread(manager.get_full_schema),
-                timeout=60.0,
-            )
+            async with MultiTenantDBManager._get_tent_lock(tent.db_id):
+                schema = await asyncio.wait_for(
+                    asyncio.to_thread(manager.get_full_schema),
+                    timeout=60.0,
+                )
             if schema and schema.get("success"):
                 tent.last_synced = datetime.now(timezone.utc)
             return schema
@@ -271,12 +274,6 @@ class MultiTenantDBManager:
             return MultiTenantDBManager._connection_failed(tent.db_type)
         tent.last_ping = datetime.now(timezone.utc)
         try:
-            ping_session = object_session(tent)
-            if ping_session is not None:
-                ping_session.commit()
-        except Exception:
-            logger.exception("tenant_manager.last_ping_commit | tent=%s", tent.db_id)
-        try:
             async with MultiTenantDBManager._get_tent_lock(tent.db_id):
                 query_task = asyncio.ensure_future(
                     asyncio.to_thread(manager.execute_query, query, row_limit)
@@ -287,10 +284,13 @@ class MultiTenantDBManager:
                         timeout=60.0,
                     )
                 except asyncio.TimeoutError:
-                    # The worker thread cannot be cancelled. Keep holding the
-                    # per-tent lock until it settles so the in-flight query
-                    # never shares the connection with the next request.
-                    await asyncio.shield(query_task)
+                    # Give the stuck thread a bounded grace period, then cancel
+                    # and release the per-tent lock so the next query is not
+                    # blocked forever.
+                    try:
+                        await asyncio.wait_for(asyncio.shield(query_task), timeout=15.0)
+                    except asyncio.TimeoutError:
+                        query_task.cancel()
                     return create_response(False, "Query timed out after 60s")
         except Exception as e:
             sentry_sdk.capture_exception(e)
@@ -307,6 +307,28 @@ class MultiTenantDBManager:
         if not path:
             return "Missing PATH in database connection config."
         return db_path_error(path, tent.db_type)
+
+    @staticmethod
+    async def probe_connection(tent: TentDatabase) -> bool:
+        """Test whether a tent's database is reachable without destroying
+        the cached connection.  Returns True if reachable."""
+        manager = await MultiTenantDBManager.get_manager_for_tent(tent)
+        if not manager:
+            return False
+        try:
+            alive = await asyncio.wait_for(
+                asyncio.to_thread(manager.connect),
+                timeout=5.0,
+            )
+            if not alive:
+                await MultiTenantDBManager.disconnect_tent(tent.db_id)
+            return bool(alive)
+        except asyncio.TimeoutError:
+            await MultiTenantDBManager.disconnect_tent(tent.db_id)
+            return False
+        except Exception:
+            await MultiTenantDBManager.disconnect_tent(tent.db_id)
+            return False
 
     @staticmethod
     async def disconnect_tent(tent_id: int):

@@ -5,26 +5,15 @@ from pydantic import BaseModel, ConfigDict
 from ..llm_client import LLMClient
 from .base import run_structured
 from backend.utils.tokenizer import count_tokens
-from backend.providers.deepseek import DEEPSEEK_MAX_OUTPUT_TOKENS
+
+from api.config import settings
 
 logger = logging.getLogger("sfa.agents.formatter")
 
-# Final answers for ANALYSIS-complexity questions regularly exceed the previous
-# 4096 cap: a pro-model formatting call was observed hitting finish_reason=length
-# at 21.5K total tokens, discarding the result and burning a flash fallback plus
-# a re-format. Cap the output at 16384 so long answers format in one pass
-# (DeepSeek, which caps output at 8192, is clamped in its provider).
-_FORMATTER_MAX_TOKENS = 16384
-
-# DeepSeek clamps every request's output to DEEPSEEK_MAX_OUTPUT_TOKENS (8192)
-# and maps even "low" reasoning up to "high", so a long answer re-format on a
-# DeepSeek tier routinely hits finish_reason=length: the call is truncated,
-# the structured JSON parse fails, and the whole generation is discarded before
-# a fallback model re-runs it (22K tokens + ~46s wasted in one observed run).
-# The formatter re-emits the input, so its output can only fit when the input
-# stays well below the tier's output budget. Skip formatting up-front for such
-# inputs and keep the original text instead (formatting is a presentation step;
-# the answer is never lost).
+# DeepSeek clamps every request's output to settings.DEEPSEEK_MAX_OUTPUT_TOKENS.
+# Long answers re-formatted on a DeepSeek tier may hit finish_reason=length.
+# Skip formatting up-front for inputs that are too close to the tier's output
+# budget and keep the original text instead.
 _FORMATTER_TRUNCATION_GUARD_RATIO = 0.75
 
 
@@ -34,8 +23,8 @@ def _tier_output_budget(effective) -> int | None:
     if not chain:
         return None
     if any(str(m).lower().startswith("deepseek") for m in chain):
-        return DEEPSEEK_MAX_OUTPUT_TOKENS
-    return _FORMATTER_MAX_TOKENS
+        return settings.DEEPSEEK_MAX_OUTPUT_TOKENS
+    return settings.FORMATTER_MAX_TOKENS
 
 FORMATTER_PROMPT = (
     "You are the presentation formatter for SFA, a business data analyst. "
@@ -116,7 +105,7 @@ async def run_formatter(
         user_content=user_content,
         output_model=FormattedAnswer,
         temperature=0.0,
-        max_tokens=_FORMATTER_MAX_TOKENS,
+        max_tokens=settings.FORMATTER_MAX_TOKENS,
     )
     if result is None:
         return None

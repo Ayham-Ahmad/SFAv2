@@ -284,4 +284,5 @@ class MongoManager(BaseDataManager):
     def disconnect(self):
         if self.client:
             self.client.close()
+            self.client = None
         self.is_connected = False
