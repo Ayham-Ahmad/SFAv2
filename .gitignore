@@ -16,6 +16,8 @@ skills/
 opencode.json
 planning-with-files
 *.md
+!README.md
+!LICENSE
 *.skill
 .opencode
 legacy_agent/
