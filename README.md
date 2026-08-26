@@ -102,7 +102,7 @@ graph TB
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourusername/SFA_adv.git
+git clone https://github.com/Ayham-Ahmad/SFAv2.git
 cd SFA_adv
 
 # Create and activate virtual environment
