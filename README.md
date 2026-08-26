@@ -2,13 +2,19 @@
 
 **Multi-Tenant AI Analytics Platform**
 
-![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)![FastAPI](https://img.shields.io/badge/FastAPI-0.129-009688?style=for-the-badge&logo=fastapi&logoColor=white)![LangChain](https://img.shields.io/badge/LangChain-1.2-333?style=for-the-badge&logo=langchain&logoColor=white)![License: MIT](https://img.shields.io/badge/License-MIT-A08A81?style=for-the-badge)\---
+![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=for-the-badge&logo=python&logoColor=white)![FastAPI](https://img.shields.io/badge/FastAPI-0.129-009688?style=for-the-badge&logo=fastapi&logoColor=white)![LangChain](https://img.shields.io/badge/LangChain-1.2-333?style=for-the-badge&logo=langchain&logoColor=white)![License: MIT](https://img.shields.io/badge/License-MIT-A08A81?style=for-the-badge)
+
+---
+
+<p align="center">
+  <img src="./README.assets/SFA_logo.webp" alt="SFA Logo" width="158">
+</p>
 
 Connect your databases. Ask questions in plain language. Get charts and answers in real time.
 
 SFA lets companies plug in their own databases (MySQL, PostgreSQL, MongoDB, SQLite, CSV, or Excel) and query them through an AI agent using natural language. The agent generates SQL, executes it, verifies the numbers, and streams back answers with interactive charts.
 
-<img src="./README.assets/SFA_logo.webp" alt="SFA Logo" width="158" />\## Features
+## Features
 
 - **Natural Language Database Querying**: Ask questions in plain English, get SQL executed against your real data
 - **Multi-Stage Agentic Pipeline**: Intent classification, planner, table selection, SQL/MongoDB generation, safety validation, numeric verification, and formatting
@@ -26,6 +32,21 @@ SFA lets companies plug in their own databases (MySQL, PostgreSQL, MongoDB, SQLi
 ## Architecture
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {
+  'primaryColor': '#D9C9C2',
+  'primaryTextColor': '#272B36',
+  'primaryBorderColor': '#A08A81',
+  'lineColor': '#A08A81',
+  'secondaryColor': '#f5f5f5',
+  'tertiaryColor': '#ffffff',
+  'textColor': '#272B36',
+  'mainBkg': '#D9C9C2',
+  'nodeBorder': '#A08A81',
+  'clusterBkg': '#f9f9f9',
+  'clusterBorder': '#A08A81',
+  'titleColor': '#272B36',
+  'edgeLabelBackground': '#ffffff'
+}}}%%
 graph TB
     subgraph Frontend["Frontend (TypeScript + Jinja2)"]
         UI[Dashboard & Chat UI]
