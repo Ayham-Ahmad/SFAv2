@@ -105,13 +105,16 @@
                 <input type="password" id="tent_pg_password" placeholder="password">
 
                 <label for="tent_pg_ssl_mode">SSL Mode</label>
-                <span class="field-hint">Use "require" for production, "prefer" for local development.</span>
+                <span class="field-hint">Use "require" for cloud databases (Neon, Supabase, AWS RDS), "prefer" for local development.</span>
                 <select id="tent_pg_ssl_mode">
                     <option value="disable">disable</option>
                     <option value="allow">allow</option>
-                    <option value="prefer" selected>prefer</option>
-                    <option value="require">require</option>
+                    <option value="prefer">prefer</option>
+                    <option value="require" selected>require</option>
                 </select>
+
+                <label for="tent_pg_connect_timeout">Connection Timeout (sec)</label>
+                <input type="number" id="tent_pg_connect_timeout" min="1" max="120" value="15">
             </div>
 
             <div id="fields_sqlite" class="db-fields" style="display:none">

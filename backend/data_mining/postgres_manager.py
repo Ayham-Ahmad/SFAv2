@@ -23,7 +23,7 @@ class PostgreSQLManager(BaseDataManager):
 
         self.database = self.config.get("DATABASE") or self.config.get("database")
         self.ssl_mode = self.config.get("SSL_MODE") or self.config.get(
-            "ssl_mode", "prefer"
+            "ssl_mode", "require"
         )
         self.conn = None
 
@@ -35,7 +35,8 @@ class PostgreSQLManager(BaseDataManager):
             "password": self.password,
             "dbname": self.database,
             "sslmode": self.ssl_mode,
-            "connect_timeout": 5,
+            "connect_timeout": self.config.get("CONNECT_TIMEOUT")
+                or self.config.get("connect_timeout", 15),
         }
 
     def connect(self) -> bool:

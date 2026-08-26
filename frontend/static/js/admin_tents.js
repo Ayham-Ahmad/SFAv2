@@ -133,7 +133,11 @@ function buildConnectionConfig() {
             PASSWORD: document.getElementById("tent_pg_password")
                 ?.value || "",
             SSL_MODE: document.getElementById("tent_pg_ssl_mode")
-                ?.value || "prefer",
+                ?.value || "require",
+            CONNECT_TIMEOUT: parseInt(
+                document.getElementById("tent_pg_connect_timeout")
+                    ?.value.trim() || "15", 10
+            ),
         };
     }
     if (type === "sqlite") {

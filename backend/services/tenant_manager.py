@@ -160,10 +160,10 @@ class MultiTenantDBManager:
         """
         if (db_type or "").lower() in UPLOAD_DB_TYPES:
             return 120.0
-        return 5.0
+        return 30.0
 
     @staticmethod
-    async def _connect_manager_guarded(manager: Any, timeout: float = 5.0) -> bool:
+    async def _connect_manager_guarded(manager: Any, timeout: float = 30.0) -> bool:
         """Connect in a worker thread. On timeout, the thread cannot be
         cancelled, so a cleanup task keeps waiting for it and disposes the
         connection deterministically instead of leaking it untracked."""
