@@ -1,3 +1,13 @@
+.tent-controls {
+  display: contents;
+}
+
+.tent-status:disabled,
+.file-update-status:empty {
+  display: none;
+}
+
+.tent-controls:disabled .action-btn,
 .refresh-schema-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;

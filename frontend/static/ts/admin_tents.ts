@@ -552,6 +552,23 @@ function startConversionPoll(): void {
   }, 3000);
 }
 
+// Conversion polling can rebuild the table while a file is still uploading.
+const replacingFiles = new Set<number>();
+
+function syncFileUpdate(tentId: number): void {
+  const row = tableBody?.querySelector(`tr[data-tent-id="${tentId}"]`);
+  if (!row) return;
+
+  const updating = replacingFiles.has(tentId);
+  row.setAttribute("aria-busy", String(updating));
+  // A disabled fieldset preserves each button's own disabled state.
+  row.querySelectorAll("fieldset").forEach((group) => {
+    group.disabled = updating;
+  });
+  const status = row.querySelector(".file-update-status");
+  if (status) status.textContent = updating ? "Updating..." : "";
+}
+
 function renderTents(tents: TentOut[]): void {
   if (!tableBody) return;
   tents.sort((a, b) => a.db_id - b.db_id);
@@ -565,6 +582,7 @@ function renderTents(tents: TentOut[]): void {
   for (let i = 0; i < tents.length; i++) {
     const tent = tents[i];
     const tr = document.createElement("tr");
+    tr.dataset.tentId = String(tent.db_id);
 
     const lastSynced = formatDateCell(tent.last_synced);
     const lastPing = formatDateCell(tent.last_ping);
@@ -619,14 +637,20 @@ function renderTents(tents: TentOut[]): void {
       <td>${i + 1}</td>
       <td data-tooltip="${escapeHtml(tent.db_name)}">${escapeHtml(dbName)}</td>
       <td>${escapeHtml(tent.db_type)}</td>
-      <td>${statusCell}</td>
+      <td>
+        <fieldset class="tent-controls tent-status">${statusCell}</fieldset>
+        <span class="status-label converting file-update-status" role="status"></span>
+      </td>
       <td style="text-align:center">${connectedDot}</td>
       <td>${lastPing}</td>
       <td>${lastSynced}</td>
       <td>${formattedCreated}</td>
-      <td class="actions-cell">${editBtn}${refreshBtn}${updateBtn}${deleteBtn}</td>
+      <td class="actions-cell">
+        <fieldset class="tent-controls">${editBtn}${refreshBtn}${updateBtn}${deleteBtn}</fieldset>
+      </td>
     `;
     tableBody.appendChild(tr);
+    if (replacingFiles.has(tent.db_id)) syncFileUpdate(tent.db_id);
   }
 
   tableBody.querySelectorAll(".delete-btn").forEach((btn) => {
@@ -694,10 +718,10 @@ function renderTents(tents: TentOut[]): void {
         fileInput.addEventListener("change", async () => {
           const file = fileInput.files?.[0];
           fileInput.remove();
-          if (!file) return;
+          if (!file || replacingFiles.has(tentId)) return;
 
-          btn.textContent = "...";
-          btn.disabled = true;
+          replacingFiles.add(tentId);
+          syncFileUpdate(tentId);
           try {
             const form = new FormData();
             form.append("file", file);
@@ -712,8 +736,8 @@ function renderTents(tents: TentOut[]): void {
           } catch (e) {
             showToast((e as Error).message, "error");
           } finally {
-            btn.textContent = "\u2191";
-            btn.disabled = false;
+            replacingFiles.delete(tentId);
+            syncFileUpdate(tentId);
           }
         });
 
